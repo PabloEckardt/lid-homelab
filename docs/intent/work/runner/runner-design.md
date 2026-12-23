@@ -24,11 +24,25 @@ The hands then:
 2. Make `<paths.work>/<epic>/<walk>/`, a clone of the bundle with the branch `walk/<walk>` checked out. A folder that is there from an earlier try is moved aside to `<walk>.<n>` and never reused.
 3. Mark the folder as trusted in the agent account's `~/.claude.json`, the way Claude Code documents, so that no question about it waits at the start.
 4. Start a tmux session named `<epic>/<walk>` with `/` written as `_`, on a tmux server of the hands' own, running Claude Code in that folder with in permission mode `auto`, with a session ID the hands chose and a prompt that names the skill for walks, the card and the mode.
-5. Report `started` with the session ID and the commit it starts from. The desk refuses a commit other than the one it gave out.
+5. Report `started` with the session ID and the commit it starts from. The desk refuses a commit that is not on the branch.
 
 A `manual` walk starts the same way. Its prompt tells the session to begin by waiting for the owner, who attends.
 
 A session that shows no sign of having begun within 60 seconds is ended, and the walk is `failed` with what its screen showed.
+
+## What the hands are told to do
+
+Each time the hands ask what is `next`, they say which walks have a live session and how long each screen has stood still. The desk compares that with the record and answers with a list:
+
+| The desk finds | The hands are told to |
+|---|---|
+| A walk it can offer, with no session | `start` it |
+| A walk that is running, with no session | `resume` its session |
+| A running walk whose session was not told what came, stands still for a minute and has no command waiting | `resume` it, which ends the live session first |
+| A session of a walk that was stopped, or that the record does not know | `end` it |
+| A session of a walk that is merged or failed and stands still for a minute | `end` it |
+
+Neither side has to remember what it told the other, so either can be restarted at any time.
 
 ## While it runs
 

@@ -166,6 +166,7 @@ class Judging(Base):
         self.check({"README": None}, ["README"])
         self.check({"services/a": "x\n"}, ["services/a"], scope=["services"])
         self.check({"odd\nname \x1b[2J": "x"}, ["odd\\nname"])
+        self.check({"hangul \u3164 filler": "x", "way \u202e round": "x"}, ["\\u3164"])
         many = self.check({f"f{i}": "x" for i in range(40)}, ["f0"]).returned[0]
         self.assertIn("more", many)
         self.assertLess(len(many), 2000)

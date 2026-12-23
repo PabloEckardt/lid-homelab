@@ -9,7 +9,7 @@ Design: `runner-design.md`. Code: `lid_homelab/merge.py` (taking work back), `li
 - [ ] **WORK-RUNNER-003**: When the hands take a walk, the desk shall give its card, its epic's request, its mode and a bundle that holds only the branch it goes into.
 - [ ] **WORK-RUNNER-004**: If the lab repo or the walk's branch is not there, then the desk shall not offer the walk and shall say why where the walk is shown.
 - [ ] **WORK-RUNNER-005**: When the hands start a walk, they shall give it a new clone on the branch `walk/<walk>` and move an earlier folder of the walk aside.
-- [ ] **WORK-RUNNER-006**: If the hands report a start from another commit than the desk gave out, then the desk shall refuse the report.
+- [ ] **WORK-RUNNER-006**: If the hands report a start from a commit that is not on the walk's branch in the lab repo, then the desk shall refuse the report.
 - [ ] **WORK-RUNNER-007**: If a session shows no sign of having begun within 60 seconds, then the hands shall end it and report the walk as failed with what its screen showed.
 
 ## While it runs
@@ -23,6 +23,8 @@ Design: `runner-design.md`. Code: `lid_homelab/merge.py` (taking work back), `li
 - [ ] **WORK-RUNNER-026**: If sudo does not give a command a terminal of its own, then the command to attach shall refuse.
 - [ ] **WORK-RUNNER-027**: While a walk's session has shown nothing new for 10 minutes and has no command waiting on the desk, the desk shall show the walk as quiet, and shall stop when the session shows something new.
 - [ ] **WORK-RUNNER-028**: When an answer or a return has come for a walk whose session has no command waiting on the desk and has shown nothing new for a minute, the hands shall bring the session back, told to ask what came.
+
+- [ ] **WORK-RUNNER-029**: When the hands ask what is next, the desk shall answer from the record and the sessions they name alone, by the design's table of what the hands are told to do.
 
 ## Taking work back
 

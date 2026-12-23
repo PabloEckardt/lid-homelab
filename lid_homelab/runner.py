@@ -1,0 +1,179 @@
+"""The desk's half of the runner: what may start, what the hands do next, and what becomes of work handed in.
+
+Every answer is worked out from the record, so nothing is lost when the desk is restarted.
+Design: docs/intent/work/runner/runner-design.md
+"""
+from .approval import handed_in
+from .merge import Moved, NotTaken, overlaps
+from .record import Refused
+
+AT_ONCE = 3
+STILL = 60      # seconds a screen stands still before its session is taken to be idle
+QUIET = 600     # and before the owner is told
+BUSY = ("running", "waiting", "checking")
+TRIES = 3
+
+
+class Runner:
+    """Every method is called with the desk's lock held."""
+
+    def __init__(self, record, approval, lab):
+        self.record, self.approval, self.lab = record, approval, lab
+        self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
+        self.waiting = {}    # (epic, walk): how many commands wait on the desk now
+        self.quiet = set()   # walks whose session has shown nothing new for a while
+
+    def walk(self, epic, name):
+        found = self.record.sound(epic)
+        if name not in found.walks:
+            raise Refused(f"{epic} has no walk {str(name)[:60]}")
+        return found, found.walks[name]
+
+    def add(self, epic, walk, kind, by="desk", **more):
+        return self.record.add(epic, {"kind": kind, "by": by, "walk": walk, **more})
+
+    # ---- What may start ----
+
+    # @spec WORK-RUNNER-001, WORK-RUNNER-002, WORK-RUNNER-004
+    def offers(self):
+        """([(epic, walk)] that may start now, {(epic, walk): why it cannot}). Fails walks whose approval does not hold."""
+        epics = [e for e in self.record.epics() if not e.damaged and not e.over]
+        busy = [w.card["scope"] for e in epics for w in e.walks.values() if w.state in BUSY]
+        offered, kept = [], {}
+        for epic in epics:
+            for walk in epic.walks.values():
+                key = (epic.name, walk.name)
+                if not epic.ready(walk.name):
+                    continue
+                if not self.approval.holds(*key):
+                    self.add(*key, "failed", reason="Its approval does not hold: the card, the approval or the key is not the one that was signed.")
+                    continue
+                try:
+                    self.lab.tip(walk.card["merge_into"])
+                except NotTaken as e:
+                    kept[key] = str(e)
+                    continue
+                if len(busy) >= AT_ONCE:
+                    kept[key] = f"{AT_ONCE} walks are under way"
+                elif any(overlaps(walk.card["scope"], scope) for scope in busy):
+                    kept[key] = "a walk under way changes the same files"
+                else:
+                    offered.append(key)
+                    busy.append(walk.card["scope"])
+        return offered, kept
+
+    # @spec WORK-RUNNER-003
+    def take(self, epic, name, file):
+        """Write the walk's branch to file. Returns what a session is told of its walk."""
+        found, walk = self.walk(epic, name)
+        if walk.state != "running" and not (found.ready(name) and self.approval.holds(epic, name)):
+            raise Refused(f"{name} is {walk.state}, and may not be taken")
+        base = self.lab.give(walk.card["merge_into"], file)
+        mode = [e for e in walk.events if e["kind"] == "approved"][-1]["mode"]
+        return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": mode, "base": base}
+
+    # @spec WORK-RUNNER-006
+    def started(self, epic, name, session, base):
+        found, walk = self.walk(epic, name)
+        if (epic, name) not in self.offers()[0]:
+            raise Refused(f"{name} may not start now")
+        if not self.lab.has(walk.card["merge_into"], base):
+            raise Refused(f"{str(base)[:64]} is not on {walk.card['merge_into']}")
+        self.add(epic, name, "started", by="agent", session=session, base=base)
+
+    # ---- What the hands do next ----
+
+    # @spec WORK-RUNNER-022, WORK-RUNNER-024, WORK-RUNNER-027, WORK-RUNNER-028, WORK-RUNNER-029
+    def jobs(self, sessions):
+        """What to do, given {(epic, walk): seconds its screen has stood still} for the live sessions."""
+        jobs, offered = [], self.offers()[0]
+        walks = {(e.name, w.name): w for e in self.record.epics() if not e.damaged for w in e.walks.values()}
+        damaged = {e.name for e in self.record.epics() if e.damaged}
+        self.quiet = {k for k, still in sessions.items() if k in walks and walks[k].state == "running" and still >= QUIET and not self.waiting.get(k)}
+        for key, still in sessions.items():
+            state = walks[key].state if key in walks else None
+            if key[0] in damaged:
+                continue  # what cannot be read is left as it is
+            if state in (None, "posted", "approved", "stopped") or state in ("merged", "failed") and still >= STILL:
+                jobs.append({"do": "end", "epic": key[0], "walk": key[1]})
+        for key, walk in walks.items():
+            if walk.state != "running":
+                continue
+            news = self.news(walk)
+            untold = news is not None and self.told.get(key, 0) < len(walk.events)
+            if key not in sessions or untold and sessions[key] >= STILL and not self.waiting.get(key):
+                session = [e for e in walk.events if e["kind"] == "started"][-1]["session"]
+                jobs.append({"do": "resume", "epic": key[0], "walk": key[1], "session": session, "news": news is not None})
+        return jobs + [{"do": "start", "epic": e, "walk": w} for e, w in offered if (e, w) not in sessions]
+
+    # @spec WORK-RUNNER-020, WORK-RUNNER-021
+    @staticmethod
+    def news(walk):
+        """What a waiting session is to be told, or None while there is nothing."""
+        last = next((e for e in reversed(walk.events) if e["kind"] != "noted"), None)
+        if last is None or last["kind"] in ("approved", "started", "asked", "handed-in"):
+            return None
+        said = {"answered": last.get("answer"), "returned": last.get("reason"), "failed": last.get("reason"),
+                "held": "\n".join(last.get("reasons", [])), "merged": last.get("commit"), "stopped": ""}
+        return {"what": last["kind"], "said": said[last["kind"]]}
+
+    # ---- What becomes of work ----
+
+    # @spec WORK-RUNNER-040, WORK-RUNNER-041
+    def hand_in(self, epic, name, bundle):
+        _, walk = self.walk(epic, name)
+        if walk.state != "running":
+            raise Refused(f"{name} is {walk.state}; work is handed in while a walk is running")
+        self.add(epic, name, "handed-in", by="agent", commit=self.lab.take(bundle, epic, name))
+        self.settle(epic, name)
+
+    # @spec WORK-RUNNER-049, WORK-RUNNER-060, WORK-RUNNER-062, WORK-RUNNER-063, WORK-RUNNER-064
+    def settle(self, epic, name):
+        """Merge, return or hold the work of a walk that is checking, or held and accepted. Safe to do again after a stop."""
+        _, walk = self.walk(epic, name)
+        commit, base = handed_in(walk), [e for e in walk.events if e["kind"] == "started"][-1]["base"]
+        into, scope = walk.card["merge_into"], walk.card["scope"]
+        approved = [e for e in walk.events if e["kind"] == "approved"][-1]
+        accepted = self.approval.accepted(epic, name)
+        reasons = []
+        for _ in range(TRIES):
+            made = self.lab.merged(commit, into, base)
+            if made is None:
+                verdict = self.lab.judge(commit, base, scope, into, approved["mode"])
+                if verdict.returned:
+                    self.add(epic, name, "returned", reason="\n".join(verdict.returned))
+                    return
+                reasons = verdict.held
+                if reasons and not accepted:
+                    break
+                message = f"Merge {epic}/{name}\n\n{walk.card['change']}\n\nEpic: {epic}\nWalk: {name}\nApproval: {approved['approval']}\n"
+                try:
+                    made = self.lab.merge(commit, into, verdict.tip, message)
+                except Moved:
+                    continue
+            self.add(epic, name, "merged", commit=made)
+            return
+        reasons = reasons or [f"{into} or your checkout of it kept changing while this was merged"]
+        if walk.state == "checking":
+            self.add(epic, name, "held", reasons=reasons)
+        else:
+            raise Refused("it could not be merged yet", *reasons)
+
+    # @spec WORK-RUNNER-063
+    def take_up(self):
+        """After a start of the desk: finish the checks a stop cut short. What cannot be finished is held."""
+        for epic in self.record.epics():
+            for walk in epic.walks.values():
+                if epic.damaged or epic.over or walk.state != "checking":
+                    continue
+                try:
+                    self.settle(epic.name, walk.name)
+                except NotTaken as e:
+                    self.add(epic.name, walk.name, "held", reasons=[f"it could not be checked: {e}"])
+
+    # @spec WORK-RUNNER-064
+    def accept(self, password, epic, name, card, commit):
+        self.walk(epic, name)
+        if not self.approval.accepted(epic, name):
+            self.approval.accept(password, epic, name, card, commit)
+        self.settle(epic, name)

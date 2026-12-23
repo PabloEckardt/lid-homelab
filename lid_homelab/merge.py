@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from .record import is_commit, text_problem
+
 SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true",
         "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "submodule.recurse=false", "-c", "gc.auto=0",
         "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "merge.verifySignatures=false", "-c", "core.quotePath=false")
@@ -56,6 +58,10 @@ class Lab:
         if code:
             raise NotTaken(f"the lab repo {self.repo} has no branch {branch}" if self.repo.is_dir() else f"there is no lab repo at {self.repo}")
         return out.decode().strip()
+
+    def has(self, branch, commit):
+        """Whether this commit is on the branch."""
+        return is_commit(commit) and self.git("merge-base", "--is-ancestor", commit, self.tip(branch), ok=(0, 1, 128))[0] == 0
 
     # @spec WORK-RUNNER-003
     def give(self, branch, file):
@@ -208,7 +214,7 @@ def is_obeyed(path):
 def plain(text):
     """A name from the work, as one line that can be shown anywhere."""
     text = text.encode(errors="surrogateescape").decode(errors="backslashreplace")
-    text = "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+    text = "".join(c if c.isprintable() and not text_problem(f".{c}") else c.encode("unicode_escape").decode() for c in text)
     return re.sub(r"\s{2,}", " ", text)[:80]
 
 

@@ -1,0 +1,250 @@
+"""The desk: the owner's service that writes the record and answers the agent account over a socket.
+
+Design: docs/intent/work/desk/desk-design.md
+"""
+import contextlib
+import os
+import pwd
+import signal
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from collections import Counter
+from pathlib import Path
+
+from . import wire
+from .approval import Approval
+from .merge import Lab, NotTaken
+from .record import Record, Refused, is_name
+from .runner import Runner
+
+LINE_LIMIT, BUNDLE_LIMIT = 30, 600
+MAX_OPEN = 32
+WAIT, WAIT_NEXT = 60, 15
+OWNER, AGENT = "owner", "agent"
+WALK = {"epic": str, "walk": str}
+# verb: (who may ask, {key: type})
+VERBS = {
+    "post": ((OWNER, AGENT), {"post": str}),
+    "show": ((OWNER, AGENT), {"epic": (str, type(None))}),
+    "next": ((AGENT,), {"sessions": list}),
+    "take": ((AGENT,), WALK),
+    "started": ((AGENT,), {**WALK, "session": str, "base": str}),
+    "failed": ((AGENT,), {**WALK, "reason": str}),
+    "ask": ((AGENT,), {**WALK, "question": str}),
+    "hand-in": ((AGENT,), {**WALK, "bundle": int}),
+    "wait": ((AGENT,), WALK),
+    "note": ((OWNER,), {"epic": str, "walk": (str, type(None)), "text": str}),
+}
+
+
+class Desk:
+    def __init__(self, state, lab, owner, agent):
+        """owner and agent are the accounts' numbers."""
+        self.state = Path(state)
+        self.record = Record(state)
+        self.approval = Approval(self.record)
+        self.runner = Runner(self.record, self.approval, Lab(lab))
+        self.who = {agent: AGENT, owner: OWNER}
+        self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
+        self.ending = False
+        self.open = Counter()
+
+    @contextlib.contextmanager
+    def change(self):
+        with self.changed:
+            if self.ending:
+                raise Refused("the desk is ending; ask again shortly")
+            try:
+                yield
+            finally:
+                self.changed.notify_all()
+
+    # @spec WORK-DESK-009, WORK-DESK-010
+    def until(self, look, seconds):
+        """What look() gives as soon as it gives something, or None after so many seconds."""
+        end = time.monotonic() + seconds
+        with self.changed:
+            while not (got := look()) and not self.ending and (left := end - time.monotonic()) > 0:
+                self.changed.wait(left)
+            return got
+
+    # ---- The verbs ----
+
+    def post(self, who, post):
+        with self.change():
+            return {"epic": self.record.post(post.encode(errors="surrogatepass"), who)}
+
+    def show(self, who, epic):
+        with self.changed:
+            kept = self.runner.offers()[1]
+            epics = [self.record.sound(epic)] if epic is not None else self.record.epics()
+            return {"epics": [self.shown(e, kept) for e in epics]}
+
+    def shown(self, epic, kept):
+        walks = [{"name": w.name, "state": w.state, "quiet": (epic.name, w.name) in self.runner.quiet, "kept": kept.get((epic.name, w.name))}
+                 for w in epic.walks.values()]
+        return {"name": epic.name, "state": epic.state, "damaged": epic.damaged, "post": epic.post, "events": epic.events, "walks": walks}
+
+    # @spec WORK-RUNNER-029
+    def next(self, who, sessions):
+        live = {}
+        for s in sessions:
+            if (not isinstance(s, dict) or set(s) != {"epic", "walk", "still"} or not is_name(s["epic"]) or not is_name(s["walk"])
+                    or type(s["still"]) not in (int, float)):
+                raise Refused("sessions: a list of objects with epic, walk and still")
+            live[s["epic"], s["walk"]] = s["still"]
+        return {"jobs": self.until(lambda: self.runner.jobs(live), WAIT_NEXT) or []}
+
+    def take(self, who, epic, walk, out):
+        with self.change():
+            return self.runner.take(epic, walk, out)
+
+    def started(self, who, epic, walk, session, base):
+        with self.change():
+            self.runner.started(epic, walk, session, base)
+        return {}
+
+    def failed(self, who, epic, walk, reason):
+        with self.change():
+            self.runner.add(epic, walk, "failed", by=who, reason=reason)
+        return {}
+
+    def ask(self, who, epic, walk, question):
+        with self.change():
+            self.runner.add(epic, walk, "asked", by=who, question=question)
+        return {}
+
+    def hand_in(self, who, epic, walk, bundle):
+        with self.change():
+            self.runner.hand_in(epic, walk, bundle)
+        return {}
+
+    def wait(self, who, epic, walk):
+        """The news for a walk's session. The caller marks it as told once it has been sent."""
+        key = (epic, walk)
+
+        def look():
+            found = self.runner.walk(epic, walk)[1]
+            news = self.runner.news(found)
+            if news is None and found.state not in ("waiting", "checking"):
+                raise Refused(f"{walk} is {found.state}, and nothing is being waited for")
+            return news and {"news": news, "events": len(found.events)}
+        with self.changed:
+            self.runner.waiting[key] = self.runner.waiting.get(key, 0) + 1
+        try:
+            return self.until(look, WAIT) or {"news": None}
+        finally:
+            with self.changed:
+                self.runner.waiting[key] -= 1
+
+    def note(self, who, epic, walk, text):
+        with self.change():
+            self.record.add(epic, {"kind": "noted", "by": who, "text": text, **({} if walk is None else {"walk": walk})})
+        return {}
+
+    # ---- The socket ----
+
+    # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-003, WORK-DESK-004, WORK-DESK-005, WORK-DESK-006, WORK-DESK-014
+    def serve(self, conn, uid):
+        """Answer the one request of a connection."""
+        with contextlib.suppress(wire.Broken), tempfile.TemporaryDirectory(prefix=".bundle-", dir=self.state) as tmp:
+            try:
+                doc, rest = wire.read_line(conn, LINE_LIMIT)
+            except wire.Broken as e:
+                return wire.send(conn, {"refused": [str(e)]}, limit=5)
+            try:
+                verb, who = doc.pop("verb", None), self.who.get(uid)
+                allowed, keys = VERBS.get(verb, ((), {})) if isinstance(verb, str) else ((), {})
+                if who not in allowed:
+                    raise Refused("your account may not ask that of the desk")
+                if set(doc) != set(keys) or not all(isinstance(doc[k], t) and type(doc[k]) is not bool for k, t in keys.items()):
+                    raise Refused(f"{verb} takes {', '.join(keys)}")
+                out = None
+                if verb == "hand-in":
+                    if not 0 < doc["bundle"] <= wire.MAX_BUNDLE:
+                        raise Refused("a bundle is at most 512 MiB")
+                    path = Path(tmp) / "in"
+                    with open(path, "wb") as f:
+                        wire.read_bundle(conn, rest, doc["bundle"], f, BUNDLE_LIMIT)
+                    doc["bundle"] = path
+                elif verb == "take":
+                    out = doc["out"] = open(Path(tmp) / "out", "w+b")
+                with out or contextlib.nullcontext():
+                    got = getattr(self, verb.replace("-", "_"))(who, **doc)
+                    wire.send(conn, {"ok": got}, out)
+                if verb == "wait" and got["news"]:
+                    with self.changed:
+                        self.runner.told[doc["epic"], doc["walk"]] = got["events"]
+            except Refused as e:
+                wire.send(conn, {"refused": e.problems}, limit=5)
+            except NotTaken as e:
+                wire.send(conn, {"refused": [str(e)]}, limit=5)
+            except wire.Broken:
+                raise
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                wire.send(conn, {"refused": ["the desk failed; its log says how"]}, limit=5)
+
+    # @spec WORK-DESK-007
+    def connection(self, conn):
+        with conn:
+            uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[1]
+            with self.changed:
+                full = self.open[uid] >= MAX_OPEN
+                self.open[uid] += 1
+            try:
+                if full:
+                    with contextlib.suppress(wire.Broken):
+                        wire.send(conn, {"refused": [f"{MAX_OPEN} requests of your account are open; end some first"]}, limit=5)
+                else:
+                    self.serve(conn, uid)
+            finally:
+                with self.changed:
+                    self.open[uid] -= 1
+
+    def listen(self, path):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(path))
+        os.chmod(path, 0o666)  # the desk judges who asks; the folder keeps others from putting a socket in its place
+        self.listener.listen(64)
+
+    def run(self):
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.connection, args=(conn,), daemon=True).start()
+
+    # @spec WORK-DESK-013
+    def end(self):
+        """Let the change under way finish, take no more, and let go of the record."""
+        with self.changed:
+            self.ending = True
+            self.changed.notify_all()
+            self.record.close()
+        with contextlib.suppress(OSError):
+            self.listener.shutdown(socket.SHUT_RDWR)
+        self.listener.close()
+
+
+# @spec WORK-DESK-012
+def main(config, path=wire.SOCKET):
+    """Run the desk until it is told to stop."""
+    owner, agent = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account"))
+    if os.getuid() != owner:
+        raise Refused(f"the desk runs as {config['owner.account']}")
+    os.umask(0o077)
+    desk = Desk(config["paths.state"], config["paths.lab"], owner, agent)
+    desk.runner.take_up()
+    desk.listen(path)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: threading.Thread(target=desk.end).start())
+    desk.run()

@@ -1,0 +1,265 @@
+"""The desk's socket. Which account asks is what the system says; a test stands in for it only to play the other account."""
+import contextlib
+import json
+import os
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lid_homelab import desk, wire
+from lid_homelab.desk import Desk
+from lid_homelab.record import Record, Refused
+from lid_homelab.wire import Broken, Refusal
+from tests.test_record import post
+
+ME, OTHER = os.getuid(), 2 ** 31 - 7
+
+
+class Base(unittest.TestCase):
+    accounts = {"owner": OTHER, "agent": ME}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(tmp.name)
+        self.path = str(self.top / "desk.sock")
+        self.desk = Desk(self.top, self.top / "lab", **self.accounts)
+        self.desk.listen(self.path)
+        self.thread = threading.Thread(target=self.desk.run)
+        self.thread.start()
+        self.addCleanup(self.thread.join)
+        self.addCleanup(self.desk.end)
+
+    def ask(self, verb, **more):
+        return wire.ask(verb, path=self.path, **more)
+
+    def refused(self, verb, *says, **more):
+        with self.assertRaises(Refusal) as e:
+            self.ask(verb, **more)
+        for s in says:
+            self.assertIn(s, str(e.exception))
+
+    def raw(self, data, close=False):
+        """The desk's answer to these bytes, or b"" when it drops the connection."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(self.path)
+            s.sendall(data)
+            if close:
+                s.shutdown(socket.SHUT_WR)
+            got = b""
+            while piece := s.recv(65536):
+                got += piece
+            return got
+
+    def walk(self, *events, name="photos"):
+        """An epic whose walk has gone through these, written past the desk's rules on approval."""
+        with self.desk.change():
+            self.desk.record.post(json.dumps(post(name)).encode(), "agent")
+            for kind, more in events:
+                self.desk.record.add(name, {"kind": kind, "by": "desk", "walk": "one", **more})
+
+
+class Asking(unittest.TestCase):
+    # @spec WORK-DESK-015
+    def test_a_refusal_before_all_is_sent(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as s:
+            s.bind(tmp + "/s")
+            s.listen()
+
+            def serve(answer):
+                conn, _ = s.accept()
+                with conn:
+                    conn.sendall(answer)
+            for answer, error in ((b'{"refused": ["too large"]}\n', Refusal), (b"", Broken)):
+                t = threading.Thread(target=serve, args=(answer,))
+                t.start()
+                with open(tmp + "/bundle", "w+b") as f:
+                    f.write(b"x" * 5000000)
+                    f.flush()
+                    with self.assertRaises(error) as e:
+                        wire.ask("hand-in", bundle=f, path=tmp + "/s")
+                t.join()
+                if answer:
+                    self.assertEqual(e.exception.reasons, ["too large"])
+        with self.assertRaises(Broken):
+            wire.ask("show", path="/nonexistent/s")
+
+
+RUN = (("approved", {"mode": "auto", "approval": "0" * 32}), ("started", {"session": "s", "base": "a" * 40}))
+
+
+class Agent(Base):
+    # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-011
+    def test_what_the_agent_may_ask(self):
+        self.assertEqual(self.ask("post", post=json.dumps(post())), {"epic": "photo-backup"})
+        epic = self.ask("show", epic=None)["epics"][0]
+        self.assertEqual((epic["state"], epic["events"][0]["by"]), ("needs-owner", "agent"))
+        self.refused("note", "may not", epic="photo-backup", walk=None, text="x")
+        for verb in ("approve", "accept", "answer", "stop", "serve", "end", "__init__", "", None, 1, ["post"]):
+            self.refused(verb, "may not")
+        self.refused("post", "post takes", post=json.dumps(post("x")), by="owner")
+        self.assertEqual(len(self.ask("show", epic=None)["epics"]), 1)
+        self.refused("show", "nothing", epic="nothing")
+        self.refused("failed", epic="photo-backup", walk="one", reason="x")
+        self.refused("started", epic="photo-backup", walk="one", session="s", base="a" * 40)
+
+    # @spec WORK-DESK-004, WORK-DESK-005
+    def test_requests_of_the_wrong_form(self):
+        for data in (b"x\n", b"[]\n", b"{}\n", b"\xff\n", b"[" * 100000 + b"\n", b'{"verb": "show"}\n', b'{"verb": "show", "epic": 1}\n',
+                     b'{"verb": "next", "sessions": [1]}\n', b'{"verb": "next", "sessions": [{"epic": "a", "walk": "../b", "still": 1}]}\n',
+                     b'{"verb": "hand-in", "epic": "a", "walk": "b", "bundle": true}\n', b'{"verb": "hand-in", "epic": "a", "walk": "b", "bundle": -1}\n',
+                     b'{"verb": "hand-in", "epic": "a", "walk": "b", "bundle": 536870913}\n'):
+            with self.subTest(data[:60]):
+                self.assertIn("refused", json.loads(self.raw(data)))
+        began = time.monotonic()
+        with contextlib.suppress(ConnectionError):  # it may be cut off before it has sent all
+            self.assertIn(b"too long", self.raw(b"x" * (3 * wire.MAX_LINE)))
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(self.ask("show", epic=None), {"epics": []})
+
+    # @spec WORK-DESK-006
+    def test_slow_and_broken_off(self):
+        self.walk(*RUN)
+        with mock.patch.object(desk, "LINE_LIMIT", 0.3), mock.patch.object(desk, "BUNDLE_LIMIT", 0.3):
+            began = time.monotonic()
+            self.assertIn(b"too long", self.raw(b'{"verb": '))
+            self.raw(b'{"verb": "hand-in", "epic": "photos", "walk": "one", "bundle": 100}\nabc')
+            self.assertLess(time.monotonic() - began, 5)
+        self.raw(b'{"verb": "hand-in", "epic": "photos", "walk": "one", "bundle": 100}\nabc', close=True)
+        self.assertEqual([p.name for p in self.top.glob(".bundle-*")], [])
+        self.assertEqual(self.ask("show", epic="photos")["epics"][0]["walks"][0]["state"], "running")
+
+    # @spec WORK-DESK-007
+    def test_too_many_at_once(self):
+        self.walk(*RUN, ("asked", {"question": "Which?"}))
+        waits = []
+        for _ in range(desk.MAX_OPEN):
+            s = socket.socket(socket.AF_UNIX)
+            self.addCleanup(s.close)
+            s.connect(self.path)
+            waits.append(s)
+        for _ in range(100):
+            if self.desk.open[ME] == desk.MAX_OPEN:
+                break
+            time.sleep(0.02)
+        self.refused("show", "open", epic=None)
+        with mock.patch.dict(self.desk.open, {OTHER: 0}), mock.patch.object(desk.struct, "unpack", return_value=(1, OTHER, 1)):
+            self.assertEqual(len(self.ask("show", epic=None)["epics"]), 1)
+        for s in waits:
+            s.close()
+        for _ in range(100):
+            if not self.desk.open[ME]:
+                break
+            time.sleep(0.02)
+        self.ask("show", epic=None)
+
+    # @spec WORK-DESK-008, WORK-DESK-010, WORK-RUNNER-020
+    def test_a_wait_is_answered_at_once(self):
+        self.walk(*RUN)
+        self.ask("ask", epic="photos", walk="one", question="Which?")
+        got = []
+        t = threading.Thread(target=lambda: got.append((self.ask("wait", epic="photos", walk="one"), time.monotonic())))
+        t.start()
+        while not self.desk.runner.waiting.get(("photos", "one")):
+            time.sleep(0.01)
+        self.ask("post", post=json.dumps(post("other")))  # others are served meanwhile
+        self.assertEqual(got, [])
+        with self.desk.change():
+            self.desk.record.add("photos", {"kind": "answered", "by": "owner", "walk": "one", "answer": "The second."})
+        now = time.monotonic()
+        t.join(5)
+        self.assertEqual(got[0][0]["news"], {"what": "answered", "said": "The second."})
+        self.assertLess(got[0][1] - now, 1)
+        for _ in range(100):
+            if self.desk.runner.told:
+                break
+            time.sleep(0.01)
+        self.assertEqual((self.desk.runner.told, self.desk.runner.waiting), ({("photos", "one"): 4}, {("photos", "one"): 0}))
+
+    # @spec WORK-DESK-009
+    def test_nothing_yet(self):
+        self.walk(*RUN)
+        self.refused("wait", "running", epic="photos", walk="one")
+        self.ask("ask", epic="photos", walk="one", question="Which?")
+        with mock.patch.object(desk, "WAIT", 0.1), mock.patch.object(desk, "WAIT_NEXT", 0.1):
+            self.assertEqual(self.ask("wait", epic="photos", walk="one"), {"news": None})
+            self.assertEqual(self.ask("next", sessions=[{"epic": "photos", "walk": "one", "still": 1.5}]), {"jobs": []})
+        self.assertEqual(self.ask("next", sessions=[{"epic": "ghost", "walk": "one", "still": 0}])["jobs"][0]["do"], "end")
+
+    # @spec WORK-DESK-014
+    def test_a_fault_of_its_own(self):
+        with mock.patch.object(self.desk, "show", side_effect=RuntimeError("secret detail")), mock.patch("traceback.print_exc") as log:
+            with self.assertRaises(Refusal) as e:
+                self.ask("show", epic=None)
+        self.assertNotIn("secret", str(e.exception))
+        log.assert_called_once()
+        self.ask("show", epic=None)
+
+    # @spec WORK-DESK-012
+    def test_two_desks(self):
+        with self.assertRaises(Refused):
+            Desk(self.top, self.top / "lab", OTHER, ME)
+
+    # @spec WORK-DESK-013
+    def test_the_end(self):
+        self.walk(*RUN)
+        self.ask("ask", epic="photos", walk="one", question="Which?")
+        got, inside, go = [], threading.Event(), threading.Event()
+        real = self.desk.record.post
+
+        def slow(*args):
+            inside.set()
+            go.wait(5)
+            return real(*args)
+        waiting = threading.Thread(target=lambda: got.append(self.ask("wait", epic="photos", walk="one")))
+        waiting.start()
+        with mock.patch.object(self.desk.record, "post", slow):
+            posting = threading.Thread(target=lambda: got.append(self.ask("post", post=json.dumps(post("late")))))
+            posting.start()
+            inside.wait(5)
+            ending = threading.Thread(target=self.desk.end)
+            ending.start()
+            time.sleep(0.1)
+            self.assertTrue(ending.is_alive())
+            go.set()
+            for t in (ending, posting, waiting, self.thread):
+                t.join(5)
+                self.assertFalse(t.is_alive())
+        self.assertIn({"epic": "late"}, got)
+        self.assertIn({"news": None}, got)
+        with Record(self.top) as rec:
+            self.assertIsNone(rec.epic("late").damaged)
+        with self.assertRaises(Broken):
+            self.ask("show", epic=None)
+
+
+class Owner(Base):
+    accounts = {"owner": ME, "agent": OTHER}
+
+    # @spec WORK-DESK-002, WORK-DESK-011
+    def test_what_the_owner_may_ask(self):
+        self.ask("post", post=json.dumps(post()))
+        self.ask("note", epic="photo-backup", walk="one", text="Later.")
+        self.ask("note", epic="photo-backup", walk=None, text="Later.")
+        self.assertEqual([(e["kind"], e["by"]) for e in self.ask("show", epic="photo-backup")["epics"][0]["events"]],
+                         [("posted", "owner"), ("noted", "owner"), ("noted", "owner")])
+        for verb, more in (("next", {"sessions": []}), ("ask", {"epic": "photo-backup", "walk": "one", "question": "x"})):
+            self.refused(verb, "may not", **more)
+
+
+class Stranger(Base):
+    accounts = {"owner": OTHER, "agent": OTHER + 1}
+
+    # @spec WORK-DESK-003
+    def test_a_stranger(self):
+        for verb in desk.VERBS:
+            self.refused(verb, "may not", epic=None)
+
+
+if __name__ == "__main__":
+    unittest.main()

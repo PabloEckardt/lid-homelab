@@ -48,7 +48,7 @@ What is only the owner's, approving above all, goes through the page and not thi
 
 ## Waiting
 
-`next` and `wait` are answered when there is something to say, or after 60 seconds with nothing, and then asked again. A waiting request changes nothing, so one that is cut off is simply asked again.
+`next` and `wait` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do), and then asked again. A waiting request changes nothing, so one that is cut off is simply asked again.
 
 ## Starting and stopping
 

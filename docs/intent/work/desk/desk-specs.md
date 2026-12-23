@@ -2,17 +2,18 @@
 
 Design: `desk-design.md`. Code: `lid_homelab/desk.py`. Tests: `tests/test_desk.py`.
 
-- [ ] **WORK-DESK-001**: When a program connects to the desk's socket, the desk shall take the account the system names for the connection as the one that asks, whatever the request says.
-- [ ] **WORK-DESK-002**: If an account asks for something that the design's table does not allow it, then the desk shall refuse it and change nothing.
-- [ ] **WORK-DESK-003**: If an account is neither the owner's nor the agent's, then the desk shall refuse every request of its.
-- [ ] **WORK-DESK-004**: If a request is not one JSON object with a known verb and exactly the keys of that verb, then the desk shall refuse it, say why, and go on serving.
-- [ ] **WORK-DESK-005**: If a request's line is longer than 1 MiB or it states a bundle of more than 512 MiB, then the desk shall refuse it without reading the rest.
-- [ ] **WORK-DESK-006**: If a request's line has not arrived in full within 30 seconds, or its bundle within 10 minutes, then the desk shall drop the connection and keep nothing of it.
-- [ ] **WORK-DESK-007**: While an account has 32 connections open, the desk shall refuse a further one of that account and go on serving the other account.
-- [ ] **WORK-DESK-008**: The desk shall carry out one change at a time, and a request that waits shall not hold up others.
-- [ ] **WORK-DESK-009**: When a waiting request has nothing to be told for 60 seconds, the desk shall answer that there is nothing yet.
-- [ ] **WORK-DESK-010**: When something a waiting request waits for happens, the desk shall answer that request at once.
-- [ ] **WORK-DESK-011**: When an epic is posted, the desk shall record as its poster the account that asked.
-- [ ] **WORK-DESK-012**: If another process is writing the record, then the desk shall end at its start with the reason.
-- [ ] **WORK-DESK-013**: When the desk is told to stop, it shall finish the change it is making and then end.
-- [ ] **WORK-DESK-014**: If a request fails for a reason that is the desk's own, then the desk shall answer that it failed, without the details, write the details to its log, and go on serving.
+- [x] **WORK-DESK-001**: When a program connects to the desk's socket, the desk shall take the account the system names for the connection as the one that asks, whatever the request says.
+- [x] **WORK-DESK-002**: If an account asks for something that the design's table does not allow it, then the desk shall refuse it and change nothing.
+- [x] **WORK-DESK-003**: If an account is neither the owner's nor the agent's, then the desk shall refuse every request of its.
+- [x] **WORK-DESK-004**: If a request is not one JSON object with a known verb and exactly the keys of that verb, then the desk shall refuse it, say why, and go on serving.
+- [x] **WORK-DESK-005**: If a request's line is longer than 1 MiB or it states a bundle of more than 512 MiB, then the desk shall refuse it without reading the rest.
+- [x] **WORK-DESK-006**: If a request's line has not arrived in full within 30 seconds, or its bundle within 10 minutes, then the desk shall drop the connection and keep nothing of it.
+- [x] **WORK-DESK-007**: While an account has 32 connections open, the desk shall refuse a further one of that account and go on serving the other account.
+- [x] **WORK-DESK-008**: The desk shall carry out one change at a time, and a request that waits shall not hold up others.
+- [x] **WORK-DESK-009**: When a waiting request has nothing to be told for 60 seconds, or 15 for `next`, the desk shall answer that there is nothing yet.
+- [x] **WORK-DESK-010**: When something a waiting request waits for happens, the desk shall answer that request at once.
+- [x] **WORK-DESK-011**: When an epic is posted, the desk shall record as its poster the account that asked.
+- [x] **WORK-DESK-012**: If another process is writing the record, then the desk shall end at its start with the reason.
+- [x] **WORK-DESK-013**: When the desk is told to stop, it shall finish the change it is making and then end.
+- [x] **WORK-DESK-015**: When the desk refuses a request before it has read all of it, the program that asked shall still give the desk's reasons.
+- [x] **WORK-DESK-014**: If a request fails for a reason that is the desk's own, then the desk shall answer that it failed, without the details, write the details to its log, and go on serving.
