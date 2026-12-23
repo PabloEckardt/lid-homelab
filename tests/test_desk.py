@@ -23,7 +23,7 @@ class Base(unittest.TestCase):
     accounts = {"owner": OTHER, "agent": ME}
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.top = Path(tmp.name)
         self.path = str(self.top / "desk.sock")

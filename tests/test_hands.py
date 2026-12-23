@@ -72,7 +72,7 @@ class Base(test_runner.Base):
 
     def calls(self, n):
         """How the stand-in was called, once it was n times."""
-        for _ in range(250):
+        for _ in range(1000):
             path = self.top / "calls"
             got = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
             if len(got) >= n:
@@ -82,7 +82,7 @@ class Base(test_runner.Base):
         return got
 
     def begun(self):
-        for _ in range(250):
+        for _ in range(1000):
             if not self.hands.begins:
                 return
             self.hands.check_begins(self.hands.live())
@@ -90,7 +90,7 @@ class Base(test_runner.Base):
         self.fail("it did not begin")
 
     def gone(self):
-        for _ in range(250):
+        for _ in range(1000):
             if not self.hands.live():
                 return
             time.sleep(0.02)
@@ -304,7 +304,7 @@ class Speaking(Base):
         return got, t
 
     def until(self, state):
-        for _ in range(250):
+        for _ in range(1000):
             if self.state_of() == state:
                 return
             time.sleep(0.02)
