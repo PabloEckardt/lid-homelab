@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import pwd
+import re
 import shlex
 import signal
 import stat
@@ -277,6 +278,14 @@ def check_the_way(cfg, owner, made):
             if not only_roots(above):
                 problems.append(f"{above}, above {key}, has to be a real folder that belongs to root and that only root can write")
                 break
+    for what, place in (("the agent account's home", home), ("the programs", LIB), ("the program", PROGRAM),
+                        ("Claude Code's settings", CLAUDE_FOLDER)):
+        if overlap(cfg["paths.lab"], place):
+            problems.append(f"paths.lab, {cfg['paths.lab']}, overlaps {what}, {place}")
+    for path in (home, LIB, PROGRAM, SETTINGS):  # @spec INSTALL-017
+        above = bad_place(path)
+        if above:
+            problems.append(f"{above}, above {path}, has to be a real folder of root's that not everyone can write")
     problems += other_policies()
     if problems:
         raise Refused(*problems)
@@ -412,14 +421,18 @@ def key():
 def make_account(made, agent):
     home = home_of(agent)
     if account(agent) is None:
-        made.accounts[agent] = None
+        number = made.accounts.get(agent)  # of an earlier account, whose files are in the folders still
+        if number is not None:
+            with contextlib.suppress(KeyError):
+                raise Failed(f"{agent} was account number {number}, which {pwd.getpwuid(number).pw_name} has now")
+        made.accounts.setdefault(agent, None)
         made.add(home, "data")
         made.write()
         try:
-            run("useradd", "--create-home", "--home-dir", home, "--user-group", "--shell", "/bin/bash",
-                "--comment", AGENT_COMMENT, agent)
+            run("useradd", *(() if number is None else ("--uid", str(number))), "--create-home", "--home-dir", home,
+                "--user-group", "--shell", "/bin/bash", "--comment", AGENT_COMMENT, agent)
         finally:
-            if account(agent) is None:
+            if account(agent) is None and number is None:
                 del made.accounts[agent]
                 if not os.path.lexists(home):
                     del made.paths[home]
@@ -504,6 +517,8 @@ def swap(new, path):
 def bad_place(path):
     """The first folder above path that somebody other than root could swap for another, or None."""
     for above in reversed(Path(path).parents):
+        if not os.path.lexists(above):
+            return None
         info = os.lstat(above)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o002:
             return above
@@ -562,7 +577,8 @@ def install(args):
   agents' work     {cfg['paths.work']}
   programs         {PROGRAM}, {APP}
   LID {LID_VERSION}        {LID}
-  Claude Code      {SETTINGS}, which turns LID on for every account here""")
+  Claude Code      {SETTINGS}, which turns this LID on for every account here,
+                   beside any LID an account has of its own""")
     # @spec INSTALL-010
     if os.path.isdir(owner.pw_dir) and os.stat(owner.pw_dir).st_mode & 0o001:
         print(f"Warning: every account can enter {owner.pw_dir}, {agent} among them. To close it: chmod o-rwx {owner.pw_dir}")
@@ -603,11 +619,14 @@ def uninstall(args):
         raise Refused("nothing is installed here")
     agent = made.settings["agent.account"]
     here = made.has_account(agent)
+    if args.with_data and account(agent) and not here:  # @spec INSTALL-058
+        raise Refused(f"the account {agent} here is not the one that was made by the installer, so its files may be somebody's "
+                      "own. Remove that account yourself, or uninstall without --with-data")
     data = [p for p, kind in made.paths.items() if kind == "data"]
     # The data first and the programs last, so that a removal that failed can be run again.
     going = (data if args.with_data else []) + [p for p, kind in made.paths.items() if kind == "program"]
     staying = [] if args.with_data else data
-    check_removal(going, agent if here else None)
+    check_removal(made, going)
 
     print("This removes:")
     for line in going + [f"the account {agent}"] * (here and args.with_data):
@@ -617,7 +636,7 @@ def uninstall(args):
         print(f"  {line}")
     print("  your lab repo, every package, and Claude Code's package repository", flush=True)
     agree(args.yes)
-    check_removal(going, agent if here else None)
+    check_removal(made, going)
 
     try:
         if args.with_data:
@@ -632,11 +651,13 @@ def uninstall(args):
         for path in [p for p in going if p not in data]:
             take_off(made, path)
         for path in [p for p, kind in reversed(made.paths.items()) if kind == "folder" and p != config.FOLDER]:
-            if not os.path.lexists(path) or not os.listdir(path):
-                if os.path.lexists(path):
-                    os.rmdir(path)
-                del made.paths[path]
-        if args.with_data:
+            with contextlib.suppress(FileNotFoundError):
+                if os.listdir(path) or os.path.ismount(path):
+                    continue
+                os.rmdir(path)
+            del made.paths[path]
+        # @spec INSTALL-059
+        if args.with_data or not set(made.paths) - {config.FOLDER}:
             os.unlink(LIST)
             if config.FOLDER in made.paths and not os.listdir(config.FOLDER):
                 os.rmdir(config.FOLDER)
@@ -654,19 +675,28 @@ def take_off(made, path):
         made.write()
 
 
-def check_removal(going, agent):
+def mount_places(mountinfo):
+    """Where filesystems are mounted, from /proc/self/mountinfo, which writes some characters as octal."""
+    places = [line.split(b" ")[4] for line in mountinfo.split(b"\n") if line]
+    return [os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), place)) for place in places]
+
+
+def check_removal(made, going):
     problems = []
-    if agent:
+    agent = made.settings["agent.account"]
+    if account(agent):
         for option in ("-u", "-U"):  # by effective and by real account
             if run("pgrep", option, agent, ok=(0, 1)).returncode == 0:
                 problems = [f"{agent} still has a process running; end its sessions first"]
     for path in going:
-        above = bad_place(path) if os.path.lexists(path) else None
+        if overlap(path, made.settings["paths.lab"]):
+            problems.append(f"{path} overlaps your lab folder, {made.settings['paths.lab']}")
+        above = bad_place(path)
         if above:
             problems.append(f"{path} cannot be removed safely: {above} has to be a real folder of root's that not everyone can write")
-    for line in Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines():
-        place = line.split(" ")[4].encode().decode("unicode_escape")
+    for place in mount_places(Path("/proc/self/mountinfo").read_bytes()):
         if any((place + "/").startswith(path + "/") for path in going):
-            problems.append(f"another filesystem is mounted at {place}; unmount it first")
+            shown = place.encode(errors="backslashreplace").decode()
+            problems.append(f"another filesystem is mounted at {shown}; unmount it first")
     if problems:
         raise Refused(*problems)

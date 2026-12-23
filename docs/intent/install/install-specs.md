@@ -15,7 +15,8 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-007**: If the agent account or a group of its name, its home, the state folder, the work folder, the program folder, the program link or the settings file exists and is not in the list of what was made, then the installer shall name each one that does, leave the machine unchanged and exit with status 1.
 - [x] **INSTALL-008**: If a folder that would hold the state or the work folder is a link, does not belong to root, or can be written by its group or others, then the installer shall name it, leave the machine unchanged and exit with status 1.
 - [x] **INSTALL-011**: If the config file names another owner's account, agent account, lab, state or work folder than the list of what was made records, then the installer shall name each key that differs, leave the machine unchanged and exit with status 1.
-- [x] **INSTALL-012**: If the state or work folder is, holds or lies in the agent account's home, the program folder, the settings file's folder or the owner's home, then the installer shall name it, leave the machine unchanged and exit with status 1.
+- [x] **INSTALL-012**: If the state or work folder is, holds or lies in the agent account's home, the program folder, the settings file's folder or the owner's home, or the lab folder is, holds or lies in any of these but the owner's home, then the installer shall name it, leave the machine unchanged and exit with status 1.
+- [x] **INSTALL-017**: If the agent account's home, the program folder, the program link or the settings file would lie under a link, or under a folder that does not belong to root or that every account can write, then the installer shall name that folder, leave the machine unchanged and exit with status 1.
 - [x] **INSTALL-013**: If `/etc/lid-homelab` is there and is not a real folder that belongs to root and that only root can write, then the installer shall leave the machine unchanged and exit with status 1.
 - [x] **INSTALL-014**: If Claude Code's package is not installed and the system's package sources name its repository, or its key file is there, with other contents than the installer writes, then the installer shall name the file, leave the machine unchanged and exit with status 1.
 - [x] **INSTALL-015**: If another machine-wide Claude Code settings file cannot be read as JSON or sets `strictKnownMarketplaces` or `blockedMarketplaces`, then the installer shall name the file, leave the machine unchanged and exit with status 1.
@@ -34,17 +35,17 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-025**: While the package is installed, the agent account shall be able to write none of these, nor to replace them: the config file, the list of what was made, the programs, LID, the settings file and the state folder.
 - [x] **INSTALL-026**: When it finishes, the installer shall check INSTALL-025 as the agent account, that `sudo` allows that account nothing and that it is in no group but its own, and exit with status 1 naming what failed if any of these does not hold.
 - [x] **INSTALL-027**: The installer shall add each account, file and folder it makes to the list before making it, apart from the list and the folder holding it, and from packages and the files that set up their repository.
-- [x] **INSTALL-028**: When it finishes and the agent account has no Claude Code login, the installer shall tell the owner how to make one with a command that runs no file the agent account can write, and shall neither ask for nor store a credential.
+- [x] **INSTALL-028**: When it finishes and the agent account has no Claude Code login, the installer shall tell the owner how to make one with a command that starts no login shell, shall warn the owner not to type their own password into that session, and shall neither ask for nor store a credential.
 - [x] **INSTALL-029**: If a step fails, then the installer shall stop there, name the step, say that running it again carries on, and exit with status 1.
 
 - [x] **INSTALL-031**: While the installer runs the package manager, it shall not be stopped by an interrupt from the terminal or by the loss of it.
 - [x] **INSTALL-032**: The installer shall change the owner or mode of no folder that was there before it and is not in the list, and shall leave no file of root's in the checkout it is run from.
-- [x] **INSTALL-033**: An owner's own installation of LID in Claude Code shall work as before after an install and after an uninstall.
+- [x] **INSTALL-033**: An owner's own installation of LID in Claude Code shall stay installed and enabled after an install, beside root's copy, and after an uninstall.
 - [x] **INSTALL-034**: If a command run as the agent account does not end within three minutes, then the installer shall end it and treat the step as failed.
 
 ## Again
 
-- [x] **INSTALL-040**: When run on a machine it installed, or where an earlier run stopped part-way, the installer shall bring programs, LID, settings, owners and modes to what a first run makes, a missing or wrongly owned home of the agent account included, and shall not change the config file, the agent account's home other than Claude Code's record of plugins, or the contents of the state and work folders.
+- [x] **INSTALL-040**: When run on a machine it installed, or where an earlier run stopped part-way, the installer shall bring programs, LID, settings, owners and modes to what a first run makes, a missing agent account, made again under its old number, and a missing or wrongly owned home folder of it (not what is in the folder) included, and shall not change the config file, the agent account's home other than Claude Code's record of plugins, or the contents of the state and work folders.
 
 ## Taking it off
 
@@ -53,6 +54,8 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-052**: `uninstall` shall not remove the lab repo or any package, also where `--with-data` is given.
 - [x] **INSTALL-053**: If the agent account has a process running, by real or effective account, when `uninstall` starts or when its question has been answered, then `uninstall` shall remove nothing and exit with status 1.
 - [x] **INSTALL-054**: `uninstall` shall go on only after a yes, or where `--yes` is given.
+- [x] **INSTALL-058**: If an account by the agent account's name exists and is not the one the installer made, then `uninstall --with-data` shall say so, remove nothing and exit with status 1.
+- [x] **INSTALL-059**: When nothing the installer made is left after an `uninstall`, it shall remove the list of what was made.
 - [x] **INSTALL-056**: If another filesystem is mounted at or below something `uninstall` would remove, then it shall name the place, remove nothing and exit with status 1.
 - [x] **INSTALL-057**: If a folder above something `uninstall` would remove is a link, does not belong to root or can be written by every account, then `uninstall` shall not remove that thing and shall exit with status 1.
 - [x] **INSTALL-055**: When the installer is run after an `uninstall` without `--with-data`, it shall use the account, folders and config file that were kept.

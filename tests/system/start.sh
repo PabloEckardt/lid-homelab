@@ -11,6 +11,6 @@ command -v python3 >/dev/null && had=yes || had=no
 if sh install.sh --owner alex </dev/null >/tmp/first.log 2>&1; then echo "went ahead without a yes"; exit 1; fi
 cat /tmp/first.log
 grep -q -- --yes /tmp/first.log
-command -v python3 >/dev/null
+command -v python3 >/dev/null  # @spec INSTALL-003
 echo "python3 was there before: $had"
 exec python3 -B tests/system/inside.py -v "$1"

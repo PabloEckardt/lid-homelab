@@ -320,8 +320,10 @@ class Story(OnAMachine):
         sh("groupdel", "docker")
         self.assertEqual(r.returncode, 1)
         self.assertIn("docker", r.stderr)
-        os.chmod("/usr/local/bin", 0o777)
+        shutil.chown("/usr/local/bin", "root", "lidagent")
+        os.chmod("/usr/local/bin", 0o775)
         r = self.install("--yes")
+        shutil.chown("/usr/local/bin", "root", "root")
         os.chmod("/usr/local/bin", 0o755)
         self.assertEqual(r.returncode, 1)
         self.assertIn("lidagent can write /usr/local/bin", r.stderr)
@@ -421,7 +423,8 @@ class Hazards(OnAMachine):
         CONFIG.parent.mkdir()
         try:
             for line in ('work = "/home/lidagent/a/work"', 'work = "/home/lidagent"', 'state = "/home/lidagent/state"',
-                         f'work = "{I.LIB}/x"', 'work = "/usr/local/lib"', 'state = "/etc/claude-code"', 'work = "/home/alex/w"'):
+                         f'work = "{I.LIB}/x"', 'work = "/usr/local/lib"', 'state = "/etc/claude-code"', 'work = "/home/alex/w"',
+                         'lab = "/home/lidagent/lab"', f'lab = "{I.LIB}/lab"', 'lab = "/etc/claude-code/lab"'):
                 CONFIG.write_text(config_with(line))
                 self.refused("--yes", says=line.split('"')[1])
         finally:
@@ -436,6 +439,18 @@ class Hazards(OnAMachine):
         shutil.chown(CONFIG.parent, "alex")
         self.refused("--owner", "alex", "--yes", says=str(CONFIG.parent))
         CONFIG.parent.rmdir()
+
+    # @spec INSTALL-017
+    def test_02_places_that_could_not_be_removed(self):
+        Path("/etc/claude-code").mkdir()
+        shutil.chown("/etc/claude-code", "alex")
+        self.refused("--owner", "alex", "--yes", says="/etc/claude-code")
+        os.rmdir("/etc/claude-code")
+        self.assertEqual(sh("mv", "/usr/local/lib", "/usr/local/lib-moved").returncode, 0)
+        os.symlink("/usr/local/lib-moved", "/usr/local/lib")
+        self.refused("--owner", "alex", "--yes", says="/usr/local/lib")
+        os.unlink("/usr/local/lib")
+        self.assertEqual(sh("mv", "/usr/local/lib-moved", "/usr/local/lib").returncode, 0)
 
     # @spec INSTALL-014
     def test_03_another_source_for_claude_code(self):
@@ -458,7 +473,30 @@ class Hazards(OnAMachine):
         for text in ('{"strictKnownMarketplaces": []}', '{"blockedMarketplaces": []}', "{broken"):
             (top / "managed-settings.json").write_text(text)
             self.refused("--owner", "alex", "--yes", says=str(top / "managed-settings.json"))
+        (top / "managed-settings.json").unlink()
+        SETTINGS.parent.mkdir()
+        (SETTINGS.parent / "10-other.json").write_text('{"strictKnownMarketplaces": []}')
+        self.refused("--owner", "alex", "--yes", says="10-other.json")
         shutil.rmtree(top)
+
+    # @spec INSTALL-029, INSTALL-059
+    def test_05_packages_that_fail(self):
+        CONFIG.parent.mkdir()
+        CONFIG.write_text(config_with())
+        copy = Path(tempfile.mkdtemp()) / "c"
+        shutil.copytree(REPO, copy)
+        module = copy / "lid_homelab/install.py"
+        module.write_text(module.read_text().replace('"claude-code")', '"claude-code", "no-such-package")'))
+        r = sh("sh", copy / "install.sh", "--yes")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no-such-package", r.stderr)
+        for path in (I.APT_LIST, I.APT_KEY, I.DNF_LIST, I.DNF_KEY):
+            self.assertFalse(os.path.lexists(path), path)
+        r = sh(REPO / "bin/lid-homelab", "uninstall", "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(I.LIST))
+        self.refused(says="--yes")  # it would go ahead
+        shutil.rmtree(CONFIG.parent)
 
     # ---- an install among an owner's own things ----
 
@@ -472,7 +510,7 @@ class Hazards(OnAMachine):
         stub = Path("/usr/local/bin/claude")
         stub.write_text("#!/bin/sh\ntouch /tmp/stub-was-run\n")
         stub.chmod(0o755)
-        code, out = on_a_terminal(["sh", REPO / "install.sh", "--owner", "alex", "--yes"],
+        code, out = on_a_terminal(["sh", "-c", f"umask 077; exec sh {REPO}/install.sh --owner alex --yes"],
                                   [("- packages", 2, b"\x03"), ("- packages", 2, b"\x03")])
         self.assertEqual(code, 0, out)
         if shutil.which("dpkg"):
@@ -481,6 +519,7 @@ class Hazards(OnAMachine):
         stub.unlink()
         self.assertEqual(oct(stat.S_IMODE(os.stat(folder).st_mode)), "0o2770")
         self.assertEqual(sh("find", "/home/alex", "-not", "-user", "alex").stdout, "")
+        self.assertEqual(as_account("alex", PROGRAM, "config", "check").stdout, "ok\n")  # whatever root's umask was
 
     # @spec INSTALL-011
     def test_11_a_changed_config(self):
@@ -521,6 +560,30 @@ class Hazards(OnAMachine):
                 self.assertEqual(differences(before, picture()), [])
         Path(I.LIST).write_text(good)
 
+    # @spec INSTALL-040, INSTALL-058
+    def test_13_the_account_made_again(self):
+        uid = pwd.getpwnam("lidagent").pw_uid
+        agent("echo mine > ~/note")
+        sh("userdel", "lidagent")
+        for name in ("eve", "lidagent"):
+            self.assertEqual(sh("useradd", "--no-create-home", name).returncode, 0)
+        self.assertEqual(pwd.getpwnam("eve").pw_uid, uid)
+        self.refused("--yes", says="lidagent")
+        self.removal_refused("lidagent")
+        sh("userdel", "lidagent")
+        r = self.install("--yes")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(str(uid), r.stderr)
+        sh("userdel", "eve")
+        Path("/etc/passwd.lock").write_text("1")
+        self.assertEqual(self.install("--yes").returncode, 1)
+        os.unlink("/etc/passwd.lock")
+        self.assertEqual(json.loads(Path(I.LIST).read_text())["accounts"], {"lidagent": uid})
+        r = self.install("--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(pwd.getpwnam("lidagent").pw_uid, uid)
+        self.assertEqual(agent("cat ~/note && touch ~/note").stdout, "mine\n")
+
     # ---- taking it off, against what the agent account may have left ----
 
     def removal_refused(self, says):
@@ -545,22 +608,48 @@ class Hazards(OnAMachine):
         started[0].kill()
         started[0].wait()
         real, other = pwd.getpwnam("lidagent").pw_uid, pwd.getpwnam("alex").pw_uid
-        p = subprocess.Popen([sys.executable, "-c", f"import os,time; os.setresuid({real},{other},{other}); time.sleep(100)"])
-        time.sleep(0.5)
-        self.removal_refused("running")
-        p.kill()
-        p.wait()
+        for ids in ((real, other, other), (other, real, real)):
+            p = subprocess.Popen([sys.executable, "-c", f"import os,time; os.setresuid(*{ids}); time.sleep(100)"])
+            time.sleep(0.5)
+            self.removal_refused("running")
+            p.kill()
+            p.wait()
 
     # @spec INSTALL-056
     def test_21_a_mount(self):
         data = Path("/data/films")
         data.mkdir(parents=True)
         (data / "film").write_text("precious")
-        (WORK / "media").mkdir()
-        self.assertEqual(sh("mount", "--bind", data, WORK / "media").returncode, 0)
-        self.removal_refused(str(WORK / "media"))
-        sh("umount", WORK / "media")
+        odd = os.fsdecode(b"/data/\xff\x0c\x0c")  # stays mounted: a name elsewhere must not get in the way
+        os.mkdir(odd)
+        self.assertEqual(sh("mount", "--bind", data, odd).returncode, 0)
+        media = WORK / "Bü ro/media"
+        media.mkdir(parents=True)
+        self.assertEqual(sh("mount", "--bind", data, media).returncode, 0)
+        self.removal_refused(str(media))
+        sh("umount", media)
         self.assertEqual((data / "film").read_text(), "precious")
+
+    # @spec INSTALL-056, INSTALL-057
+    def test_21_the_last_guard(self):
+        """remove() by itself, for what changes between the checks and the removal."""
+        top = Path("/srv/guard")
+        (top / "real/x").mkdir(parents=True)
+        (top / "link").symlink_to(top / "real")
+        (top / "alex").mkdir()
+        (top / "alex/x").mkdir()
+        shutil.chown(top / "alex", "alex")
+        for path in (top / "link/x", top / "alex/x"):
+            with self.assertRaises(I.Failed):
+                I.remove(path)
+            self.assertTrue(path.exists())
+        self.assertEqual(sh("mount", "-t", "tmpfs", "none", top / "real/x").returncode, 0)
+        (top / "real/x/film").write_text("precious")
+        with self.assertRaises(I.Failed):
+            I.remove(top / "real")
+        self.assertEqual((top / "real/x/film").read_text(), "precious")
+        sh("umount", top / "real/x")
+        shutil.rmtree(top)
 
     # @spec INSTALL-057
     def test_22_a_folder_above(self):
@@ -588,9 +677,12 @@ class Hazards(OnAMachine):
         self.assertEqual(as_account("lidagent", sys.executable, "-c", deep).returncode, 0)
         agent("cp /bin/sh /var/tmp/s; chmod 4755 /var/tmp/s; mkdir /tmp/mine; touch /tmp/mine/x")
         Path("/tmp/of-alex").write_text("kept")
+        mail = Path("/var/spool/mail/lidagent" if os.path.isdir("/var/spool/mail") else "/var/mail/lidagent")
+        mail.write_text("mail")
+        shutil.chown(mail, "lidagent")
         r = sh(PROGRAM, "uninstall", "--yes", "--with-data")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for path in (STATE, WORK, "/home/lidagent", I.LIB, PROGRAM, SETTINGS, CONFIG.parent, "/var/tmp/s", "/tmp/mine"):
+        for path in (STATE, WORK, "/home/lidagent", I.LIB, PROGRAM, SETTINGS, CONFIG.parent, "/var/tmp/s", "/tmp/mine", mail):
             self.assertFalse(os.path.lexists(path), path)
         for path in (LAB / "why", SETTINGS.parent, "/tmp/of-alex", "/data/films/film"):
             self.assertTrue(os.path.exists(path), path)

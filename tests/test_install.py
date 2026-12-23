@@ -1,9 +1,12 @@
 """The installer's decisions that need no root and no real machine. tests/system covers what it does to one."""
 import hashlib
 import json
+import os
+import signal
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lid_homelab import config, install
 
@@ -41,6 +44,33 @@ class Decisions(unittest.TestCase):
             self.assertIn("https://downloads.claude.ai/claude-code/", text)
         self.assertIn("signed-by=", install.APT_SOURCE)
         self.assertIn("gpgcheck=1", install.DNF_REPO)
+
+    # @spec INSTALL-031
+    def test_the_package_manager_is_not_stopped(self):
+        ran = []
+
+        def package_manager(*command, **kw):
+            ran.append(command[0])
+            for s in (signal.SIGINT, signal.SIGHUP):  # Ctrl-C, and a lost terminal
+                os.kill(os.getpid(), s)
+        before = [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGHUP)]
+        with mock.patch.object(install, "run", package_manager):
+            install.install_packages("fedora", ["git"])
+            install.install_packages("debian", ["git"])
+        self.assertEqual(set(ran), {"dnf", "apt-get"})
+        self.assertEqual([signal.getsignal(s) for s in (signal.SIGINT, signal.SIGHUP)], before)
+
+    # @spec INSTALL-034
+    def test_agent_commands_have_a_limit(self):
+        with mock.patch.object(install, "run") as run:
+            install.as_agent("lidagent", "true")
+        self.assertEqual(run.call_args.kwargs["timeout"], 180)
+
+    # @spec INSTALL-056
+    def test_mount_places(self):
+        lines = (b"1 2 0:1 / /srv/B\xc3\xbcro/a\\040b\\134 rw - ext4 x rw\n"
+                 b"1 2 0:1 / /srv/\xff\x0c\x0c rw - ext4 x rw\n1 2 0:1 / /srv/plain rw - ext4 x rw\n")
+        self.assertEqual(install.mount_places(lines), ["/srv/Büro/a b\\", os.fsdecode(b"/srv/\xff\x0c\x0c"), "/srv/plain"])
 
     # @spec INSTALL-034
     def test_a_command_that_never_ends(self):

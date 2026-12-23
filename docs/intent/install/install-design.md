@@ -37,16 +37,16 @@ First it checks everything it can without changing anything (*What it refuses*).
 
 1. **Config.** `/etc/lid-homelab/`, and the config file when there is none.
 2. **Packages.** `git`, `tmux`, `sudo`, `util-linux`, `procps` and Claude Code, from the system's package manager. Claude Code comes from Anthropic's signed repository, whose key is kept in this repo and checked against the fingerprint Anthropic publishes. A package installed this way belongs to root and does not update itself. When Claude Code's package is there already, neither it nor its repository is touched. This step takes no notice of Ctrl-C or a lost connection, since a package manager stopped half-way leaves the whole system's packages stuck.
-3. **The agent account**, with a home of its own that only it can read, a locked password and no other group. On a later run a missing home is made again.
+3. **The agent account**, with a home of its own that only it can read, a locked password and no other group. On a later run a missing home is made again, and a missing account is made again under its old number, so that its files are still its own. When another account has that number by now, the installer stops.
 4. **Folders.** `paths.state`, which belongs to the owner and which nobody else can read, and `paths.work`, which belongs to the agent account and which the owner's group can read. The lab repo is made by Onboarding, not here.
-5. **LID**, at the version the package names, fetched from its public repository by tag and refused when the commit is not the one the package names. The copy's plugin marketplace is renamed `lid-homelab`, so that it does not take the place of a LID that the owner has installed for themselves.
+5. **LID**, at the version the package names, fetched from its public repository by tag and refused when the commit is not the one the package names. The copy's plugin marketplace is renamed `lid-homelab`, so that it does not take the place of a LID that the owner has installed for themselves. Such an owner then has both on, and Claude Code loads the skills of both. At the same version that is only repetition; at different versions it is worth removing one's own.
 6. **The programs**, in `/usr/local/lib/lid-homelab/`, with a link at `/usr/local/bin/lid-homelab`.
 7. **Claude Code's settings for the whole machine**, in `/etc/claude-code/managed-settings.d/50-lid-homelab.json`. They turn on LID from root's copy. No account can turn off what is set there. They hold for the owner's own Claude Code sessions too, which need LID as much.
 8. **LID for the agent account.** Claude Code keeps a record in each account's home of the plugins it has. It fills that in by itself when a session starts, though a session that ends at once can be over before it has. So the installer makes the agent account's record itself.
 
 The agent can delete its record, which is in its home. It cannot turn the plugins off, and the next session puts the record back.
 
-It ends by checking the result as the agent account: that it can write none of the files and folders that belong to root or the owner, that `sudo` gives it nothing, and that it is in no group but its own, since a group such as `docker` is as good as root. Then, when the agent account has no Claude Code login yet, it says how the owner makes one, which needs a browser and the owner's own plan or key. The command it gives starts Claude Code directly and not through a login shell, whose start-up files the agent can write: they could show the owner a false password prompt.
+It ends by checking the result as the agent account: that it can write none of the files and folders that belong to root or the owner, that `sudo` gives it nothing, and that it is in no group but its own, since a group such as `docker` is as good as root. Then, when the agent account has no Claude Code login yet, it says how the owner makes one, which needs a browser and the owner's own plan or key. The command it gives starts Claude Code directly and not through a login shell, which would first run start-up files the agent can write. Claude Code still reads the agent's own settings, which can run commands as well, so everything shown in that session is the agent's word. The installer tells the owner never to type their own password there.
 
 A failure says which step failed, what it had done, and that running it again carries on from there.
 
@@ -55,7 +55,8 @@ A failure says which step failed, what it had done, and that running it again ca
 - A machine it does not support, or being run by an account other than root.
 - An owner's account that does not exist, or that is `root`.
 - A config file that the config loader refuses, one that names other accounts or folders than the first install, or a config folder that others than root can write.
-- A state or work folder that is, holds or lies in the agent account's home, the program folder, the settings file's folder or the owner's home.
+- A state or work folder that is, holds or lies in the agent account's home, the program folder, the settings file's folder or the owner's home. A lab folder that overlaps any of these but the owner's home.
+- A home, program folder, link or settings file whose place lies under a link, or under a folder that is not root's or that every account can write. It could not be removed safely later.
 - An agent account or a group of that name, a state or work folder, a program folder or link, or a settings file that is there already and that is not in the list of what it made.
 - A state or work folder under a folder that does not belong to root, that others can write, or that is a link. Whoever controls the folder above controls the folder.
 - When Claude Code's package is still to be installed: a package source or key for it that is there already and differs from the one this would write. Two entries for one repository can stop the package manager altogether.
@@ -77,7 +78,7 @@ A second run does the same steps. It replaces the programs, LID and the settings
 
 ## Taking it off
 
-`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while the agent account has a process running, by its real or its effective account, and looks again after the answer. It also refuses when another filesystem is mounted inside something it would remove.
+`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while the agent account has a process running, by its real or its effective account, and looks again after the answer. It also refuses when another filesystem is mounted inside something it would remove, and, with `--with-data`, when the account that goes by the agent account's name is not the one that was made.
 
 - **Removed:** the settings file, the programs, their link and LID.
 - **Stays:** the agent account and its home, the state and work folders, the config file and the list. It prints them, and says that installing again picks them up.
