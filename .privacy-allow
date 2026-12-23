@@ -3,3 +3,4 @@
 ipv4: 9.9.9.9 -- a public DNS resolver, the example in the privacy design
 host: x.lan.y -- an example of a setting's name in the privacy design
 host: box.ts.net.crt -- an example of a file's name in the privacy design
+ipv4: 1.2.3.4 -- part of a made-up version number in an early test
