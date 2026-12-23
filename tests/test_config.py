@@ -2,6 +2,8 @@ import contextlib
 import io
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -9,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from lid_homelab import config
-from lid_homelab.__main__ import main
+from lid_homelab.cli import main
 
 ROOT = Path(__file__).resolve().parent.parent
 MINIMAL = 'format = 1\n[owner]\nname = "Alex"\naccount = "alex"\n'
@@ -72,6 +74,13 @@ class Contents(unittest.TestCase):
         self.assertTrue(any("colour" in p for p in problems("colour = 1\n" + MINIMAL)))
 
     # @spec CONFIG-003
+    def test_a_quoted_key_is_not_the_nested_one(self):
+        got = problems('format = 1\n"owner.name" = "Alex"\n"owner.account" = "alex"\n')
+        self.assertTrue(any("owner.name is not" in p for p in got))
+        got = problems('"agent.account" = "helper"\n' + MINIMAL + '[agent]\naccount = "other"\n')
+        self.assertTrue(any("agent.account is not" in p for p in got))
+
+    # @spec CONFIG-003
     def test_a_value_where_a_table_belongs(self):
         self.assertTrue(any("page" in p for p in problems(MINIMAL.replace("format = 1", "format = 1\npage = 3"))))
 
@@ -110,9 +119,19 @@ class Contents(unittest.TestCase):
             with self.subTest(lab=lab, work=work):
                 got = problems(MINIMAL + f'[paths]\nlab = "{lab}"\nwork = "{work}"\n')
                 self.assertTrue(any("paths.lab" in p and "paths.work" in p for p in got))
+        for one, two in (("lab", "state"), ("work", "state")):
+            got = problems(MINIMAL + f'[paths]\n{one} = "/data/x"\n{two} = "/data/x/y"\n')
+            self.assertTrue(any(f"paths.{one}" in p and f"paths.{two}" in p for p in got))
         # against a default, and a shared beginning that is not a shared folder
         self.assertTrue(problems(MINIMAL + '[paths]\nwork = "/var/lib/lid-homelab/work"\n'))
         self.assertEqual(problems(MINIMAL + '[paths]\nlab = "/data/x"\nwork = "/data/xy"\n'), [])
+
+    # @spec CONFIG-008
+    def test_paths_may_not_overlap_the_configs_own_folder(self):
+        for key in ("lab", "work", "state"):
+            for path in ("/etc/lid-homelab", "/etc/lid-homelab/x"):
+                got = problems(MINIMAL + f'[paths]\n{key} = "{path}"\n')
+                self.assertTrue(any(f"paths.{key}" in p and "/etc/lid-homelab" in p for p in got))
 
     # @spec CONFIG-009
     def test_port(self):
@@ -140,6 +159,8 @@ class Contents(unittest.TestCase):
     def test_not_text_or_not_toml(self):
         self.assertIn("UTF-8", problems(b"\xff\xfe")[0])
         self.assertIn("TOML", problems("format = = 1")[0])
+        self.assertIn("TOML", problems(MINIMAL + "[page]\nport = " + "9" * 5000)[0])
+        self.assertIn("TOML", problems("x = " + "[" * 5000)[0])
 
 
 class SystemFile(unittest.TestCase):
@@ -168,13 +189,27 @@ class SystemFile(unittest.TestCase):
     # @spec CONFIG-020
     def test_the_path_is_fixed(self):
         self.assertEqual((config.SYSTEM_PATH, config.ROOT_UID), ("/etc/lid-homelab/config.toml", 0))
-        elsewhere = {k: "/nonexistent" for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "LID_HOMELAB_CONFIG", "PWD")}
-        with mock.patch.dict(os.environ, elsewhere):
+
+        class Untouchable(dict):
+            def refuse(self, *a, **k):
+                raise AssertionError("the loader consulted the environment")
+            __getitem__ = __contains__ = __iter__ = get = items = keys = values = copy = refuse
+        with mock.patch.object(os, "environ", Untouchable()), \
+             mock.patch.object(os, "getenv", Untouchable().refuse):
             self.assertEqual(self.load().values["owner.account"], "alex")
 
     # @spec CONFIG-021
     def test_owner_and_mode_of_file_and_folder(self):
         self.assertIn("root", self.refused(uid=os.getuid() + 1))
+        real = os.stat, os.fstat
+        other = os.getuid() + 1
+
+        def owned(info):
+            return os.stat_result([other if i == 4 else v for i, v in enumerate(info[:10])])
+        with mock.patch.object(config.os, "stat", lambda *a, **k: owned(real[0](*a, **k))):
+            self.assertEqual(self.refused(), f"{self.dir} does not belong to root")
+        with mock.patch.object(config.os, "fstat", lambda *a: owned(real[1](*a))):
+            self.assertEqual(self.refused(), f"{self.file} does not belong to root")
         for path, modes in ((self.file, (0o664, 0o646)), (self.dir, (0o775, 0o757))):
             keep = path.stat().st_mode & 0o777
             for mode in modes:
@@ -252,6 +287,32 @@ class Command(unittest.TestCase):
         doc = tomllib.loads(example.read_text())
         keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) for k in v} | {"format"}
         self.assertEqual(keys, set(design_keys()))
+
+    # @spec CONFIG-035
+    def test_the_program_loads_nothing_planted(self):
+        program = ROOT / "bin" / "lid-homelab"
+        self.assertEqual(program.read_text().splitlines()[0], "#!/usr/bin/python3 -I")
+        self.assertTrue(os.access(program, os.X_OK))
+        here = self.file.parent
+        for name in ("tomllib.py", "argparse.py", "sitecustomize.py", "lid_homelab.py"):
+            (here / name).write_text("print('planted')\n")
+        link = here / "link"
+        link.symlink_to(program)
+        env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(here), "HOME": str(here), "LC_ALL": "C"}
+        self.file.write_text(MINIMAL.replace("Alex", "Zoë"))
+        for start in (program, link):
+            r = subprocess.run([sys.executable, "-I", str(start), "config", "show", "--file", str(self.file)], cwd=here,
+                               env=env, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            self.assertNotIn("planted", r.stdout)
+
+    # @spec CONFIG-036
+    def test_not_run_as_a_module(self):
+        for name in ("lid_homelab", "lid_homelab.cli"):
+            r = subprocess.run([sys.executable, "-m", name, "config", "check", "--file", str(ROOT / "config.example.toml")],
+                               cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("ok", r.stdout)
 
     def test_wrong_use(self):
         self.assertEqual(run("config", "mend")[0], 2)

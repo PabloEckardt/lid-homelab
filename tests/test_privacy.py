@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -13,6 +14,8 @@ SCAN = ROOT / "tools" / "privacy-scan"
 D, C, AT, S = ".", ":", "@", "/"
 LAN = D.join(("192", "168", "7", "23"))
 ZERO = "0" * 40
+MAIL = "sam" + AT + "gmail.com"
+TOOLS = ("privacy-scan", "privacy-hook", "install-hooks")
 
 
 class Repo(unittest.TestCase):
@@ -50,9 +53,9 @@ class Repo(unittest.TestCase):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
 
-    def scan(self, *args, env=None, cwd=None):
+    def scan(self, *args, env=None, cwd=None, stdin=""):
         r = subprocess.run([sys.executable, str(SCAN), *args], cwd=cwd or self.repo, env={**self.env, **(env or {})},
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, input=stdin)
         self.assertNotIn("Traceback", r.stderr)
         return r
 
@@ -61,7 +64,7 @@ class Repo(unittest.TestCase):
         self.write("f.txt", text)
         r = self.scan("--staged")
         self.assertIn(r.returncode, (0, 1), r.stderr)
-        return [line.split()[1] for line in r.stdout.splitlines() if line.startswith("f.txt:")]
+        return sorted({line.split()[1] for line in r.stdout.splitlines() if line.startswith("f.txt:")})
 
 
 class Finds(Repo):
@@ -79,28 +82,34 @@ class Finds(Repo):
         self.check("ipv4",
                    [LAN, dot(("10", "0", "0", "5")), dot(("172", "20", "1", "1")), dot(("100", "80", "3", "4")),
                     dot(("81", "2", "69", "160")), f"http://{LAN}:8080/", f"host_{LAN}", f"ip={LAN}.", f"({LAN}/24)",
-                    dot(("169", "254", "3", "4")), f"::ffff:{LAN}"],
+                    dot(("169", "254", "3", "4")), f"::ffff:{LAN}", f"app.{LAN}.nip.io", f"...{LAN}", f"{LAN}.51234",
+                    dot(("192", "168", "007", "023")), dot(("1", "2", "3", "4", "5"))],
                    ["127.0.0.1", "0.0.0.0", "255.255.255.0", "224.0.0.251", "192.0.2.7", "198.51.100.7", "203.0.113.7",
-                    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "1.2.3", "1.2.3.4.5",
+                    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "1.2.3",
                     "300.1.1.1"])
 
     # @spec PRIVACY-002
     def test_ipv6(self):
         self.check("ipv6",
                    [C.join(("2a01", "4f8", "1", "2", "", "5")), C.join(("fd12", "3456", "", "1")),
-                    C.join(("fe80", "", "1ff", "fe23", "4567", "890a")), "[" + C.join(("2600", "", "1")) + "]:443"],
+                    C.join(("fe80", "", "1ff", "fe23", "4567", "890a")), "[" + C.join(("2600", "", "1")) + "]:443",
+                    "from " + C.join(("fe80", "", "1ff", "fe23", "4567", "890a")) + ": icmp_seq=1",
+                    "addr:" + C.join(("fd12", "3456", "", "1")), "face:" + C.join(("fd12", "3456", "", "1")),
+                    C.join(("2a01", "4f8", "1", "2", "3", "4", "5", "6")) + ":"],
                    ["::1", "2001:db8::1", "3fff::1", "12:30:45", "a::b", "[::2]", "std::string", "ff02::1", "2000::/3", "fc00::/7", "fd00::/8", "fe80::/10"])
 
     # @spec PRIVACY-003
     def test_mac(self):
         pairs = ("3c", "22", "fb", "0a", "1b", "2c")
-        self.check("mac", [C.join(pairs), "-".join(pairs).upper()],
+        self.check("mac", [C.join(pairs), "-".join(pairs).upper(), "mac:" + C.join(pairs), C.join(pairs) + ": associated",
+                            "mac-" + "-".join(pairs), C.join(pairs + ("01", "02"))],
                    ["00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "00:00:5e:00:53:01", "00-00-5E-00-53-AF",
                     C.join(pairs * 3)])
 
     # @spec PRIVACY-004
     def test_email(self):
-        self.check("email", ["sam" + AT + "gmail.com", "s.k+x" + AT + "mail.sam-k.org", "<sam" + AT + "proton.me>"],
+        self.check("email", ["sam" + AT + "gmail.com", "s.k+x" + AT + "mail.sam-k.org", "<sam" + AT + "proton.me>",
+                             "sam" + AT + "müller.de", "sam" + AT + "firma.xn--p1ai", MAIL + "-old"],
                    ["alex@example.com", "a@mail.example.org", "a@b.example", "a@b.test", "a@b.invalid",
                     "alex@users.noreply.github.com", "git@github.com", "noreply@anthropic.com", "backup@home.service",
                     "tick@home.timer", "pkg@1.2.3", "actions/checkout@v7.0.1"])
@@ -108,14 +117,17 @@ class Finds(Repo):
     # @spec PRIVACY-005
     def test_home(self):
         self.check("home", [S + "home/sam", S + "Users/sam/x", "box:" + S + "home/sam.k/x", "C:\\Users" + "\\sam\\x",
-                            "'" + S + "home/alexander'"],
+                            "'" + S + "home/alexander'", S + "home/alexé/x", S + "home/élodie", S + "home//sam", S + "var/home/sam",
+                            S + "mnt/disk/home/sam", "$ROOT" + S + "home/sam", "C:\\Users" + "\\Élodie", "c:\\users" + "\\sam",
+                            "file://" + S + "home/sam"],
                    ["/home/alex", "/home/alex/lab", "/Users/alex.", "/home/lidagent/x", "/home/<you>", "/home/$USER", "/home",
-                    "https://example.com/home/page"])
+                    "https://example.com/home/page", "src/pages/home/view.js"])
 
     # @spec PRIVACY-006
     def test_host(self):
-        self.check("host", ["nas" + ".lan", "box.tail1234" + ".ts.net", "http://nas" + ".lan:80/", "NAS" + ".LAN"],
-                   ["planet.land", "the .lan suffix", "nas.example"])
+        self.check("host", ["nas" + ".lan", "box.tail1234" + ".ts.net", "http://nas" + ".lan:80/", "NAS" + ".LAN", "nas" + ".lan.conf",
+                            "box.tail1234" + ".ts.net.crt", "*.nas" + ".lan", ".nas" + ".lan"],
+                   ["planet.land", "the .lan suffix", "nas.example", "app.ts", "ts.network", "a.ts.networks"])
 
     # @spec PRIVACY-007
     def test_secret(self):
@@ -124,13 +136,21 @@ class Finds(Repo):
                    ["-----BEGIN " + "OPENSSH PRIVATE KEY-----", "-----BEGIN " + "PRIVATE KEY-----", "gh" + "p_" + body[:36],
                     "github" + "_pat_" + body, "sk-" + "ant-api03-" + body, "sk-" + "proj-" + body,
                     "AK" + "IA" + "ABCDEFGH23456789", "xox" + "b-1234567890-" + body[:20], "tskey" + "-auth-" + body[:20],
-                    "AGE-SECRET-" + "KEY-1" + "Q" * 58],
+                    "AGE-SECRET-" + "KEY-1" + "Q" * 58, "AGE-SECRET-" + "KEY-PQ-1" + "Q" * 58, "xox" + "c-1234567890-" + body[:20],
+                    "xox" + "d-" + body, "xapp" + "-1-" + body, "PuTTY-User-Key-" + "File-3: ssh-ed25519",
+                    "---- BEGIN SSH2 " + "ENCRYPTED PRIVATE KEY ----"],
                    ["-----BEGIN PUBLIC KEY-----", "task-force", "sk-", "ghp_short"])
 
     # @spec PRIVACY-008
     def test_name(self):
         self.names("# mine\nzorblax\nMy Box\n\n")
         self.check("name", ["zorblax", "ZORBLAX-2", "the_zorblax_repo", "my box"], ["zorblaxes", "zorblax2", "mybox"])
+
+    # @spec PRIVACY-008
+    def test_name_with_accents_however_encoded(self):
+        for listed, used in (("NFC", "NFD"), ("NFD", "NFC")):
+            self.names(unicodedata.normalize(listed, "zorbläx") + "\n")
+            self.assertEqual(self.kinds("at " + unicodedata.normalize(used, "Zorbläx") + "\n"), ["name"])
 
     # @spec PRIVACY-009
     def test_binary(self):
@@ -147,6 +167,9 @@ class Finds(Repo):
         self.write("f.txt", "aB3." * 500_000 + "\n" + "a" * 2_000_000 + "\n" + "a:" * 1_000_000)
         r = subprocess.run([sys.executable, str(SCAN), "--staged"], cwd=self.repo, env=self.env, capture_output=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.write("f.txt", "/home/alex" * 200_000 + "\n" + "2001:db8:" * 200_000 + "\n" + "1.2." * 1000)
+        r = subprocess.run([sys.executable, str(SCAN), "--staged"], cwd=self.repo, env=self.env, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 1, r.stderr)
 
 
 class NamesAndExceptions(Repo):
@@ -170,6 +193,23 @@ class NamesAndExceptions(Repo):
         r = self.scan("--staged")
         self.assertEqual(r.returncode, 2)
         self.assertIn("line 2", r.stderr)
+
+    # @spec PRIVACY-025
+    def test_mark_and_comments(self):
+        self.names("\ufeffzorblax\nquuxly  # my nas\n#hidden\n")
+        self.assertEqual(self.kinds("zorblax"), ["name"])
+        self.assertEqual(self.kinds("quuxly"), ["name"])
+        self.assertEqual(self.kinds("hidden, my nas"), [])
+
+    # @spec PRIVACY-035
+    def test_unreadable_list(self):
+        self.names("")
+        f = self.home / ".config/lid-homelab/private-names"
+        f.write_bytes(b"caf\xe9\n")
+        self.assertEqual(self.scan("--staged").returncode, 2)
+        f.unlink()
+        f.mkdir()
+        self.assertEqual(self.scan("--staged").returncode, 2)
 
     # @spec PRIVACY-022
     def test_exception_is_for_the_whole_text_and_its_kind_and_staged(self):
@@ -214,7 +254,7 @@ class Modes(Repo):
 
     # @spec PRIVACY-030
     def test_staged_reads_whole_changed_files_and_no_others(self):
-        self.write("old.txt", LAN)
+        self.write("old.txt", LAN + "\n")
         self.commit()
         self.write("new.txt", "clean")
         self.assertEqual(self.scan("--staged").returncode, 0)
@@ -227,6 +267,18 @@ class Modes(Repo):
     def test_staged_from_a_folder_below_and_odd_paths(self):
         self.write("sub/ü \n:x.txt", LAN)
         self.assertEqual(self.scan("--staged", cwd=self.repo / "sub").returncode, 1)
+
+    # @spec PRIVACY-030
+    def test_staged_links_and_submodules(self):
+        self.names("zorblax\n")
+        (self.repo / "link").symlink_to(S + "home/sam/x")
+        self.git("add", "link")
+        self.assertEqual(self.scan("--staged").returncode, 1)
+        self.git("rm", "-qf", "link")
+        self.git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+        self.assertEqual(self.scan("--staged").returncode, 0)
+        self.git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",zorblax")
+        self.assertEqual(self.scan("--staged").returncode, 1)
 
     # @spec PRIVACY-030, PRIVACY-040
     def test_staged_paths(self):
@@ -247,11 +299,14 @@ class Modes(Repo):
     # @spec PRIVACY-032
     def test_message(self):
         f = self.base / "msg"
-        for text, code in ((f"fix {LAN}\n", 1), (f"fix\n\n# On {LAN}\n", 0),
+        for text, code in ((f"fix {LAN}\n", 1), (f"fix\n\n# On {LAN}\n", 1), (f"fix\n# - >8 -\n{LAN}\n", 1),
+                           (f"fix\n; ------------------------ >8 ------------------------\n{LAN}\n", 0),
                            (f"fix\n# ------------------------ >8 ------------------------\n{LAN}\n", 0)):
             with self.subTest(text):
                 f.write_text(text)
                 self.assertEqual(self.scan("--message", str(f)).returncode, code)
+        f.write_bytes(b"caf\xe9\n")
+        self.assertIn("binary", self.scan("--message", str(f)).stdout)
 
     # @spec PRIVACY-033
     def test_history_keeps_what_was_removed(self):
@@ -278,6 +333,12 @@ class Modes(Repo):
             "committer": lambda: self.commit(env={"GIT_COMMITTER_NAME": "zorblax"}),
             "tag message": lambda: self.git("tag", "-a", "t", "-m", LAN),
             "tagger": lambda: self.git("tag", "-a", "t", "-m", "x", env={"GIT_COMMITTER_EMAIL": "sam" + AT + "gmail.com"}),
+            "tag of a tag": lambda: (self.git("tag", "-a", "u", "-m", LAN), self.git("tag", "-a", "t", "-m", "x", "u"),
+                                     self.git("tag", "-d", "u")),
+            "branch name": lambda: self.git("branch", "side-zorblax"),
+            "binary": lambda: (self.write("b.png", b"\0"), self.commit(), self.git("rm", "-qf", "b.png"), self.commit()),
+            "message not UTF-8": lambda: self.git("-c", "i18n.commitEncoding=latin1", "commit", "-q", "--allow-empty", "-F",
+                                                  str(self.latin())),
             "other branch": lambda: (self.git("switch", "-qc", "side"), self.commit(LAN), self.git("switch", "-q", "main")),
             "detached": lambda: (self.git("switch", "-q", "--detach"), self.commit(LAN)),
         }
@@ -291,7 +352,74 @@ class Modes(Repo):
                 self.git("reset", "-q", "--hard", self.git("rev-list", "--max-parents=0", "HEAD").stdout.strip())
                 self.git("tag", "-d", "t", ok=False)
                 self.git("branch", "-D", "side", ok=False)
+                self.git("branch", "-D", "side-zorblax", ok=False)
                 self.assertEqual(self.scan("--history").returncode, 0, name)
+
+    def latin(self):
+        f = self.base / "latin"
+        f.write_bytes(b"caf\xe9\n")
+        return f
+
+    # @spec PRIVACY-033
+    def test_history_of_a_merged_signed_tag(self):
+        self.commit()
+        c = self.git("rev-parse", "HEAD").stdout.strip()
+        t = self.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        who = "Alex <alex@example.com> 1700000000 +0000"
+        for tagger, note in ((f"Sam <{MAIL}>", "x"), ("Alex <alex@example.com>", LAN)):
+            raw = (f"tree {t}\nparent {c}\nauthor {who}\ncommitter {who}\nmergetag object {c}\n type commit\n tag v1\n"
+                   f" tagger {tagger} 1700000000 +0000\n \n {note}\n\nmerge\n")
+            made = self.git("hash-object", "-t", "commit", "-w", "--stdin", input=raw).stdout.strip()
+            self.git("update-ref", "refs/heads/m", made)
+            self.assertEqual(self.scan("--history").returncode, 1)
+        self.git("update-ref", "-d", "refs/heads/m")
+        self.assertEqual(self.scan("--history").returncode, 0)
+
+    # @spec PRIVACY-033, PRIVACY-035
+    def test_history_is_what_git_stores(self):
+        self.write("a.txt", LAN)
+        self.commit()
+        bad = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("update-ref", "-d", "HEAD")
+        self.write("a.txt", "clean")
+        self.commit()
+        self.git("branch", "bad", bad)
+        self.git("replace", bad, "HEAD")
+        self.assertEqual(self.scan("--history").returncode, 1)
+        self.git("replace", "-d", bad)
+        blob = self.git("rev-parse", "bad:a.txt").stdout.strip()
+        (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.assertEqual(self.scan("--history").returncode, 2)
+
+    # @spec PRIVACY-040
+    def test_history_names_the_earliest_commit_with_that_version(self):
+        self.write("a.txt", LAN + "\n")
+        self.commit()
+        first = self.git("rev-parse", "HEAD").stdout.strip()
+        for i in range(3):
+            self.write("b.txt", str(i))
+            self.commit()
+        lines = [x for x in self.scan("--history").stdout.splitlines() if "ipv4" in x]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(first[:12], lines[0])
+
+    # @spec PRIVACY-036
+    def test_push_scans_what_is_sent(self):
+        self.commit()
+        clean = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("switch", "-qc", "side")
+        self.commit(LAN)
+        bad = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("tag", "-a", "t", "-m", LAN, clean)
+        tag = self.git("rev-parse", "t").stdout.strip()
+        ref = "refs/heads/x"
+        self.names("zorblax\n")
+        for line, code in ((f"{ref} {clean} {ref} {ZERO}\n", 0), (f"{ref} {bad} {ref} {ZERO}\n", 1), ("", 0),
+                           (f"(delete) {ZERO} {ref} {bad}\n", 0), (f"refs/tags/t {tag} refs/tags/t {ZERO}\n", 1),
+                           (f"{ref} {clean} refs/heads/zorblax {ZERO}\n", 1), ("nonsense\n", 2),
+                           (f"{ref} {'1' * 40} {ref} {ZERO}\n", 2)):
+            with self.subTest(line):
+                self.assertEqual(self.scan("--push", stdin=line).returncode, code)
 
     # @spec PRIVACY-033
     def test_history_of_a_merge(self):
@@ -314,12 +442,24 @@ class Modes(Repo):
         self.commit("two")
         self.git("clone", "-q", "--depth", "1", "file://" + str(self.repo), str(self.base / "shallow"))
         self.assertEqual(self.scan("--history", cwd=self.base / "shallow").returncode, 2)
+        self.assertEqual(self.scan("--history").returncode, 0)
+        grafts = self.repo / ".git/info/grafts"
+        grafts.parent.mkdir(exist_ok=True)
+        grafts.write_text(self.git("rev-parse", "HEAD").stdout)
+        self.assertEqual(self.scan("--history").returncode, 2)
+        grafts.unlink()
+        self.git("update-ref", "refs/odd/blob", self.git("hash-object", "-w", "--stdin", input="x").stdout.strip())
+        self.assertEqual(self.scan("--history").returncode, 2)
 
     # @spec PRIVACY-035
     def test_could_not_scan(self):
         self.assertEqual(self.scan("--staged", cwd=self.base).returncode, 2)
         self.assertEqual(self.scan("--message", str(self.base / "gone")).returncode, 2)
         self.assertEqual(self.scan().returncode, 2)
+        self.write("a.txt", "clean")
+        self.assertEqual(self.scan("--staged", env={"PATH": "/nonexistent"}).returncode, 2)
+        (self.repo / ".git/index").write_bytes(b"not an index")
+        self.assertEqual(self.scan("--staged").returncode, 2)
 
     # @spec PRIVACY-033
     def test_history_of_an_empty_repo(self):
@@ -330,7 +470,7 @@ class Output(Repo):
     # @spec PRIVACY-040, PRIVACY-041
     def test_never_prints_what_it_found(self):
         self.names("zorblax\n")
-        mail = "sam" + AT + "gmail.com"
+        mail = MAIL
         self.write(f"{LAN}/zorblax.txt", f"{LAN} {mail} zorblax\n")
         r = self.scan("--staged", env={"GIT_AUTHOR_EMAIL": mail})
         self.assertEqual(r.returncode, 1)
@@ -342,31 +482,121 @@ class Output(Repo):
         self.write("clean.txt", "clean")
         self.assertEqual(self.scan("--staged").returncode, 0)
 
+    # @spec PRIVACY-040, PRIVACY-041
+    def test_odd_names_on_a_plain_terminal(self):
+        self.write("ü\n.txt", LAN)
+        self.write("z.txt", LAN)
+        r = self.scan("--staged", env={"PYTHONIOENCODING": "ascii"})
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.count("ipv4"), 2)
+        self.assertIn("2 found", r.stdout.splitlines()[-1])
+        self.commit()
+        self.git("branch", "a\u2028b")
+        self.assertEqual(self.scan("--history").returncode, 1)
+
 
 class WhereItRuns(Repo):
-    # @spec PRIVACY-050
-    def test_hooks_refuse_the_commit(self):
-        for path in ("tools/privacy-scan", ".githooks/pre-commit", ".githooks/commit-msg"):
-            self.write(path, (ROOT / path).read_bytes())
-            (self.repo / path).chmod(0o755)
-            self.assertTrue(os.access(ROOT / path, os.X_OK), path)
+    def setUp(self):
+        super().setUp()
+        for name in TOOLS:
+            self.write(f"tools/{name}", (ROOT / "tools" / name).read_bytes(), add=False)
+            (self.repo / "tools" / name).chmod(0o755)
         self.git("add", "-A")
-        self.git("config", "core.hooksPath", ".githooks")
         self.git("commit", "-qm", "clean")
+
+    def install(self, cwd=None):
+        return subprocess.run([sys.executable, "tools/install-hooks"], cwd=cwd or self.repo, env=self.env,
+                              capture_output=True, text=True)
+
+    def refused(self, *args, **kw):
+        r = self.git(*args, ok=False, **kw)
+        self.assertNotEqual(r.returncode, 0, args)
+        self.assertIn("found.", r.stdout + r.stderr)
+
+    # @spec PRIVACY-050
+    def test_commits(self):
+        self.assertEqual(self.install().returncode, 0)
         self.write("a.txt", LAN)
-        self.assertNotEqual(self.git("commit", "-qm", "x", ok=False).returncode, 0)
+        self.refused("commit", "-qm", "x")
         self.write("a.txt", "clean")
-        self.assertNotEqual(self.git("commit", "-qm", f"at {LAN}", ok=False).returncode, 0)
-        mail = {"GIT_AUTHOR_EMAIL": "sam" + AT + "gmail.com"}
-        self.assertNotEqual(self.git("commit", "-qm", "x", ok=False, env=mail).returncode, 0)
+        self.refused("commit", "-qm", f"at {LAN}")
+        self.refused("commit", "-qm", "fix", "-m", f"# at {LAN}")
+        self.refused("commit", "-qm", "x", env={"GIT_AUTHOR_EMAIL": MAIL})
         self.git("commit", "-qm", "clean again")
+        self.git("switch", "-qc", "side")
+        self.write("b.txt", LAN)
+        self.git("commit", "-qnm", "slipped past")
+        self.git("switch", "-q", "main")
+        self.write("c.txt", "clean")
+        self.git("commit", "-qm", "on")
+        self.refused("merge", "-q", "--no-edit", "side")
+
+    # @spec PRIVACY-050
+    def test_a_branch_without_the_scan(self):
+        self.assertEqual(self.install().returncode, 0)
+        self.git("switch", "-q", "--orphan", "pages")
+        self.assertFalse((self.repo / "tools").exists())
+        self.write("i.html", LAN)
+        self.refused("commit", "-qm", "x")
+        self.write("i.html", "clean")
+        self.git("commit", "-qm", "x")
+
+    # @spec PRIVACY-052
+    def test_push(self):
+        remote = self.base / "remote.git"
+        self.git("init", "-q", "--bare", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.assertEqual(self.install().returncode, 0)
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-qc", "side")
+        self.write("b.txt", LAN)
+        self.git("commit", "-qnm", "slipped past")
+        self.git("push", "-q", "origin", "main")  # another branch's finding does not hold this one back
+        self.git("switch", "-q", "main")
+        self.git("cherry-pick", "side")
+        self.refused("push", "-q", "origin", "main")
+        self.git("tag", "-a", "t", "-m", LAN, "HEAD~1")
+        self.refused("push", "-q", "origin", "t")
+        self.assertEqual(self.git("ls-remote", str(remote)).stdout.count("refs/"), 1)
+
+    # @spec PRIVACY-053
+    def test_install_again_and_from_a_second_tree(self):
+        self.assertEqual(self.install().returncode, 0)
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.write_text(hook.read_text() + "# an older version\n")
+        self.git("worktree", "add", "-q", str(self.base / "two"))
+        self.assertEqual(self.install(cwd=self.base / "two").returncode, 0)
+        self.assertNotIn("older version", hook.read_text())
+        (self.base / "two/a.txt").write_text(LAN)
+        self.git("-C", str(self.base / "two"), "add", "a.txt")
+        self.refused("-C", str(self.base / "two"), "commit", "-qm", "x")
+
+    # @spec PRIVACY-054
+    def test_install_leaves_other_hooks_alone(self):
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "pre-push").write_text("#!/bin/sh\n")
+        before = sorted(p.name for p in hooks.iterdir())
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("pre-push", r.stderr)
+        self.assertEqual(sorted(p.name for p in hooks.iterdir()), before)
+        (hooks / "pre-push").unlink()
+        self.git("config", "core.hooksPath", "elsewhere")
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("core.hooksPath", r.stderr)
+        self.assertFalse((hooks / "pre-commit").exists())
 
     # @spec PRIVACY-051
     def test_workflow(self):
-        text = (ROOT / ".github/workflows/check.yml").read_text()
-        for needed in ("push:", "pull_request:", "fetch-depth: 0", "tools/privacy-scan --history",
-                       "python3 -m unittest discover -s tests -t ."):
-            self.assertIn(needed, text)
+        lines = (ROOT / ".github/workflows/check.yml").read_text().splitlines()
+        at = lines.index("on:")
+        self.assertEqual(lines[at + 1:at + 3], ["  push:", "  pull_request:"])
+        self.assertFalse(lines[at + 3].startswith(" "))
+        for needed in ("          fetch-depth: 0", "      - run: python3 tools/privacy-scan --history",
+                       "      - run: python3 -m unittest discover -s tests -t ."):
+            self.assertIn(needed, lines)
 
 
 if __name__ == "__main__":

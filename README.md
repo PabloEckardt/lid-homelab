@@ -11,12 +11,12 @@ It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): eve
 You need Python 3.11 or later and git. There is nothing to install.
 
 ```sh
-git config core.hooksPath .githooks                       # once per clone: scan every commit
+python3 tools/install-hooks                               # once per clone: scan commits and pushes
 python3 -m unittest discover -s tests -t .                # the tests
-python3 -m lid_homelab config check --file config.example.toml
+bin/lid-homelab config check --file config.example.toml
 ```
 
-This repo is public, so nothing in it may describe a real person's lab. The commit hooks look for addresses, home folders, emails and keys. To have them look for your own machine and account names too, list those, one to a line, in `~/.config/lid-homelab/private-names`. The [privacy scan's design](docs/intent/privacy/privacy-design.md) has the details.
+This repo is public, so nothing in it may describe a real person's lab. The hooks look for addresses, home folders, emails and keys in each commit and in everything you push. To have them look for your own machine and account names too, list those, one to a line, in `~/.config/lid-homelab/private-names`. The [privacy scan's design](docs/intent/privacy/privacy-design.md) has the details.
 
 ## License
 

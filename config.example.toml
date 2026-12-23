@@ -1,5 +1,5 @@
 # A complete lid-homelab config. Installed at /etc/lid-homelab/config.toml, owned by root.
-# Check a copy before installing it: python3 -m lid_homelab config check --file <path>
+# Check a copy before installing it: lid-homelab config check --file <path>
 
 format = 1
 

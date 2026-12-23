@@ -31,7 +31,7 @@ A program that cannot be sure what the file means does not start. A misspelt key
 ## What makes a value valid
 
 - **Accounts** are Linux account names: a lower-case letter or underscore, then up to 31 lower-case letters, digits, underscores or hyphens. Neither may be `root`, and the two must differ, because an agent sharing the owner's account can approve its own work.
-- **Paths** are absolute, at least two folders deep, and written plainly: no `.` or `..`, no doubled or trailing slash, no control characters. None of the three is the same as another or lies inside it, so that a folder the agent account may write never holds the record or the lab repo. This is judged on the text. Whether a path passes through a link on the real machine is for the program that creates the folders.
+- **Paths** are absolute, at least two folders deep, and written plainly: no `.` or `..`, no doubled or trailing slash, no control characters. None of the three, nor the config file's own folder, is the same as another or lies inside it, so that a folder the agent account may write never holds the record, the lab repo or this file. This is judged on the text. Whether a path passes through a link on the real machine is for the program that creates the folders.
 - **The name** is 1 to 100 characters with no control characters and is not blank.
 - **The port** is a whole number from 1024 to 65535.
 - **No other key** is accepted, at any level.
@@ -40,13 +40,15 @@ Every problem in the file is reported at once, each naming its key, so that an o
 
 ## Loading
 
-Programs call `load()` and get a value with every key filled in, or an error holding the list of problems. `load()` reads the system path and no other. No environment variable or option of a program moves it, since an agent session controls both for whatever it starts.
+Programs call `load()` and get a value with every key filled in, or an error holding the list of problems. `load()` reads the system path and no other, and neither an option of a program nor an environment variable moves it.
 
 Before reading, `load()` checks that the file and the folder it sits in belong to root and that neither its group nor others can write them, that the file is a regular file and not a link, and that it is no larger than 64 KiB. The checks are made on the opened file, so that it cannot be swapped between the check and the read.
 
+What `load()` returns is worth something only in a process that the owner or root started. An account can make a private view of the machine for the processes it starts itself, and show them any file as root's.
+
 ## Command
 
-`python3 -m lid_homelab config <check|show> [--file <path>]`
+`lid-homelab config <check|show> [--file <path>]`, where `lid-homelab` is the program `bin/lid-homelab`. It starts Python in isolated mode and loads the package from the folder it lies in itself, so that a file planted in the folder where it is run is never loaded. There is no other way in: the package cannot be run with `python3 -m`.
 
 - `check` prints `ok`, or one problem to a line.
 - `show` prints every key with its value and whether the file set it or it is the default, which answers "why is it using that folder?".
@@ -68,8 +70,9 @@ The exit status is 0 when the file is valid, 1 when it has problems or cannot be
 
 ### Deferred
 1. How a second machine is described. It arrives with the release that supports several machines, as a new `format`.
+2. The installer refuses a `paths.work` that is the owner's home folder, holds it, or already holds files the installer did not put there. The loader cannot judge this, because it does not look at the machine.
 
 ## References
 
 - `docs/high-level-design.md` § Everything that differs between labs is in one checked file
-- `docs/high-level-design.md` § Nothing that decides is writable by the agent account
+- `docs/high-level-design.md` § Nothing that decides is writable by the agent account, its rule on isolated mode included

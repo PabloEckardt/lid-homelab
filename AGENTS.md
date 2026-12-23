@@ -5,7 +5,7 @@ A package for starting a homelab whose every change is designed, risk-checked, a
 ## Working in this repo
 
 - Run the tests: `python3 -m unittest discover -s tests -t .` (Python 3.11 or later, standard library only).
-- Turn on the commit hooks once per clone: `git config core.hooksPath .githooks`.
+- Turn on the commit hooks once per clone: `python3 tools/install-hooks`.
 - This repo is public. Nothing in it names a real person's machines, addresses, accounts or files. The privacy scan (`docs/intent/privacy/privacy-design.md`) holds commits to that; use the documentation address ranges and the made-up owner `alex` in examples.
 - No test calls a real model, reaches the network, or touches the machine's real tmux, systemd or home folder.
 

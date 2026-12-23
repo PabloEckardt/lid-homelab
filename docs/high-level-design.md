@@ -115,6 +115,8 @@ They are built in that order.
 
 The config file, the record, the approvals, the risk rules and the trusted key are owned by the owner or by root, and the agent account cannot write them. An agent reaches the record only by asking the package's own programs. This binds every node that holds something a decision rests on: Config, Work, Apply and Risk.
 
+The same goes for the programs that decide. They are started by the owner or by root, and in Python's isolated mode, so that neither the folder they are started in nor the environment changes what they load. What a program reports from inside a process an agent started is that agent's word and decides nothing. This binds every node that has a program.
+
 The alternative is one account for owner and agents, with a hook in the agent's tool that refuses certain calls. It is easier to install, and it catches drift, but a hook that reads a command's text misses what it does not recognise.
 
 ### Everything that differs between labs is in one checked file
