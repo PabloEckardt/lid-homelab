@@ -37,6 +37,18 @@ def pipe(a, b):
             pass
 
 
+open_ends = []
+
+
+def cut():
+    """What happens to connections when the process at their end is gone."""
+    while open_ends:
+        try:
+            open_ends.pop().shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 def lead():
     """What ssh -L does."""
     near = socket.create_server(("127.0.0.1", PORT))
@@ -48,6 +60,7 @@ def lead():
         except OSError:
             conn.close()
             continue
+        open_ends.extend((conn, far))
         for ends in ((conn, far), (far, conn)):
             threading.Thread(target=pipe, args=ends, daemon=True).start()
 
@@ -61,6 +74,7 @@ class Lab:
     def end(self):
         self.desk.end()
         (TOP / "page.sock").unlink()
+        cut()
 
     def post(self, post):
         self.desk.post("agent", json.dumps(post))
