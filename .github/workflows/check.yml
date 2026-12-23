@@ -19,3 +19,11 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python3 -m unittest discover -s tests -t .
       - run: python3 tools/privacy-scan --history
+  system:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        system: ["debian:12", "debian:13", "fedora:43", "fedora:44"]
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tests/system/run ${{ matrix.system }}

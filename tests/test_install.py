@@ -1,0 +1,53 @@
+"""The installer's decisions that need no root and no real machine. tests/system covers what it does to one."""
+import hashlib
+import json
+import unittest
+from pathlib import Path
+
+from lid_homelab import config, install
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Decisions(unittest.TestCase):
+    # @spec INSTALL-002
+    def test_supported_systems(self):
+        def os_release(name, version):
+            return f'PRETTY_NAME="x"\nID={name}\nVERSION_ID="{version}"\nID_LIKE=debian\n'
+        for name, version, machine, family in (("debian", "12", "x86_64", "debian"), ("debian", "13", "aarch64", "debian"),
+                                               ("fedora", "43", "x86_64", "fedora"), ("fedora", "44", "aarch64", "fedora")):
+            self.assertEqual(install.system_family(os_release(name, version), machine), family)
+        for name, version, machine in (("debian", "11", "x86_64"), ("fedora", "42", "x86_64"), ("ubuntu", "24.04", "x86_64"),
+                                       ("arch", "", "x86_64"), ("debian", "13", "riscv64"), ("debian", "sid", "x86_64")):
+            with self.subTest(name=name, version=version, machine=machine), self.assertRaises(install.Refused):
+                install.system_family(os_release(name, version), machine)
+        with self.assertRaises(install.Refused):
+            install.system_family("", "x86_64")
+
+    # @spec INSTALL-004
+    def test_the_config_it_writes_is_accepted(self):
+        for name in ("Alex", 'Al "the\\ex" O\'Hara', "Zoë 王"):
+            got = config.parse(install.config_text("alex", name).encode())
+            self.assertEqual((got["owner.name"], got["owner.account"]), (name, "alex"))
+            self.assertEqual(got.given, {"format", "owner.name", "owner.account"})
+
+    # @spec INSTALL-022
+    def test_the_key_is_the_published_one(self):
+        # The file whose fingerprint was compared with https://code.claude.com/docs/en/setup.md on 2026-12-23.
+        key = (ROOT / "lid_homelab/claude-code.asc").read_bytes()
+        self.assertEqual(hashlib.sha256(key).hexdigest(), "bd70a5e4a268002704024ceba7f8446024114e94f3f0bdd11c23a9e592be81c6")
+        for text in (install.APT_SOURCE, install.DNF_REPO):
+            self.assertIn("https://downloads.claude.ai/claude-code/", text)
+        self.assertIn("signed-by=", install.APT_SOURCE)
+        self.assertIn("gpgcheck=1", install.DNF_REPO)
+
+    # @spec INSTALL-024
+    def test_lid_is_the_version_this_repo_follows(self):
+        self.assertIn(f"- Version: {install.LID_VERSION}\n", (ROOT / "AGENTS.md").read_text())
+        self.assertRegex(install.LID_COMMIT, r"^[0-9a-f]{40}$")
+        settings = json.loads(install.settings_text())
+        self.assertEqual(set(settings["enabledPlugins"].values()), {True})
+
+
+if __name__ == "__main__":
+    unittest.main()
