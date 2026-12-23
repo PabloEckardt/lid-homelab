@@ -4,7 +4,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not usable yet.** What exists is the design, the installer, the config file and its checks, and the scan that keeps private details out of this repo. The programs that take a request, run agents and apply their work are still to come. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+**It is not ready for use.** What exists is the installer, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. Still to come are the interview that makes that repo, the step that applies merged work to the machine, the risk check, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
 
 ## Installing it
 
@@ -20,15 +20,23 @@ It never asks for a password or a key. At the end it tells you how to log the ag
 
 `sudo lid-homelab uninstall` takes the programs and settings off and keeps your data. With `--with-data` it removes the agent account and the record too. It never removes your lab repo.
 
+## The page
+
+`lid-homelab page`, run on the lab machine, prints an ssh command to run on the computer you sit at, and the address to open there. The page opens no port on the lab machine and answers only your own login account. The first thing it asks for is a password, which approves work and is stored nowhere.
+
+An agent posts a request as an *epic*, made of *walks* of one change each. Nothing starts until you approve it. A walk that has a question, whose work you should look at, or that failed, stands at the top of the page. `lid-homelab attach <epic> <walk>` shows its session.
+
 ## Working on it
 
-You need git and Python 3.11 or later. The `lid-homelab` command itself always uses `/usr/bin/python3`, which is new enough on Debian 12 and later and on Fedora, and too old on a Mac. There is nothing to install.
+You need Linux, git, tmux, OpenSSH and Python 3.11 or later. The `lid-homelab` command itself always uses `/usr/bin/python3`, which is new enough on Debian 12 and later and on Fedora, and too old on a Mac. There is nothing to install.
 
 ```sh
 python3 tools/install-hooks                               # once per clone: scan commits and pushes
 python3 -m unittest discover -s tests -t .                # the tests
+node --test tests/page.test.mjs                           # what the page works out; Node 22 or later
+tests/browser/run                                         # the page in a real browser, cut off from the network
 bin/lid-homelab config check --file config.example.toml
-tests/system/run                                          # the installer, as root in throwaway podman containers
+tests/system/run                                          # the installer and the services, as root in throwaway podman containers
 ```
 
 This repo is public, so nothing in it may describe a real person's lab. The hooks look for addresses, home folders, emails and keys in each commit and in everything you push. To have them look for your own machine and account names too, list those, one to a line, in `~/.config/lid-homelab/private-names`. The [privacy scan's design](docs/intent/privacy/privacy-design.md) has the details.
