@@ -42,7 +42,7 @@ Design: `privacy-design.md`. Code: `tools/privacy-scan`, `tools/install-hooks`, 
 
 - [x] **PRIVACY-050**: While the hooks are installed, git shall refuse a commit or a merge commit that adds or changes a file holding a finding, or whose people or message hold one, on a branch that does not hold the scan too.
 - [x] **PRIVACY-052**: While the hooks are installed, git shall refuse a push that would send a finding, however the commit holding it was made.
-- [ ] **PRIVACY-055**: The installed hooks shall run the copy of the scan installed with them, whatever the working tree holds, and shall say so when the working tree's scan differs from it.
+- [x] **PRIVACY-055**: The installed hooks shall run the copy of the scan installed with them, whatever the working tree holds, and shall say so when the working tree's scan differs from it.
 - [x] **PRIVACY-053**: When `tools/install-hooks` is run, it shall install the hooks for every working tree of the repo, replacing hooks it installed earlier.
 - [x] **PRIVACY-054**: If a hook that `tools/install-hooks` did not write is in the way, or git is set to use another hooks folder, then `tools/install-hooks` shall change nothing, say which, and exit with status 1.
 - [x] **PRIVACY-051**: The CI workflow shall run the tests and `--history` on every push and pull request, on a full clone.

@@ -1,7 +1,14 @@
 #!/usr/bin/python3 -I
 """The lid-homelab command. -I keeps Python from loading anything from the current folder or the environment."""
-import os
+# @spec CONFIG-035, CONFIG-037
 import sys
+
+if not sys.flags.isolated:
+    sys.exit("lid-homelab: run it directly, not through python3, so that it loads nothing from the current folder")
+if sys.version_info < (3, 11):
+    sys.exit("lid-homelab: needs Python 3.11 or later at /usr/bin/python3")
+
+import os  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 

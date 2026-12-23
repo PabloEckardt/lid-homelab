@@ -45,11 +45,11 @@ IPV6_FINE = nets("2001:db8::/32", "3fff::/20", "2000::/128", "fc00::/128", "fd00
 PAIR = "[0-9A-Fa-f]{2}"
 MAC = re.compile(rf"(?<![0-9A-Fa-f]){PAIR}([:-]){PAIR}(?:\1{PAIR}){{4,}}(?![0-9A-Fa-f])")
 MAC_FINE = re.compile(r"0{12}|f{12}|00005e0053..")
-EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
 EMAIL_FINE = re.compile(r".*@(?:.+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)"
                         r"|.*@users\.noreply\.github\.com|noreply@github\.com|git@github\.com|noreply@anthropic\.com"
                         r"|.*\.(?:service|timer|socket|target|mount|automount|path|slice|scope)")
-HOME = re.compile(r"/(?:home|Users)/+(\w[\w.-]*)")
+HOME = re.compile(r"\\{0,2}/(?:home|Users)(?:\\{0,2}/)+(\w[\w.-]*)")
 HOME_WINDOWS = re.compile(r"(?<![^\W_])[a-z]:\\{1,2}users\\{1,2}(\w[\w.-]*)", re.I)
 BEFORE_HOME = re.compile(r"[\w./+%@:$={}-]*")
 HOST = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
@@ -95,16 +95,23 @@ def ipv6(line):
 def mac(line):
     for m in MAC.finditer(line):
         digits = re.sub("[:-]", "", m[0]).lower()
-        if len(digits) <= 30 and not (MAC_FINE.fullmatch(digits[:12]) or MAC_FINE.fullmatch(digits[-12:])):
+        # Seven pairs are one address and a label that reads as a pair, as in "mac:". More are two addresses joined.
+        fine = len(digits) <= 14 and (MAC_FINE.fullmatch(digits[:12]) or MAC_FINE.fullmatch(digits[-12:]))
+        if len(digits) <= 30 and not fine:
             yield m.start(), m[0]
 
 
 # @spec PRIVACY-004
 def email(line):
     for m in EMAIL.finditer(line):
-        last = m[0].rpartition(".")[2]
-        if len(last) > 1 and last[0].isalpha() and not EMAIL_FINE.fullmatch(m[0].lower()):
-            yield m.start(), m[0]
+        # The longest beginning whose last label can end a domain; a version number, as in pkg@1.2.3, has none.
+        local, at, domain = re.match("(.*)(@|%40)(.*)", m[0]).groups()
+        labels = domain.split(".")
+        while len(labels) > 1 and not (len(labels[-1]) > 1 and labels[-1][0].isalpha()):
+            labels.pop()
+        domain = ".".join(labels)
+        if len(labels) > 1 and not EMAIL_FINE.fullmatch(f"{local}@{domain}".lower()):
+            yield m.start(), local + at + domain
 
 
 # @spec PRIVACY-005
@@ -112,7 +119,8 @@ def home(line):
     for m in HOME.finditer(line):
         before = BEFORE_HOME.match(line[max(0, m.start() - 200):m.start()][::-1])[0][::-1]
         root = re.split("[:=]", before)[-1]
-        absolute = not root or root[0] in "/$-"  # "-" for an option with its value joined on, as in -I/home/...
+        # "-" for an option with its value joined on, as in -I/home/...; a slash just before, for sed's s/\/home\/...
+        absolute = not root or root[0] in "/$-" or root[-1] == "/"
         if absolute and not re.search("https?://", before) and m[1].rstrip(".") not in MADE_UP_ACCOUNTS:
             yield m.start(), m[0]
     for m in HOME_WINDOWS.finditer(line):
@@ -146,9 +154,9 @@ def names_finder(names):
 
 
 class Scanner:
-    def __init__(self, names, allowed):
+    def __init__(self, names):
         self.finders = [ipv4, ipv6, mac, email, home, host, secret] + ([names_finder(names)] if names else [])
-        self.allowed = allowed
+        self.allowed = set()
         self.count = 0
 
     def report(self, place, kind):
@@ -255,6 +263,7 @@ def scan_files(scanner, files):
 
 # @spec PRIVACY-030, PRIVACY-031
 def staged(scanner):
+    scanner.allowed = staged_exceptions()
     scan_files(scanner, changes(git("diff-index", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", base())))
     for who in ("AUTHOR", "COMMITTER"):
         scanner.scan_bytes(f"(the {who.lower()} git would record)", person(git("var", f"GIT_{who}_IDENT")), scanner.scan_label)
@@ -276,6 +285,7 @@ def person(line):
 
 # @spec PRIVACY-032
 def message(scanner, file):
+    scanner.allowed = staged_exceptions()
     try:
         data = Path(file).read_bytes()
     except OSError as e:
@@ -292,6 +302,7 @@ def message(scanner, file):
 def history(scanner):
     refs = git("for-each-ref", "--format=%(objectname) %(refname)").decode("utf-8", "surrogateescape")
     tips = [line.split(" ", 1) for line in refs.split("\n") if line]
+    scanner.allowed = committed_exceptions([])
     for _, ref in tips:
         scanner.scan_label("(a branch's or tag's name)", ref)
     reachable(scanner, [oid for oid, _ in tips] + ([head().decode().strip()] if head() else []))
@@ -308,9 +319,11 @@ def push(scanner, lines):
             raise CannotScan("standard input is not what git gives a pre-push hook")
         _, oid, ref, _ = fields
         if oid.strip("0"):  # all zeros: the push deletes the ref
-            tips.append(oid)
-            scanner.scan_label("(the name a branch or tag will have)", ref)
-    reachable(scanner, tips)
+            tips.append((oid, ref))
+    scanner.allowed = committed_exceptions([oid for oid, _ in tips])
+    for _, ref in tips:
+        scanner.scan_label("(the name a branch or tag will have)", ref)
+    reachable(scanner, [oid for oid, _ in tips])
 
 
 # @spec PRIVACY-033, PRIVACY-034, PRIVACY-040
@@ -346,8 +359,10 @@ def tags(tips):
     return all_tags
 
 
-UNREAD_HEADERS = (b"tree", b"parent", b"object", b"type", b"encoding", b"gpgsig", b"gpgsig-sha256")
-SIGNATURE = re.compile(rb"(?m)^( ?-----BEGIN [A-Z]+ SIGNATURE-----)\n(?: ?[A-Za-z0-9+/=]*\n)*")
+UNREAD_HEADERS = (b"tree", b"parent", b"object", b"type", b"encoding")
+SIGNATURE_BEGINS = re.compile(rb"-----BEGIN [A-Z]+ SIGNATURE-----\s*")
+SIGNATURE_ENDS = re.compile(rb"-----END [A-Z]+ SIGNATURE-----\s*")
+SIGNATURE_LINE = re.compile(rb"[A-Za-z0-9+/=]+\s*")
 
 
 def people_and_messages(scanner, found):
@@ -358,14 +373,24 @@ def people_and_messages(scanner, found):
             field, _, value = header.partition(b" ")
             if field in (b"author", b"committer", b"tagger"):
                 scanner.scan_bytes(f"{place} (its {field.decode()})", person(value), scanner.scan_label)
-            elif field not in UNREAD_HEADERS:  # a tag's own name, and a merged tag kept whole in mergetag
+            elif field not in UNREAD_HEADERS:  # a tag's own name, a signature, a merged tag kept whole in mergetag
                 scanner.scan_bytes(f"{place} (its headers)", unsigned(value.replace(b"\0", b"\n")), scanner.scan_text)
         scanner.scan_bytes(f"{place} (its message)", unsigned(body), scanner.scan_text)
 
 
 def unsigned(data):
-    """Without the random letters of a signature, which hold a short name now and then."""
-    return SIGNATURE.sub(rb"\1\n", data)
+    """With the encoded lines of each complete signature emptied: their random letters spell a short name now and then."""
+    lines, encoded = data.split(b"\n"), None
+    for i, line in enumerate(lines):
+        if SIGNATURE_BEGINS.fullmatch(line):
+            encoded = []
+        elif encoded is not None and SIGNATURE_ENDS.fullmatch(line):
+            for j in encoded:
+                lines[j] = b""
+            encoded = None
+        elif encoded is not None and SIGNATURE_LINE.fullmatch(line):
+            encoded.append(i)
+    return b"\n".join(lines)
 
 
 # ---- The names list and the exceptions ----
@@ -393,10 +418,24 @@ def private_names(required):
     return names
 
 
-# @spec PRIVACY-022, PRIVACY-024
-def exceptions():
+# @spec PRIVACY-022
+def staged_exceptions():
     listed = git("ls-files", "--cached", "--", f":(top){ALLOW_FILE}")
-    data = git("cat-file", "blob", f":{ALLOW_FILE}") if listed else b""
+    return exceptions(git("cat-file", "blob", f":{ALLOW_FILE}")) if listed else set()
+
+
+# @spec PRIVACY-022
+def committed_exceptions(pushed):
+    """Those in the commit at the tip of every ref, in HEAD and in each commit being pushed."""
+    tips = git("for-each-ref", "--format=%(objectname)").decode().split() + ["HEAD"] + pushed
+    found = git("cat-file", "--batch-check=%(objectname)", data="".join(f"{t}:{ALLOW_FILE}\n" for t in tips).encode())
+    # A tip without the file is answered "<what was asked> missing".
+    blobs = [line for line in found.decode().split("\n") if re.fullmatch("[0-9a-f]{40,64}", line)]
+    return {entry for _, data in objects(blobs).values() for entry in exceptions(data)}
+
+
+# @spec PRIVACY-024
+def exceptions(data):
     allowed = set()
     for number, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -425,7 +464,7 @@ def main():
     try:
         if git("rev-parse", "--git-dir", fails_ok=True) is None:
             raise CannotScan("this is not a git repo")
-        scanner = Scanner(private_names(args.require_names), exceptions())
+        scanner = Scanner(private_names(args.require_names))
         if args.staged:
             staged(scanner)
         elif args.history:
