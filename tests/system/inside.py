@@ -233,13 +233,15 @@ class Story(OnAMachine):
 
     # ---- the install ----
 
-    # @spec INSTALL-004, INSTALL-010, INSTALL-028, INSTALL-040
+    # @spec INSTALL-004, INSTALL-010, INSTALL-028, INSTALL-040, INSTALL-063
     def test_11_install(self):
         os.chmod("/home/alex", 0o755)
         r = self.install("--yes")  # the earlier run wrote the config
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout + r.stderr, r"every account can enter /home/alex")
         self.assertRegex(r.stdout, r"(?i)log.*in")
+        self.assertIn("systemctl enable --now lid-homelab-desk.service lid-homelab-hands.service", r.stdout)  # no systemd runs this container
+        self.assertTrue(os.path.exists(I.DESK) and os.path.exists(I.HANDS))
         self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
         self.assertEqual(sh(PROGRAM, "config", "check").stdout, "ok\n")
@@ -413,6 +415,162 @@ class Story(OnAMachine):
 def config_with(paths="", owner="alex", agent_account="lidagent", port=8765):
     return (f'format = 1\n[owner]\nname = "Alex"\naccount = "{owner}"\n[agent]\naccount = "{agent_account}"\n'
             f"[page]\nport = {port}\n[paths]\n{paths}\n")
+
+
+CLAUDE = """#!/usr/bin/python3 -I
+import os, pathlib, sys, time
+args = sys.argv[1:]
+if args[0] == "plugin":  # the installer asks this of the real one
+    os.execv("/usr/bin/claude.real", ["claude", *args])
+folder = pathlib.Path(os.path.expanduser("~/.claude/projects/x"))
+folder.mkdir(parents=True, exist_ok=True)
+(folder / (args[args.index("--resume" if "--resume" in args else "--session-id") + 1] + ".jsonl")).touch()
+print("terminal", os.ttyname(0), flush=True)
+time.sleep(600)
+"""
+POST = {"name": "photos", "request": "Back up my photos.", "done": "A copy exists.", "walks": [
+    {"name": "one", "waits_on": [], "change": "Add a timer.", "why": "x", "validate": "x", "scope": ["services/**"], "merge_into": "main"}]}
+APPROVE = """
+import sys
+sys.path.insert(0, "/usr/local/lib/lid-homelab/app")
+from lid_homelab.approval import Approval
+from lid_homelab.record import Record, card_hash
+with Record("/var/lib/lid-homelab") as rec:
+    a = Approval(rec)
+    a.set_password("a good password")
+    a.approve("a good password", "photos", {"one": {"card": card_hash(rec.epic("photos").walks["one"].card), "mode": "auto"}})
+"""
+
+
+class Services(OnAMachine):
+    """The two services under a systemd of the container's own. Claude Code is replaced by a stand-in; no model is asked."""
+
+    def ok(self, r):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def until(self, look, what, seconds=30):
+        end = time.time() + seconds
+        while time.time() < end:
+            if got := look():
+                return got
+            time.sleep(0.3)
+        self.fail(what + "\n" + sh("journalctl", "-u", "lid-homelab-*", "-n", "40", "--no-pager").stdout)
+
+    def unit(self, name, key):
+        return sh("systemctl", "show", "-p", key, "--value", f"lid-homelab-{name}").stdout.strip()
+
+    def walk(self):
+        return json.loads(self.ok(as_account("alex", sys.executable, "-c", "import sys; sys.path.insert(0, '/usr/local/lib/lid-homelab/app')\n"
+                                                     "from lid_homelab import wire; import json; print(json.dumps(wire.ask('show', epic='photos')))")))["epics"][0]["walks"][0]["state"]
+
+    def sessions(self):
+        return as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-sessions", "-F", "#{session_name}").stdout.split()
+
+    # @spec INSTALL-062, WORK-DESK-016
+    def test_01_install(self):
+        self.ok(self.install("--yes", "--owner", "alex"))
+        for name, who in (("desk", "alex"), ("hands", "lidagent")):
+            pid = self.unit(name, "MainPID")
+            self.assertEqual((self.unit(name, "ActiveState"), self.unit(name, "UnitFileState")), ("active", "enabled"))
+            self.assertEqual(pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name, who)
+            self.assertIn("NoNewPrivs:\t1", Path(f"/proc/{pid}/status").read_text())
+        self.assertEqual(mode("/run/lid-homelab"), ("0o755", "alex"))
+        for command in ("rm -f /run/lid-homelab/desk.sock", "touch /run/lid-homelab/x"):
+            self.assertNotEqual(agent(command).returncode, 0)
+
+    def test_02_a_walk(self):
+        """From a post by the agent account to a merge in the owner's repo, through both services."""
+        os.rename("/usr/bin/claude", "/usr/bin/claude.real")
+        Path("/usr/bin/claude").write_text(CLAUDE)
+        os.chmod("/usr/bin/claude", 0o755)
+        LAB.mkdir()
+        shutil.chown(LAB, "alex")
+        git = ["git", "-C", LAB, "-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "start"]):
+            self.ok(as_account("alex", *git, *args))
+        Path("/tmp/post.json").write_text(json.dumps(POST))
+        self.assertIn("draft", self.ok(as_account("lidagent", PROGRAM, "post", "/tmp/post.json")))
+        self.assertNotEqual(as_account("nobody", PROGRAM, "post", "/tmp/post.json").returncode, 0)
+        time.sleep(1)
+        self.assertEqual((self.walk(), self.sessions()), ("posted", []))
+        self.ok(sh("systemctl", "stop", "lid-homelab-desk"))  # one writer at a time
+        self.ok(as_account("alex", sys.executable, "-c", APPROVE))
+        self.ok(sh("systemctl", "start", "lid-homelab-desk"))
+        self.until(lambda: self.walk() == "running" and self.sessions() == ["photos_one"], "the walk did not start")
+
+    # @spec INSTALL-062, WORK-DESK-016
+    def test_03_a_restart_of_the_hands(self):
+        before = as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout
+        self.ok(sh("systemctl", "restart", "lid-homelab-hands", "lid-homelab-desk"))
+        time.sleep(3)
+        self.assertEqual(as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout, before)
+        self.ok(self.install("--yes"))
+        self.assertEqual(as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout, before)
+
+    # @spec INSTALL-061
+    def test_04_attach(self):
+        Path("/etc/sudoers.d/a").write_text("alex ALL=(ALL) NOPASSWD: ALL\nDefaults !use_pty\n")
+        look = "import os; print('terminal', os.ttyname(0))"
+        for who, apart in (("lidagent", True), ("nobody", False)):
+            code, out = on_a_terminal(["runuser", "-u", "alex", "--", "sh", "-c", f'tty; sudo -u {who} python3 -I -c "{look}"'], [])
+            lines = [line for line in out.split("\r\n") if "/dev/pts" in line]
+            self.assertEqual(lines[0] != lines[1].split()[-1], apart, out)
+        code, out = on_a_terminal(["runuser", "-u", "alex", "--", "env", "TERM=xterm", PROGRAM, "attach", "photos", "one"], [("terminal /dev", 0.5, b"\x02d")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("Never type a password", out)
+        self.assertEqual(self.sessions(), ["photos_one"])
+        Path("/etc/sudoers.d/a").unlink()
+
+    # @spec INSTALL-064
+    def test_05_uninstall_waits_for_sessions(self):
+        r = sh(PROGRAM, "uninstall", "--yes")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("running", r.stderr)
+        self.assertEqual([self.unit(n, "ActiveState") for n in ("desk", "hands")], ["active", "active"])
+        self.assertTrue(os.path.exists(I.DESK))
+
+    def test_06_the_work_comes_back(self):
+        folder = WORK / "photos/one"
+        script = f"cd {folder} && mkdir services && echo x > services/b && git add -A && git commit -qm work && {PROGRAM} walk hand-in"
+        self.assertIn("merged as", self.ok(agent(script)))
+        self.assertEqual((LAB / "services/b").read_text(), "x\n")
+        self.assertEqual(os.stat(LAB / "services/b").st_uid, pwd.getpwnam("alex").pw_uid)
+
+    # @spec INSTALL-064
+    def test_07_a_session_that_starts_during_the_answer(self):
+        self.ok(as_account("lidagent", "tmux", "-S", WORK / ".tmux", "kill-server"))
+        started = []
+
+        def meanwhile():
+            started.append(subprocess.Popen(["sleep", "100"], user="lidagent"))
+            time.sleep(0.5)
+            return b"y\n"
+        code, out = on_a_terminal([PROGRAM, "uninstall"], [("[y/N]", 0, meanwhile)])
+        self.assertTrue(started, out)
+        started[0].kill()
+        started[0].wait()
+        self.assertEqual(code, 1, out)
+        self.assertIn("running (sleep)", out)
+        self.assertEqual([(self.unit(n, "ActiveState"), self.unit(n, "UnitFileState")) for n in ("desk", "hands")], [("active", "enabled")] * 2)
+
+    # @spec INSTALL-065
+    def test_08_a_service_that_fails(self):
+        shutil.chown(STATE / "record", "root")
+        r = self.install("--yes")
+        shutil.chown(STATE / "record", "alex")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("lid-homelab-desk.service does not stay up", r.stderr)
+        self.assertIn("ermission", r.stderr)
+        self.ok(self.install("--yes"))
+
+    # @spec INSTALL-050, INSTALL-051
+    def test_09_uninstall(self):
+        self.ok(sh(PROGRAM, "uninstall", "--yes", "--with-data"))
+        for path in (I.DESK, I.HANDS, I.SUDOERS, "/run/lid-homelab", "/etc/systemd/system/multi-user.target.wants/lid-homelab-desk.service"):
+            self.assertFalse(os.path.lexists(path), path)
+        self.assertEqual(self.unit("desk", "LoadState"), "not-found")
+        self.assertTrue((LAB / "services/b").exists())
 
 
 class Hazards(OnAMachine):

@@ -14,6 +14,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import config
@@ -25,6 +26,9 @@ CLAUDE = "/usr/bin/claude"
 CLAUDE_FOLDER = "/etc/claude-code"
 SETTINGS = CLAUDE_FOLDER + "/managed-settings.d/50-lid-homelab.json"
 LIST = config.FOLDER + "/installed.json"
+DESK, HANDS = "/etc/systemd/system/lid-homelab-desk.service", "/etc/systemd/system/lid-homelab-hands.service"
+SUDOERS = "/etc/sudoers.d/lid-homelab"
+BOOTED = "/run/systemd/system"  # there while systemd runs the machine
 
 LID_REPO = "https://github.com/jszmajda/lid"
 LID_VERSION = "1.5.0"
@@ -104,7 +108,8 @@ def makings(settings):
     """{path: kind} of everything the installer can make for these settings. A `program` goes with uninstall, `data` only
     with --with-data, and a `folder`, which merely holds them, when nothing is left in it."""
     things = {config.SYSTEM_PATH: "data", settings["paths.state"]: "data", settings["paths.work"]: "data",
-              home_of(settings["agent.account"]): "data", LIB: "program", PROGRAM: "program", SETTINGS: "program"}
+              home_of(settings["agent.account"]): "data", LIB: "program", PROGRAM: "program", SETTINGS: "program",
+              DESK: "program", HANDS: "program", SUDOERS: "program"}
     folders = {str(above): "folder" for path in things for above in Path(path).parents}
     return folders | things
 
@@ -265,7 +270,7 @@ def check_the_way(cfg, owner, made):
         with contextlib.suppress(KeyError):
             grp.getgrnam(agent)
             problems.append(f"there is a group {agent} already, which the agent account needs for itself")
-    for path in (home, cfg["paths.state"], cfg["paths.work"], LIB, PROGRAM, SETTINGS):
+    for path in (home, cfg["paths.state"], cfg["paths.work"], LIB, PROGRAM, SETTINGS, DESK, HANDS, SUDOERS):
         if os.path.lexists(path) and path not in listed:
             problems.append(f"{path} is there already, and this did not make it")
     for key in ("paths.state", "paths.work"):
@@ -283,7 +288,7 @@ def check_the_way(cfg, owner, made):
                         ("Claude Code's settings", CLAUDE_FOLDER)):
         if overlap(cfg["paths.lab"], place):
             problems.append(f"paths.lab, {cfg['paths.lab']}, overlaps {what}, {place}")
-    for path in (home, LIB, PROGRAM, SETTINGS):  # @spec INSTALL-017
+    for path in (home, LIB, PROGRAM, SETTINGS, DESK, HANDS, SUDOERS):  # @spec INSTALL-017
         above = bad_place(path)
         if above:
             problems.append(f"{above}, above {path}, has to be a real folder of root's that not everyone can write")
@@ -538,7 +543,7 @@ def remove(path):
 # @spec INSTALL-026
 def check_result(cfg):
     agent = cfg["agent.account"]
-    decisive = [config.FOLDER, config.SYSTEM_PATH, LIST, cfg["paths.state"], PROGRAM, SETTINGS, LIB]
+    decisive = [config.FOLDER, config.SYSTEM_PATH, LIST, cfg["paths.state"], PROGRAM, SETTINGS, LIB, DESK, HANDS, SUDOERS]
     decisive += [os.path.join(top, name) for top, folders, files in os.walk(LIB) for name in folders + files]
     paths = sorted({p for path in decisive for p in (path, os.path.dirname(path))})
     # One shell for all of them: it prints each path the account can write.
@@ -549,8 +554,114 @@ def check_result(cfg):
     groups = run("id", "-Gn", agent).stdout.split()
     if len(groups) != 1:
         problems.append(f"{agent} is in more groups than its own: {' '.join(groups)}")
+    problems += services_down()
     if problems:
         raise Failed("\n".join(problems))
+
+
+# ---- sudo and the services ----
+
+# @spec INSTALL-061
+def write_sudoers(made, agent):
+    folder(made, os.path.dirname(SUDOERS), mode=0o750)
+    made.add(SUDOERS, "program")
+    new = SUDOERS + ".check"  # sudo passes over a name with a dot in it
+    put(new, f"# By lid-homelab: what runs as {agent} gets a terminal of its own, so that it cannot type into yours.\n"
+             f"Defaults>{agent} use_pty\n", 0o440)
+    run("visudo", "-c", "-q", "-f", new)
+    os.replace(new, SUDOERS)
+
+
+def name_of(unit):
+    return os.path.basename(unit)
+
+
+def unit_text(what, account, command, more):
+    # Python is named, though the program names it too: SELinux judges a service by the file systemd starts, and for one
+    # that is labelled as part of a library it allows neither ssh-keygen nor tmux.
+    return f"""[Unit]
+Description=lid-homelab: {what}
+{more[0]}
+[Service]
+User={account}
+ExecStart=/usr/bin/python3 -I {PROGRAM} {command}
+Restart=always
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+{more[1]}
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+# @spec INSTALL-062, INSTALL-063
+def write_services(made, owner, agent):
+    folder(made, os.path.dirname(DESK))
+    units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
+             # Sessions outlive a restart of the hands, which find them again.
+             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\n"))}
+    for path, text in units.items():
+        made.add(path, "program")
+        put(path, text)
+    if os.path.isdir(BOOTED):
+        run("systemctl", "daemon-reload")
+        run("systemctl", "enable", "--quiet", *map(name_of, units))
+        run("systemctl", "restart", *map(name_of, units), ok=(0, 1), timeout=120)  # check_result says what went wrong
+    else:
+        print("  systemd does not run this machine now. Once it does: systemctl enable --now " + " ".join(map(name_of, units)))
+
+
+def services_down():
+    """What is wrong with the services, once they have had time to start or to fail."""
+    if not os.path.isdir(BOOTED):
+        return []
+    time.sleep(3)
+    problems = []
+    for unit in map(name_of, (DESK, HANDS)):
+        state = run("systemctl", "show", "-p", "ActiveState,NRestarts", "--value", unit).stdout.split()
+        if state != ["active", "0"] and state != ["0", "active"]:
+            log = run("journalctl", "-u", unit, "-n", "5", "-o", "cat", "--no-pager", ok=(0, 1)).stdout.strip()
+            problems.append(f"{unit} does not stay up. Its log ends with:\n{log}" if log else
+                            f"{unit} does not stay up, and the journal has nothing from it; see: systemctl status {unit}")
+    return problems
+
+
+def stop_services(made):
+    there = [name_of(p) for p in (HANDS, DESK) if p in made.paths and os.path.exists(p)]
+    if there and os.path.isdir(BOOTED):
+        run("systemctl", "disable", "--quiet", "--now", *there, timeout=120)
+        if account(made.settings["agent.account"]):
+            run("systemctl", "stop", manager(made.settings["agent.account"]), ok=(0, 5), timeout=120)
+    return there if os.path.isdir(BOOTED) else []
+
+
+def its_own(agent):
+    """Processes that uninstall ends itself: the hands' service, and the manager systemd starts for an account when sudo is used."""
+    if not os.path.isdir(BOOTED):
+        return set()
+    found = {run("systemctl", "show", "-p", "MainPID", "--value", name_of(HANDS)).stdout.strip()}
+    with contextlib.suppress(OSError):
+        group = run("systemctl", "show", "-p", "ControlGroup", "--value", manager(agent)).stdout.strip()
+        found |= set(Path(f"/sys/fs/cgroup{group}/init.scope/cgroup.procs").read_text().split()) if group else set()
+    return found
+
+
+def manager(agent):
+    return f"user@{account(agent).pw_uid}.service"
+
+
+def running(agent, option):
+    """Names of the agent account's processes that are there on two looks; the hands start short ones all the time."""
+    looks = []
+    for pause in (0.3, 0):
+        looks.append(set(run("pgrep", option, agent, ok=(0, 1)).stdout.split()))
+        time.sleep(pause)
+    names = set()
+    for pid in looks[0] & looks[1] - its_own(agent):
+        with contextlib.suppress(OSError):
+            names.add(Path(f"/proc/{pid}/comm").read_text().strip())
+    return names
 
 
 # ---- The two commands ----
@@ -579,7 +690,10 @@ def install(args):
   programs         {PROGRAM}, {APP}
   LID {LID_VERSION}        {LID}
   Claude Code      {SETTINGS}, which turns this LID on for every account here,
-                   beside any LID an account has of its own""")
+                   beside any LID an account has of its own
+  services         {name_of(DESK)}, as {owner.pw_name}: the record and the page
+                   {name_of(HANDS)}, as {agent}: agents' sessions
+  sudo             {SUDOERS}: a terminal of its own for whatever is run as {agent}""")
     # @spec INSTALL-010
     if os.path.isdir(owner.pw_dir) and os.stat(owner.pw_dir).st_mode & 0o001:
         print(f"Warning: every account can enter {owner.pw_dir}, {agent} among them. To close it: chmod o-rwx {owner.pw_dir}")
@@ -591,6 +705,7 @@ def install(args):
              ("the agent account", lambda: make_account(made, agent)), ("folders", lambda: make_folders(made, cfg, owner)),
              ("LID", lambda: fetch_lid(made)), ("programs", lambda: install_programs(made)),
              ("Claude Code's settings", lambda: write_settings(made)), ("LID for the agent account", lambda: register_lid(agent)),
+             ("sudo", lambda: write_sudoers(made, agent)), ("services", lambda: write_services(made, owner.pw_name, agent)),
              ("checking the result", lambda: check_result(cfg)))
     # @spec INSTALL-029
     done = []
@@ -637,7 +752,14 @@ def uninstall(args):
         print(f"  {line}")
     print("  your lab repo, every package, and Claude Code's package repository", flush=True)
     agree(args.yes)
-    check_removal(made, going)
+    # @spec INSTALL-064
+    stopped = stop_services(made)
+    try:
+        check_removal(made, going)
+    except Refused:
+        if stopped:
+            run("systemctl", "enable", "--quiet", "--now", *stopped, timeout=120)
+        raise
 
     try:
         if args.with_data:
@@ -651,6 +773,8 @@ def uninstall(args):
             made.write()
         for path in [p for p in going if p not in data]:
             take_off(made, path)
+        if stopped:
+            run("systemctl", "daemon-reload")
         for path in [p for p, kind in reversed(made.paths.items()) if kind == "folder" and p != config.FOLDER]:
             with contextlib.suppress(FileNotFoundError):
                 if os.listdir(path) or os.path.ismount(path):
@@ -686,9 +810,9 @@ def check_removal(made, going):
     problems = []
     agent = made.settings["agent.account"]
     if account(agent):
-        for option in ("-u", "-U"):  # by effective and by real account
-            if run("pgrep", option, agent, ok=(0, 1)).returncode == 0:
-                problems = [f"{agent} still has a process running; end its sessions first"]
+        names = running(agent, "-u") | running(agent, "-U")  # by effective and by real account
+        if names:
+            problems = [f"{agent} still has a process running ({', '.join(sorted(names))}); end its sessions first"]
     for path in going:
         if overlap(path, made.settings["paths.lab"]):
             problems.append(f"{path} overlaps your lab folder, {made.settings['paths.lab']}")

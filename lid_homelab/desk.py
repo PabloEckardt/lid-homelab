@@ -235,7 +235,15 @@ class Desk:
         self.listener.close()
 
 
-# @spec WORK-DESK-012
+def tell_systemd(word):
+    """systemd counts the desk as started once it hears this, so what starts after it finds the socket there."""
+    where = os.environ.get("NOTIFY_SOCKET")
+    if where:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(word.encode(), "\0" + where[1:] if where[0] == "@" else where)
+
+
+# @spec WORK-DESK-012, WORK-DESK-016
 def main(config, path=wire.SOCKET):
     """Run the desk until it is told to stop."""
     owner, agent = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account"))
@@ -245,6 +253,7 @@ def main(config, path=wire.SOCKET):
     desk = Desk(config["paths.state"], config["paths.lab"], owner, agent)
     desk.runner.take_up()
     desk.listen(path)
+    tell_systemd("READY=1")
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: threading.Thread(target=desk.end).start())
     desk.run()

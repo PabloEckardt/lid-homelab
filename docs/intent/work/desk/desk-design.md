@@ -13,7 +13,7 @@ It is one process that handles one change at a time, so two requests can never a
 
 ## The service
 
-`lid-homelab-desk.service` is a system service that runs as the owner's account, starts at boot and is started again when it fails. Its socket is `/run/lid-homelab/desk.sock`, in a folder that the system makes for it, owned by the owner, that others can enter but not write. So no other account can put a socket of its own in its place.
+`lid-homelab-desk.service` is a system service that runs as the owner's account, starts at boot and is started again when it fails. It counts as started once it listens, so whatever is started after it can ask it at once. Its socket is `/run/lid-homelab/desk.sock`, in a folder that the system makes for it, owned by the owner, that others can enter but not write. So no other account can put a socket of its own in its place.
 
 ## A request
 

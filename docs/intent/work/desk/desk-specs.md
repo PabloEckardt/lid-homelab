@@ -16,4 +16,5 @@ Design: `desk-design.md`. Code: `lid_homelab/desk.py`. Tests: `tests/test_desk.p
 - [x] **WORK-DESK-012**: If another process is writing the record, then the desk shall end at its start with the reason.
 - [x] **WORK-DESK-013**: When the desk is told to stop, it shall finish the change it is making and then end.
 - [x] **WORK-DESK-015**: When the desk refuses a request before it has read all of it, the program that asked shall still give the desk's reasons.
+- [x] **WORK-DESK-016**: When systemd starts the desk, the desk shall tell it that it is ready only once its socket answers.
 - [x] **WORK-DESK-014**: If a request fails for a reason that is the desk's own, then the desk shall answer that it failed, without the details, write the details to its log, and go on serving.

@@ -59,3 +59,8 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-056**: If another filesystem is mounted at or below something `uninstall` would remove, then it shall name the place, remove nothing and exit with status 1.
 - [x] **INSTALL-057**: If a folder above something `uninstall` would remove is a link, does not belong to root or can be written by every account, then `uninstall` shall not remove that thing and shall exit with status 1.
 - [x] **INSTALL-055**: When the installer is run after an `uninstall` without `--with-data`, it shall use the account, folders and config file that were kept.
+- [x] **INSTALL-061**: When the installer has finished, sudo shall give every command that runs as the agent account a terminal of its own, whatever sudo's other settings say about `use_pty`, and what it does for other accounts shall be unchanged.
+- [x] **INSTALL-062**: When the installer has finished on a machine that systemd runs, with SELinux enforcing or without it, the desk shall run as the owner and the hands as the agent account, both shall start at boot, and agents' sessions shall outlive a restart of the hands.
+- [x] **INSTALL-063**: While systemd does not run the machine, the installer shall put the services' files in place and print the command that starts them.
+- [x] **INSTALL-064**: When `uninstall` finds a process of the agent account other than the hands' service and the account's own systemd manager, before or after it stops these, it shall name the process, remove nothing, leave the services running and exit with status 1.
+- [x] **INSTALL-065**: If a service does not stay up after the installer has started it, then the installer shall fail and show the end of that service's log.
