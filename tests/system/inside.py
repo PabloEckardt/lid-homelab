@@ -604,6 +604,8 @@ class Services(OnAMachine):
     # @spec INSTALL-064
     def test_07_a_session_that_starts_during_the_answer(self):
         self.ok(as_account("lidagent", "tmux", "-S", WORK / ".tmux", "kill-server"))
+        # On a busy machine the session takes a while to end, and uninstall would refuse because of it before it asks.
+        self.until(lambda: sh("pgrep", "-u", "lidagent", "tmux|claude").returncode, "the session did not end")
         started = []
 
         def meanwhile():
