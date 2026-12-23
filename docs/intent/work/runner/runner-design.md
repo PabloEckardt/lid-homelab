@@ -81,7 +81,7 @@ A bundle handed in for a walk that is `running` is first looked at in *quarantin
 
 The work is then judged, with these outcomes:
 
-git is always asked to end before it is made to, since a git that is killed leaves its lock files in the owner's repo.
+git is always asked to end before it is made to, since a git that is killed leaves its lock files in the owner's repo, and whatever it started, such as a merge driver of the owner's, is ended with it. Nothing is written to the system's shared temporary folder on the way: another account could fill it, and the desk would stand still.
 
 **Returned**, because the session can put it right:
 
@@ -95,7 +95,7 @@ git is always asked to end before it is made to, since a git that is killed leav
 - it changes a file that tools run or obey when a repo is opened: a path with a part named `.claude`, `.vscode`, `.idea`, `.devcontainer`, `.husky` or `.githooks`, or whose last part is `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.envrc`, `.gitattributes`, `.gitmodules` or `.gitconfig`, whatever the case of its letters;
 - it adds a submodule, or a symbolic link that is absolute, leads out of the repo or into its `.git`, or has a `..` after a name, which may stand for another link;
 - the files it writes come to more than 200 MiB, each counted under every name it has;
-- the owner's checkout has changes of its own in a file the merge would write, or the owner is in the middle of a rebase of the branch.
+- the owner's checkout has changes of its own in a file the merge would write, files unknown to git among them, or more changes than can be looked at, or the owner is in the middle of a rebase of the branch.
 
 **What is held to the card is both what the commits did and what the merge does.** Each commit of the work is read, so that a file changed and changed back is seen. The merge is then made as a tree, and what that tree changes on the branch is read as well. A history can be built so that no commit of it seems to touch a file that the merge then takes out, and git carries an edit over to a file that the owner has renamed since.
 

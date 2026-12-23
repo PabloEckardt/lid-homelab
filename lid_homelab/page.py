@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .approval import WrongPassword, handed_in
 from .merge import NotTaken, plain
-from .record import Refused, card_hash, text_problem
+from .record import MARKS, Refused, card_hash, marks, text_problem
 
 SOCKET = "/run/lid-homelab/page.sock"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
@@ -112,12 +112,22 @@ def visible(text):
     """Text with a word in place of what cannot be seen: a character's number, or the length of a long gap."""
     def show(found):
         c = found[0]
-        if len(c) > 1 and c.isspace():
-            return f"⟨{len(c)} blanks⟩"
         if len(c) > 1:
-            return c[:4] + f"⟨{len(c) - 4} more marks⟩"
+            return f"⟨{len(c)} blanks⟩"
         return f"⟨U+{ord(c):04X}⟩" if c == "\r" or unicodedata.category(c) == "Zs" or text_problem(f".{c}") else c
-    return re.sub(r"[ \t]{41,}|[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]{5,}|\r(?!\n)|[^\n\r\t -~]", show, text)
+    text = re.sub(r"[ \t]{41,}|\r(?!\n)|[^\n\r\t -~]", show, text)
+    if text.isascii():
+        return text
+    out, over = [], 0
+    for c, n in zip(text, marks(text)):
+        if n > MARKS:
+            over += 1
+            continue
+        if over:
+            out.append(f"⟨{over} more marks⟩")
+            over = 0
+        out.append(c)
+    return "".join(out) + (f"⟨{over} more marks⟩" if over else "")
 
 
 def changes(desk, epic, walk):

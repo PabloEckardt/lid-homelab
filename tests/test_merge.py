@@ -1,5 +1,6 @@
 """Taking a walk's work back, with real git and bundles made by an agent that means harm."""
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -254,6 +255,26 @@ class Judging(Base):
         self.git(self.repo, "switch", "-q", "-c", "elsewhere")
         self.check({"services/a": "x\n"})
 
+    # @spec WORK-RUNNER-048
+    def test_a_lab_with_very_many_other_files(self):
+        (self.repo / ".gitignore").write_text("cache\n")
+        (self.repo / "cache").mkdir()
+        for i in range(400):
+            (self.repo / f"cache/{i}").touch()
+            (self.repo / f"other-{i}").touch()
+        with mock.patch.object(merge, "MOST_SAID", 3000):
+            self.check({"services/b": "x\n"})
+            for i in range(200):
+                (self.repo / f"services/n{i}").mkdir()
+                (self.repo / f"services/n{i}/a-rather-long-name").touch()
+            self.check({"services/b": "x\n"})
+        (self.repo / "services/d").write_text("a file of the owner's where the merge needs a folder\n")
+        self.check({"services/d/e": "x\n"}, held=["services/d/e"])
+        (self.repo / "services/d").unlink()
+        (self.repo / "services/d/e").mkdir(parents=True)
+        (self.repo / "services/d/e/f").touch()
+        self.check({"services/d/e": "x\n"}, held=["services/d/e"])
+
 
 class Attacks(Base):
     """Histories and files made to get past the judge."""
@@ -358,7 +379,54 @@ class Attacks(Base):
         began = time.monotonic()
         with self.assertRaisesRegex(NotTaken, "longer than"):
             self.lab.git("-c", "alias.nap=!sleep 30", "nap", limit=0.3)
+        with self.assertRaisesRegex(NotTaken, "longer than"):  # git ends at once, and what it started keeps the pipe open
+            self.lab.git("-c", "alias.nap=!sleep 30 & exit 0", "nap", limit=0.3)
         self.assertLess(time.monotonic() - began, 5)
+
+    # @spec WORK-RUNNER-056
+    def test_what_git_leaves_behind_does_not_hold_us_up(self):
+        began, before = time.monotonic(), len(os.listdir("/proc/self/fd"))
+        self.lab.git("-c", "alias.nap=!sleep 30 >/dev/null & exit 0", "nap")
+        time.sleep(0.2)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+
+    # @spec WORK-RUNNER-056
+    def test_an_interrupt_stops_git_too(self):
+        def interrupt(*_):
+            raise KeyboardInterrupt
+        old = signal.signal(signal.SIGALRM, interrupt)
+        self.addCleanup(signal.signal, signal.SIGALRM, old)
+        signal.setitimer(signal.ITIMER_REAL, 0.5)
+        began = time.monotonic()
+        pid = self.top / "pid"
+        with open(self.top / "said", "wb") as f, self.assertRaises(KeyboardInterrupt):
+            self.lab.git("-c", f"alias.nap=!echo $$ > {pid}; sleep 30", "nap", out=f)
+        self.assertLess(time.monotonic() - began, 5)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
+    # @spec WORK-RUNNER-056
+    def test_nothing_is_left_when_git_is_stopped(self):
+        pid = self.top / "pid"
+        with self.assertRaisesRegex(NotTaken, "longer than"):
+            self.lab.git("-c", f"alias.nap=!sleep 30 & echo $! > {pid}; wait", "nap", limit=0.5)
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
+    # @spec WORK-RUNNER-056, WORK-PAGE-013
+    def test_a_large_change_is_cut_off_and_no_temporary_file_is_made(self):
+        text = "".join(f"line {i}\n" for i in range(400000))
+        self.commit(self.work, {f"services/{i}": text for i in range(20)})
+        commit = self.git(self.work, "rev-parse", "HEAD")
+        with self.lab.quarantine(self.bundle(), "one") as (seen, _), \
+                mock.patch.object(merge.tempfile, "TemporaryFile", side_effect=AssertionError("a file")), mock.patch.dict(os.environ, {"TMPDIR": "/nonexistent"}):
+            verdict = seen.judge(commit, base=self.base, scope=["services/**"], into="main", mode="auto")
+            began = time.monotonic()
+            shown, cut, files = seen.diff(verdict.tip, verdict.tree)
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual((cut, len(files), len(shown) <= 2 ** 20, shown.endswith("\n")), (True, 20, True, True))
 
     # @spec WORK-RUNNER-042
     def test_work_that_is_on_the_branch_already(self):

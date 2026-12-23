@@ -515,11 +515,15 @@ class Services(OnAMachine):
         unit.write_text("[Unit]\nDescription=Films\n[Service]\nUser=nobody\nExecStart=/usr/bin/python3 -m http.server --directory /usr/share 8096\n")
         self.ok(sh("systemctl", "daemon-reload"))
         self.ok(sh("systemctl", "start", "films"))
+        # The agent's own words, in the places the look reads: a listening service that borrows the owner's name for one.
+        liar = subprocess.Popen([sys.executable, "-c", "import socket,time; s=socket.create_server(('0.0.0.0',6666)); time.sleep(300)"], user="lidagent", cwd="/")
+        self.addCleanup(liar.wait)
+        self.addCleanup(liar.kill)
         before = picture()
         status, out = on_a_terminal(["runuser", "-l", "alex", "-c", "lid-homelab interview"], [(asked, 0.1, answer + b"\n") for asked, answer in (
             ("What is this lab for?", b"Films for the family."), ("besides you?", b""), ("May I look?", b"y"), ("where is it?", b"A test."), ("from the internet, and how?", b"-"),
             ("films  (service, Films", b"Shows films."), ("down for a day?", b""), ("another service", b""), ("must not be lost", b""), ("must agents never", b"Never play films at night."),
-            ("What else?", b""), ("does not do yet", b""), ("Enter to write your lab repo", b""))], timeout=60)
+            ("What else?", b""), ("does not do yet", b""), ("Type yes to write your lab repo", b"yes"))], timeout=60)
         self.assertEqual(status, 0, out)
         changed = differences(before, picture())
         self.assertEqual([p for p in changed if not p.startswith(str(LAB))], [str(STATE)] if str(STATE) in changed else [])
@@ -532,6 +536,7 @@ class Services(OnAMachine):
         self.assertIn("- films: service, Films", text["docs/found.md"])
         if shutil.which("ss"):
             self.assertIn("tcp 8096: films", text["docs/found.md"])
+            self.assertIn("tcp 6666: a program of the account lidagent", text["docs/found.md"])
         else:
             self.assertIn("ss is not installed", text["docs/found.md"])
         self.assertEqual({mode(LAB / name) for name in text}, {("0o644", "alex")})

@@ -7,7 +7,10 @@ import contextlib
 import os
 import posixpath
 import re
+import signal
+import stat
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -37,14 +40,28 @@ class Moved(Exception):
     """The branch or the checkout changed since it was judged; the message is git's, if it said something."""
 
 
-def stop(p):
-    """End git the way it can tidy up after: a kill would leave its lock files and half-written ones."""
-    if p.poll() is None:
-        p.terminate()
-        try:
-            p.wait(10)
-        except subprocess.TimeoutExpired:
-            p.kill()
+class TooMuch(NotTaken):
+    """git said more than can be looked at."""
+
+
+def signal_all(p, what):
+    """To git and to all it started, a merge driver of the owner's for one, which could otherwise go on or hold our pipe open."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(p.pid, what)
+
+
+def end(p, done):
+    """Stop git the way it can tidy up after: a kill would leave its lock files and half-written ones."""
+    signal_all(p, signal.SIGTERM)
+    if not done.wait(10):
+        signal_all(p, signal.SIGKILL)
+
+
+def keep_end(pipe, kept):
+    """Read a pipe until it closes, and keep the end of it. Nothing is written to a folder that others could fill."""
+    with contextlib.suppress(OSError, ValueError), pipe:
+        while got := pipe.read1(65536):
+            kept[:] = (kept + got)[-65536:]
 
 
 def feed(p, data):
@@ -70,38 +87,48 @@ class Lab:
             real = self.text("rev-parse", "--path-format=absolute", "--git-path", "objects")
             self.env |= {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": quoted(real)}
 
-    def git(self, *args, ok=(0,), data=None, out=None, at=None, limit=LIMIT):
+    def git(self, *args, ok=(0,), data=None, out=None, at=None, limit=LIMIT, most=None):
         """(status, output as bytes) of git in the lab repo, given data (bytes or an open file). NotTaken when the status is not in
-        ok, when it takes longer than limit seconds, or when it says more than can be looked at."""
-        late = threading.Event()
-        with tempfile.TemporaryFile() as err:
-            try:
-                p = subprocess.Popen(["git", *SAFE, "-C", str(at or self.repo), *map(str, args)], stderr=err, env=self.env, stdout=out or subprocess.PIPE,
-                                     stdin=subprocess.PIPE if isinstance(data, bytes) else data or subprocess.DEVNULL)
-            except OSError as e:
-                raise NotTaken(f"git could not be run: {e.strerror}") from None
-            timer = threading.Timer(limit, lambda: (late.set(), stop(p)))
-            timer.daemon = True
+        ok, when it takes longer than limit seconds, or when it says more than can be looked at. With `most`, that many bytes are
+        enough: git is stopped there, and what it said until then is the answer."""
+        try:
+            p = subprocess.Popen(["git", *SAFE, "-C", str(at or self.repo), *map(str, args)], stderr=subprocess.PIPE, env=self.env,
+                                 stdout=out or subprocess.PIPE, start_new_session=True,
+                                 stdin=subprocess.PIPE if isinstance(data, bytes) else data or subprocess.DEVNULL)
+        except OSError as e:
+            raise NotTaken(f"git could not be run: {e.strerror}") from None
+        late, done, err = threading.Event(), threading.Event(), bytearray()
+        timer = threading.Timer(limit, lambda: (late.set(), end(p, done)))
+        timer.daemon = True
+        reader = threading.Thread(target=keep_end, args=(p.stderr, err), daemon=True)
+        got, enough = b"", False
+        try:
             timer.start()
-            try:
-                if isinstance(data, bytes):
-                    threading.Thread(target=feed, args=(p, data), daemon=True).start()
-                got = b"" if out else p.stdout.read(MOST_SAID + 1)
-                if len(got) > MOST_SAID:
-                    stop(p)
+            reader.start()
+            if isinstance(data, bytes):
+                threading.Thread(target=feed, args=(p, data), daemon=True).start()
+            if out:
                 p.wait()
-            finally:
-                timer.cancel()
-                stop(p)
-                if p.stdout:
-                    p.stdout.close()
-            err.seek(0)
-            self.said = last_line(err.read(65536))
+            else:
+                got = p.stdout.read(MOST_SAID + 1 if most is None else most)
+                enough = len(got) == (MOST_SAID + 1 if most is None else most)
+        finally:
+            if enough or sys.exc_info()[0]:
+                threading.Thread(target=end, args=(p, done), daemon=True).start()
+            if p.stdout:
+                p.stdout.close()
+            p.wait()
+            done.set()
+            timer.cancel()
+            reader.join(1)
+            if reader.is_alive():
+                signal_all(p, signal.SIGTERM)  # something that git started has our pipe still
+        self.said = last_line(bytes(err))
         if late.is_set():
             raise NotTaken(f"git {args[0]} took longer than {limit} seconds")
-        if len(got) > MOST_SAID:
-            raise NotTaken("it changes more files than can be looked at")
-        if p.returncode not in ok:
+        if enough and most is None:
+            raise TooMuch("it changes more files than can be looked at")
+        if p.returncode not in ok and not enough:
             raise NotTaken(f"git {args[0]}: {self.said or f'status {p.returncode}'}")
         return p.returncode, got
 
@@ -206,7 +233,11 @@ class Lab:
         if written > LARGE:
             held.append(f"its files are large, {written // 2 ** 20} MiB in all")
         if not code:
-            mine = self.in_the_way(tip, tree, into)
+            try:
+                mine = self.in_the_way(tip, tree, into)
+            except TooMuch:
+                mine = set()
+                blocked.append("your checkout has more changes of its own than can be looked at")
             if mine:
                 blocked.append(f"your checkout has changes of its own in files it would write: {names(mine)}")
             if self.is_rebased(into):
@@ -268,8 +299,13 @@ class Lab:
         if not where:
             return set()
         writes = {path for path, _, _ in self.differ(tip, tree)}
-        _, out = self.git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", at=where)
-        mine = {entry[3:].rstrip("/") for entry in out.decode(errors="surrogateescape").split("\0") if entry}
+        _, out = self.git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no", at=where)
+        mine = {entry[3:] for entry in out.decode(errors="surrogateescape").split("\0") if entry}
+        # What git does not know of is asked for only where the merge writes: a lab may hold any number of other files.
+        asked = sorted(writes | {p for w in writes for p in parents(w) if is_no_folder(os.path.join(where, p))})
+        for i in range(0, len(asked), 200):
+            _, out = self.git("--literal-pathspecs", "ls-files", "--others", "-z", "--", *asked[i:i + 200], at=where)
+            mine |= {entry.rstrip("/") for entry in out.decode(errors="surrogateescape").split("\0") if entry}
         above = {parent for m in mine for parent in parents(m)}
         return {w for w in writes if w in mine or w in above or any(p in mine for p in parents(w))}
 
@@ -277,11 +313,8 @@ class Lab:
     def diff(self, one, other, limit=1024 * 1024):
         """(git's text of the changes between two trees, whether it was cut, the files that change)"""
         files = sorted({path for path, _, _ in self.differ(one, other)})
-        with tempfile.TemporaryFile() as f:
-            self.git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", one, other, "--",
-                     out=f, limit=30)
-            f.seek(0)
-            data = f.read(limit + 1)
+        _, data = self.git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", one, other, "--",
+                           limit=30, most=limit + 1)
         cut = len(data) > limit
         if cut:
             data = data[:data.rfind(b"\n", 0, limit) + 1]
@@ -321,6 +354,13 @@ class Lab:
 def quoted(path):
     """A path as git takes it in a list of folders."""
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def is_no_folder(path):
+    try:
+        return not stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
 def last_line(data):

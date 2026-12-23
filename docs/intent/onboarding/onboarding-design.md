@@ -31,23 +31,23 @@ The look is read-only, uses the owner's account and never `sudo`, and is skipped
 |---|---|
 | The system, its processors and memory, whether it is a virtual machine | `/etc/os-release`, `/proc`, `systemd-detect-virt` |
 | Disks and network shares that are mounted | `/proc/self/mounts`. How full a disk is, is read for local ones only: asking a share whose server is gone can hang for good. |
-| Services and timers | `systemctl`, for the system and for the owner's account |
-| Ports that other machines can reach | `ss`, which names the service that holds each |
-| Containers | `docker ps` and `podman ps`, where these are installed |
+| Services, timers and sockets | `systemctl`, for the system and for the owner's account |
+| Ports open to other machines | `ss`, which names the place in systemd's tree of what holds each. A firewall is not asked, and the repo says so. |
+| Containers | `docker ps` and `podman ps`, where these are installed. podman makes folders in the owner's home when it is first used, so it is asked only where they exist, also when it goes by docker's name. |
 
 A program that is missing, fails or takes longer than ten seconds is one thing the look could not see. It says so, on the screen and in the repo, since an owner would take silence for "there is nothing". Without root it cannot see another account's containers. The repo says that too.
 
 A machine runs dozens of services that nobody chose. The interview asks about those that somebody probably did, whether they run or have failed:
 
-- every container;
-- a service or timer whose file is in `/etc/systemd/system`, or in the owner's own systemd folder;
-- a service that came with a package and listens on a port that other machines can reach, unless it is plumbing: ssh, time, name lookup, network set-up or the container programs themselves.
+- every container, except one that ended well or was never started;
+- a service, timer or socket whose file somebody put in `/etc/systemd/system`, among podman's service files, or in the owner's own folders for these;
+- a service or socket that came with a package and listens on a port open to other machines, unless it is plumbing: ssh, time, name lookup, network set-up or the container programs themselves.
 
-This package's own services are left out. The names it finds are cut to plain characters before they are shown or written, because any account can start a program with a name of its choosing.
+This package's own services are left out. **What another account can choose is not taken for a fact.** The agent account can run a service under any name in its own part of systemd's tree, listen on ports, and mount folders of its own. So a port belongs to a service only where the system's systemd or the owner's says so; any other is "a program of the account" that holds it. Mounts made by other accounts are left out. The names that remain are cut to plain characters before they are shown or written.
 
 ## The questions
 
-Enter alone means "I don't know", except in a list, which it ends. An answer is one line. Before the first question the interview says that agents will read the answers, so that no password belongs in them.
+Enter alone means "I don't know", except in a list, which it ends. `-` means none, and so do words such as "none", "nobody" and "never" where that is an answer. An answer is one line. Before the first question the interview says that agents will read the answers, so that no password belongs in them.
 
 | Part | Asked |
 |---|---|
@@ -58,9 +58,11 @@ Enter alone means "I don't know", except in a list, which it ends. An answer is 
 | Rules, a list | What agents must never do here, whatever they are asked. |
 | Next, a list | What the owner would like the lab to do. |
 
-An answer with a character that cannot be seen is refused, by the same check as a post (Record).
+An answer with a character that cannot be seen is refused, by the same check as a post (Record), but for the joiners that some scripts are written with.
 
-Each answer is kept at once in `interview.json` in the state folder, which only the owner can read. Ctrl-C, Ctrl-D or a lost connection therefore loses at most the line being typed: the next run goes on at the first question without an answer. The file is removed once the repo is written.
+Each answer is kept at once in `interview.json` in the state folder, which only the owner can read. Ctrl-C, Ctrl-D or a lost connection therefore loses at most the line being typed: the next run goes on at the first question without an answer. The file is removed once the repo is written. When the owner answers something again at the end, what is kept stays as it was until the new answers are complete. The repo is written on a typed `yes` and not on Enter, which a pasted text may hold.
+
+One interview runs at a time, since two would each write over the other's answers.
 
 ## The lab repo
 
@@ -90,9 +92,10 @@ When something fails while the repo is written, the interview takes away what it
 
 - To run as another account than the owner's, root included. The repo would belong to the wrong account.
 - To run without a terminal.
-- A lab folder that holds anything, or is not a folder. Where it is a lab repo already, there is nothing left to do. It never adds to or writes over what is there.
+- A lab folder that holds anything, or is not a folder. Where it is a lab repo already, there is nothing left to do. It never adds to or writes over what is there. Only where all that is there is what an interview writes, with no commit yet, does it say that the folder may be emptied.
 - A lab folder that the owner cannot make or write. It gives the command that makes one.
 - A kept draft that it cannot read. It names the file.
+- To run while another interview does.
 
 The installer makes an empty lab folder that belongs to the owner, where every folder above it is root's (Install). Elsewhere, such as in the owner's home, the interview makes it.
 

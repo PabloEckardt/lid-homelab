@@ -167,7 +167,7 @@ class Approval:
         if card != card_hash(epic.walks[walk].card) or commit != handed_in(epic.walks[walk]):
             raise Refused(f"{walk}: this is not the work that is held now; look at it again")
         number = secrets.token_hex(16)
-        self.sign(password, name, {"id": number, "kind": "accept", "walks": {walk: {"card": card, "commit": commit, "tip": tip, "tree": tree}}})
+        self.sign(password, name, {"id": number, "kind": "accept", "walks": {walk: {"card": card, "commit": commit, "tip": tip, "tree": tree, "held": hold_of(epic.walks[walk])}}})
         return number
 
     def sign(self, password, name, more):
@@ -246,9 +246,10 @@ class Approval:
 
     # @spec WORK-APPROVAL-032
     def accepted(self, name, walk):
-        """{(tip, tree)} of the merges that the owner has accepted of the work the walk handed in last."""
+        """{(tip, tree)} of the merges that the owner has accepted of the work that is held now. An acceptance answers one hold: once the
+        walk has been returned or stopped, the same work handed in again needs another."""
         epic = self.record.epic(name)
-        if epic is None or epic.damaged or walk not in epic.walks:
+        if epic is None or epic.damaged or walk not in epic.walks or epic.walks[walk].state != "held":
             return set()
         commit = handed_in(epic.walks[walk])
         try:
@@ -256,8 +257,13 @@ class Approval:
         except FileNotFoundError:
             return set()
         found = [self.statement(name, n, "accept").get(walk) for n in numbers]
-        return {(f["tip"], f["tree"]) for f in found if isinstance(f, dict) and set(f) == {"card", "commit", "tip", "tree"}
-                and commit and (f["card"], f["commit"]) == (card_hash(epic.walks[walk].card), commit)}
+        return {(f["tip"], f["tree"]) for f in found if isinstance(f, dict) and set(f) == {"card", "commit", "tip", "tree", "held"}
+                and commit and (f["card"], f["commit"], f["held"]) == (card_hash(epic.walks[walk].card), commit, hold_of(epic.walks[walk]))}
+
+
+def hold_of(walk):
+    """Which of the walk's events holds its work: the number of the last `held`."""
+    return max(n for n, e in enumerate(walk.events) if e["kind"] == "held")
 
 
 def handed_in(walk):

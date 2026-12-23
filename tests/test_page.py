@@ -221,7 +221,7 @@ class Showing(Base):
         self.assertEqual(got["ok"]["files"], ["services/b"])
         self.assertIn(f"diff {got['ok']['tip']} {got['ok']['tree']}", got["ok"]["command"])
         for hidden, seen in (("echo ok" + " " * 3000 + "; evil", "echo ok⟨3000 blanks⟩; evil"), ("a\u00a0b\u2003c", "a⟨U+00A0⟩b⟨U+2003⟩c"),
-                             ("a" + "\u0301" * 9, "a" + "\u0301" * 4 + "⟨5 more marks⟩"), ("\tx  y", "\tx  y")):
+                             ("a" + "\u0301" * 9, "a" + "\u0301" * 4 + "⟨5 more marks⟩"), ("x\u0e01" + "\u0e49" * 60 + "y", "x\u0e01" + "\u0e49" * 4 + "⟨56 more marks⟩y"), ("\tx  y", "\tx  y")):
             self.assertEqual(page.visible(hidden), seen)
         self.assertNotIn("README", text)  # that one is the owner's
         self.accept()

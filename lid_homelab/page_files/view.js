@@ -57,9 +57,15 @@ export function approveProblem(epic, chosen, read) {
 }
 
 /** Why held work cannot be accepted yet, or "". */
-export function acceptProblem(shown, whole) {
+export function acceptProblem(shown, whole, changed) {
   if (!shown) return "Its changes have not been shown yet.";
+  if (changed) return "Look at the changes again first: they are not the ones you were shown before.";
   return shown.cut && !whole ? "Look at the rest of the changes first." : "";
+}
+
+/** What the owner is shown that a merge does, as one text to compare. Where some of it is cut off, any other merge counts as another. */
+export function effect(shown) {
+  return JSON.stringify([shown.files, shown.count, shown.text, shown.reasons, shown.cut ? shown.tree : ""]);
 }
 
 /** Text cut at its lines, and long lines into pieces, so that each is small on the screen. Joined, they are the text. */

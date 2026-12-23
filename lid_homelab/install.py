@@ -471,7 +471,10 @@ def make_lab_folder(lab, owner):
 
 
 def is_empty(folder):
-    return os.path.isdir(folder) and not os.path.islink(folder) and not os.listdir(folder)
+    try:
+        return os.path.isdir(folder) and not os.path.islink(folder) and not os.listdir(folder)
+    except OSError:
+        return False  # root may be kept out of a network share
 
 
 # @spec INSTALL-023

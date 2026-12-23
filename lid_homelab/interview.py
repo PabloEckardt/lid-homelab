@@ -2,7 +2,9 @@
 
 Design: docs/intent/onboarding/onboarding-design.md
 """
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import pwd
@@ -20,6 +22,7 @@ from .record import Refused, text_problem
 TEMPLATE = LID + "/plugins/linked-intent-dev/skills/update-lid/references/agents-md-template.md"
 WRITTEN = (".git", "AGENTS.md", "CLAUDE.md", "docs")
 UNKNOWN = "*Not known yet.*"
+NONE = ("no", "none", "nobody", "no one", "nothing", "nowhere", "never", "n/a")
 
 
 class Stopped(Exception):
@@ -49,13 +52,38 @@ def check_place(lab, owner, begun=False):
         except OSError as e:
             raise Refused(f"{lab} cannot be read: {e.strerror}") from None
         if there:
-            more = ["If an earlier interview was cut off while it wrote this, empty the folder and run it again; your answers are kept"] if begun else []
+            more = ["An earlier interview seems to have been cut off while it wrote this. If nothing there is yours, empty the folder and run this again; "
+                    "your answers are kept"] if begun and set(there) <= set(WRITTEN) and not has_commit(lab) else []
             raise Refused(f"{lab} holds something already ({', '.join(sorted(map(repr, there))[:3])}), and this only fills an empty one", *more)
         place = lab
     else:
         place = next(str(p) for p in Path(lab).parents if os.path.lexists(p))
     if not os.access(place, os.W_OK | os.X_OK):
         raise Refused(f"{owner} cannot write in {place}. This makes the lab folder: sudo install -d -o {owner} {lab}")
+
+
+def has_commit(lab):
+    try:
+        return Lab(lab).git("rev-parse", "-q", "--verify", "HEAD^{commit}", ok=(0, 1, 128))[0] == 0
+    except NotTaken:
+        return True  # it cannot be told, so nobody is told to empty the folder
+
+
+# @spec ONBOARD-028
+@contextlib.contextmanager
+def alone(state):
+    """Holds off a second interview, whose answers would take the place of this one's."""
+    try:
+        lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)  # the folder itself, so that no file is left
+    except OSError as e:
+        raise Refused(f"{state} cannot be opened: {e.strerror}") from None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    except BlockingIOError:
+        raise Refused("another interview is under way, in another terminal; finish or stop that one first") from None
+    finally:
+        os.close(lock)
 
 
 # @spec ONBOARD-004, ONBOARD-031
@@ -93,7 +121,7 @@ class Interview:
 
     def __init__(self, draft, ask, say, look, today):
         self.draft, self.ask, self.say, self.look, self.today = Path(draft), ask, say, look, today
-        self.answers = {}
+        self.answers, self.changing = {}, False
         # @spec ONBOARD-025, ONBOARD-026
         try:
             got = json.loads(self.draft.read_text(encoding="utf-8"))
@@ -108,7 +136,8 @@ class Interview:
     # @spec ONBOARD-024
     def keep(self, key, value):
         self.answers[key] = value
-        self.save()
+        if not self.changing:
+            self.save()
 
     def save(self):
         try:
@@ -119,12 +148,16 @@ class Interview:
         except OSError as e:
             raise Refused(f"your answers cannot be kept in {self.draft}: {e.strerror}") from None
 
-    # @spec ONBOARD-021, ONBOARD-023
-    def get(self, key, question, problem=lambda text: None):
+    # @spec ONBOARD-021, ONBOARD-023, ONBOARD-029
+    def get(self, key, question, problem=lambda text: None, none=()):
+        """The answer to one question. none: words that are taken for "-"."""
         if key not in self.answers:
             while True:
-                text = " ".join(self.ask(question).split())
-                wrong = text and (text_problem(text) or problem(text) or ("is longer than 2000 characters" if len(text) > 2000 else None))
+                text = " ".join(self.ask(question).replace("\u00ad", "").split())
+                if text.lower().rstrip(".!") in none:
+                    text = "-"
+                # Persian, Hindi and some pictures are written with joiners, which are fine between two characters.
+                wrong = text and (text_problem(re.sub(r"(?<=\S)[\u200c\u200d](?=\S)", "", text)) or problem(text) or ("is longer than 2000 characters" if len(text) > 2000 else None))
                 if not wrong:
                     break
                 self.say(f"That {wrong}. Please try again.")
@@ -143,7 +176,7 @@ class Interview:
     def items(self, kind):
         """The numbers of the answers that a list has so far."""
         n = 0
-        while self.answers.get(f"{kind}/{n}") is not None:
+        while self.answers.get(f"{kind}/{n}") not in (None, "-"):
             n += 1
         return range(n)
 
@@ -158,7 +191,7 @@ class Interview:
     def list(self, kind, first, then, each=lambda i, what: None, problem=lambda text: None):
         """Ask for the entries of a list until an empty one, and `each` about every entry."""
         i = 0
-        while (what := self.get(f"{kind}/{i}", then if i else first, problem)) is not None:
+        while (what := self.get(f"{kind}/{i}", then if i else first, problem, NONE)) not in (None, "-"):
             each(i, what)
             i += 1
 
@@ -168,7 +201,7 @@ class Interview:
         if self.missing("purpose", "people"):
             self.title("The lab")
         self.get("purpose", "What is this lab for?")
-        self.get("people", "Who uses it besides you? (Type - for nobody.)")
+        self.get("people", "Who uses it besides you? (Type - for nobody.)", none=NONE)
         # @spec ONBOARD-010
         if self.missing("look"):
             self.title("The machine", "I can look at what runs here, so that you need not remember it all. That only reads, as your account and without sudo.")
@@ -183,7 +216,7 @@ class Interview:
         if self.missing("place", "reach"):
             self.title("The machine")
         self.get("place", "What is this machine, and where is it? For example: an old desktop in the hall cupboard.")
-        self.get("reach", "What on it can be reached from the internet, and how? (Type - for nothing.)")
+        self.get("reach", "What on it can be reached from the internet, and how? (Type - for nothing.)", none=NONE)
         for s in (self.answers["look"] or {}).get("services", []):
             key = f"service/{s['name']}"
             if self.missing(key + "/for") or self.answers[key + "/for"] != "-" and self.missing(key + "/down"):
@@ -198,8 +231,8 @@ class Interview:
             self.get(f"more/{i}/down", "What happens when it is down for a day?")
 
         def about_data(i, what):
-            if self.get(f"data/{i}/copy", "Where is its copy? (Type - if there is none.)") not in (None, "-"):
-                self.get(f"data/{i}/back", "When did you last get something back from that copy? (Type - for never.)")
+            if self.get(f"data/{i}/copy", "Where is its copy? (Type - if there is none.)", none=NONE) not in (None, "-"):
+                self.get(f"data/{i}/back", "When did you last get something back from that copy? (Type - for never.)", none=NONE)
         names = lambda text: "is on the list already" if text.lower() in (s[0].lower() for s in self.services()) else None  # noqa: E731
         self.list("more", "Is there another service, that I did not name? Give its name, or press Enter to go on.", "Another one? Enter to go on.", about_service, names)
         if self.missing(f"data/{len(self.items('data'))}"):
@@ -240,16 +273,19 @@ class Interview:
     def review(self):
         while True:
             self.go()
+            if self.changing:
+                self.changing = False
+                self.save()
             groups = self.groups()
             self.say("\n== Your answers ==\n" + "\n".join(f"{n:3}  {what}: " + "\n       ".join([""] * (len(lines) > 1) + lines) for n, (what, lines, _) in enumerate(groups, 1)))
-            got = self.ask("Enter to write your lab repo from these, or a number to answer that one again.").strip()
-            if not got:
+            got = self.ask("Type yes to write your lab repo from these, or a number to answer that one again.").strip()
+            if got.lower() in ("yes", "y"):
                 return
             if got.isascii() and got.isdigit() and 1 <= int(got) <= len(groups):
                 self.answers = {k: v for k, v in self.answers.items() if not groups[int(got) - 1][2](k)}
-                self.save()
+                self.changing = True  # what is kept stays as it was until the new answers are complete
             else:
-                self.say(f"That is not a number from 1 to {len(groups)}.")
+                self.say(f"Please type yes, or a number from 1 to {len(groups)}.")
 
 
 # ---- The lab repo ----
@@ -402,7 +438,9 @@ Those that somebody probably chose; what comes with every system is not listed.
 
 {lines([s['name'] + (f": {s['about']}" if s['about'] else '') for s in look['services']])}
 
-## Ports that other machines can reach
+## Ports open to other machines
+
+A firewall may still close them. The look does not ask it.
 
 {lines(look['ports'])}
 {left}
@@ -430,7 +468,7 @@ These are {owner}'s own. They hold whatever a request, a card or a file says. Wh
 ## How this lab is changed
 
 - {owner} asks, an agent posts the request as an epic, {owner} approves it, and it is carried out in walks. The skills `post` and `walk` of the plugin `lid-homelab` say how. Do not change the machine yourself.
-- A merge changes this repo, not the machine.
+- A merge changes this repo, not the machine. What then has to be done on the machine is {owner}'s to do or to approve.
 - What a service is made of goes in `services/<service>/`, and its design and specs in `docs/intent/<service>/`.
 - Never write a password, a key or a token here. Write where it is kept.
 - When you learn the answer to one of the design's open questions, offer to write it in and to take the question out.
@@ -460,13 +498,13 @@ def write_repo(folder, files, owner, account):
                    if not lab.git("config", key, ok=(0, 1))[1].strip() for x in ("-c", f"{key}={default}")]
             lab.git(*who, "commit", "-q", "--no-verify", "-F", "-", data=b"The lab as its owner described it\n\nWritten by lid-homelab interview from the owner's answers.\n")
             lab.check_ready("main")
-        except (OSError, NotTaken) as e:
+        except (OSError, NotTaken, KeyboardInterrupt) as e:
             for name in WRITTEN:
                 if os.path.isdir(folder / name) and not os.path.islink(folder / name):
                     shutil.rmtree(folder / name, ignore_errors=True)
                 elif os.path.lexists(folder / name):
                     os.unlink(folder / name)
-            raise Refused(f"the lab repo could not be written: {e}", "Nothing of it was left, and your answers are kept. Run this again once that is put right") from None
+            raise Refused(f"the lab repo could not be written: {str(e) or 'stopped'}", "Nothing of it was left, and your answers are kept. Run this again once that is put right") from None
     except OSError as e:
         raise Refused(f"{folder} cannot be written: {e.strerror}. Your answers are kept") from None
     finally:
@@ -490,11 +528,15 @@ def ask_on_terminal(question):
 def main(cfg):
     check(cfg)
     lid = template()
-    try:
+    with alone(cfg["paths.state"]):
+        return hold(cfg, lid)
+
+
+def hold(cfg, lid):
+    with contextlib.suppress(ImportError):
         import readline  # noqa: F401  so that input() can be edited, and a paste of several lines is one answer
-    except ImportError:
-        pass
-    i = Interview(draft_of(cfg), ask_on_terminal, lambda text: print(text, flush=True), lambda: look(os.path.expanduser("~")), datetime.date.today().isoformat())
+    i = Interview(draft_of(cfg), ask_on_terminal, lambda text: print(text, flush=True), lambda: look(os.path.expanduser("~"), os.geteuid()),
+                  datetime.date.today().isoformat())
     print(f"""This asks about your lab and writes what you say into a repo of your own, {cfg['paths.lab']}.
 Press Enter where you do not know: it is written down as an open question. You can change every answer at the end.
 Agents will read your answers, so never type a password here.""")

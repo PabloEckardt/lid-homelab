@@ -267,6 +267,18 @@ class Settling(Base):
         self.assertEqual(self.state_of(), "merged")
         self.assertEqual(self.git(self.repo, "rev-parse", "main^2"), held)
 
+    # @spec WORK-APPROVAL-033
+    def test_no_after_an_acceptance_that_could_not_be_carried_out(self):
+        self.hand({"services/.envrc": "x\n"})
+        (self.repo / ".git/index.lock").touch()  # the owner's own git is at work
+        with self.assertRaises(Refused):
+            self.accept()
+        (self.repo / ".git/index.lock").unlink()
+        self.runner.add("photos", "one", "returned", by="owner", reason="No, do not do this.")
+        self.hand({})
+        self.assertEqual(self.state_of(), "held")
+        self.assertFalse((self.repo / "services/.envrc").exists())
+
     # @spec WORK-RUNNER-064
     def test_accepted_work_that_no_longer_merges(self):
         self.hand({"services/a": "1\ntheirs\n3\n", "services/.envrc": "x\n"})

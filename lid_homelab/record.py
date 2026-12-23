@@ -37,8 +37,16 @@ class Refused(Exception):
 
 # Letters and symbols that show nothing, beside the categories of characters that never do.
 UNSEEN = set("\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\U0001d159\U00016fe4\U0001107f")
-PILED = re.compile(r"[^\W\d_]?(?:[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]){5}")  # marks on one letter
+MARKS = 4
 VARIATION = re.compile("[\u180b-\u180f\ufe00-\ufe0d\U000e0100-\U000e01ef]")  # the two left out choose how an emoji looks
+
+
+def marks(text):
+    """For each character of text, how many marks in a row it ends. Marks stand on the letter before them and can be piled high."""
+    n = 0
+    for c in text:
+        n = n + 1 if c > "\u02ff" and unicodedata.category(c) in ("Mn", "Me") else 0
+        yield n
 
 
 # @spec WORK-RECORD-007
@@ -51,7 +59,7 @@ def text_problem(text):
     for c in text:
         if c not in "\n\t" and unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") or c in UNSEEN or VARIATION.match(c):
             return f"holds a character that cannot be seen (U+{ord(c):04X})"
-    if PILED.search(text):
+    if any(n > MARKS for n in marks(text)):
         return "has more than four marks on one letter"
     blank = 0
     for number, line in enumerate(text.split("\n"), 1):

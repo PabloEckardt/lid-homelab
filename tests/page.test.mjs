@@ -60,6 +60,7 @@ test("addresses", () => {
 test("held work can be accepted once all of it was shown, or looked at elsewhere", () => {
   assert.match(V.acceptProblem(null, false), /not been shown/);
   assert.match(V.acceptProblem({ cut: true }, false), /rest/);
+  assert.match(V.acceptProblem({ cut: false }, false, true), /again/);
   assert.deepEqual([V.acceptProblem({ cut: true }, true), V.acceptProblem({ cut: false }, false)], ["", ""]);
 });
 
@@ -68,4 +69,12 @@ test("text in pieces is the text", () => {
     assert.equal(V.pieces(text).join(""), text);
     assert.ok(V.pieces(text).every(p => [...p].length <= 161));
   }
+});
+
+// @spec WORK-PAGE-039
+test("the same change of a branch that moved is no news, another one is", () => {
+  const one = { files: ["a"], count: 1, text: "+x", reasons: ["r"], cut: false, tip: "1", tree: "2" };
+  assert.equal(V.effect(one), V.effect({ ...one, tip: "3", tree: "4" }));
+  for (const other of [{ files: ["b"] }, { count: 2 }, { text: "+y" }, { reasons: [] }]) assert.notEqual(V.effect(one), V.effect({ ...one, ...other }));
+  assert.notEqual(V.effect({ ...one, cut: true }), V.effect({ ...one, cut: true, tree: "4" }));
 });

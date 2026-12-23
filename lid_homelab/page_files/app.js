@@ -9,8 +9,9 @@ const unfolded = new Map(); // which folds are open, by their key, once the owne
 const read = new Set();     // cards of which every part has been on the screen
 const parts = new Map();    // card: which of its parts have been on the screen
 const results = new Map();  // what came of the last try, by the form's key
+const looked = new Map();   // what the owner was shown that held work would do, by walk and hold
 const loaded = new Map();   // changes, by walk, commit and record
-let pressed = false, owed = false, drawn = 0;  // a pointer is down; a drawing waits for it; when the last one was
+let pressed = 0, owed = false, drawn = 0;  // since when a pointer is down; a drawing waits for it; when the last one was
 let busy = null;            // the key of the form that is being sent
 
 function el(tag, more, ...kids) {
@@ -244,10 +245,15 @@ function changes(epic, walk, got) {
 
 function acceptForm(epic, walk, got) {
   const key = `accept-${epic.name}/${walk.name}`, shown = got && got.ok, whole = `${key}-${shown ? shown.tree : ""}-whole`;
-  const blocked = V.acceptProblem(shown, given(whole) === "yes");
+  // The branch can move while the owner reads, and the same work then does something else to it.
+  const hold = `${epic.name}/${walk.name}/${walk.events.findLastIndex(e => e.kind === "held")}`, effect = shown ? V.effect(shown) : null;
+  if (shown && !looked.has(hold)) looked.set(hold, effect);
+  const changed = shown && looked.get(hold) !== effect, blocked = V.acceptProblem(shown, given(whole) === "yes", changed);
   const before = [...walk.events].reverse().find(e => e.kind === "held").reasons.join("\n");
   return el("div", {}, shown && shown.reasons.length && shown.reasons.join("\n") !== before ? el("div", {}, text("As the branch is now:\n" + shown.reasons.join("\n"))) : null,
-    shown && shown.cut ? el("label", { className: "pick" }, el("input", { type: "checkbox", id: `whole-${epic.name}/${walk.name}`, checked: given(whole) === "yes", onchange: e => { typed.set(whole, e.target.checked ? "yes" : ""); draw(); } }), "I have looked at the rest with the command below") : null,
+    shown && shown.cut ? el("label", { className: "pick" }, el("input", { type: "checkbox", id: `whole-${epic.name}/${walk.name}`, checked: given(whole) === "yes", onchange: e => { typed.set(whole, e.target.checked ? "yes" : ""); draw(); } }), "I have looked at the rest with the command above") : null,
+    changed ? el("div", { className: "told bad" }, el("p", { textContent: "The branch has moved since you opened this, and merging would now change something else than you were shown. Look at the changes above again." }),
+      el("button", { type: "button", id: `again-${epic.name}/${walk.name}`, textContent: "I have looked again", onclick: () => { looked.set(hold, effect); draw(); } })) : null,
     form(key, { words: "Accept and merge", main: true, fields: [pass(key)], action: "accept", blocked,
       make: () => ({ epic: epic.name, walk: walk.name, card: walk.sha256, commit: shown.commit, tip: shown.tip, tree: shown.tree, password: given(`${key}-password`) }) }));
 }
@@ -260,9 +266,10 @@ function walkScreen(epic, walk) {
   if (walk.state === "approved" && walk.kept) now.push(el("p", { className: "quiet", textContent: `Not started yet: ${walk.kept}` }));
   if (walk.state === "waiting") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "It asks" }), text(last.question),
     form(`answer-${key}`, { words: "Answer", main: true, fields: [[`answer-${key}`, "Your answer"]], action: "answer", make: () => ({ ...about, text: given(`answer-${key}`) }), done: "Answered." })));
-  if (walk.state === "held") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "Look at its work, below" }), text(last.reasons.join("\n")),
-    acceptForm(epic, walk, got),
-    form(`return-${key}`, { words: "Return it", fields: [[`return-${key}`, "Or say what has to change"]], action: "return", make: () => ({ ...about, text: given(`return-${key}`) }), done: "Returned." })));
+  if (walk.state === "held") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "Its work is held for you" }), text(last.reasons.join("\n")),
+    el("p", { textContent: "Look at what it changes. Below that you accept it or return it." })));
+  const decide = walk.state !== "held" ? null : el("section", { className: "card yours", id: "decide" }, el("h2", { textContent: "Your decision" }), acceptForm(epic, walk, got),
+    form(`return-${key}`, { words: "Return it", fields: [[`return-${key}`, "Or say what has to change"]], action: "return", make: () => ({ ...about, text: given(`return-${key}`) }), done: "Returned." }));
   if (["failed", "stopped"].includes(walk.state) && !epic.over) now.push(el("section", { className: "card yours" }, last.reason ? text(last.reason) : null, el("p", {}, "To let it start again, approve it anew on ", link("its epic", epic.name), ".")));
   return [
     el("div", { className: "row" }, el("h1", { textContent: walk.name }), tag(walk.state)), ...now,
@@ -270,6 +277,7 @@ function walkScreen(epic, walk) {
       el("div", { className: "command" }, el("code", { textContent: command }), el("button", { type: "button", id: `copy-${key}`, textContent: "Copy", onclick: async e => { const b = e.target; await navigator.clipboard.writeText(command); b.textContent = "Copied"; $("said").textContent = "Copied"; } }))) : null,
     fold(`card-${key}`, "The card", [cardText(epic, walk)], true),
     walk.commit ? el("section", {}, el("h2", { textContent: walk.state === "merged" ? "What it changed" : "What it changes" }), ...changes(epic, walk, got)) : null,
+    decide,
     el("h2", { textContent: "What has happened" }), events(walk.events, null),
     note(epic, walk),
     V.canStop(walk) ? form(`stop-${key}`, { words: "Stop this walk", action: "stop", make: () => about, done: "Stopped." }) : null,
@@ -280,10 +288,10 @@ function walkScreen(epic, walk) {
 
 /** Draw, but not under a pointer that is down: the click would be lost with what it was on. */
 function drawSoon() {
-  if (pressed) owed = true; else draw();
+  if (pressed && Date.now() - pressed < 5000) owed = true; else draw();  // a release can go missing
 }
-addEventListener("pointerdown", () => { pressed = true; });
-for (const end of ["pointerup", "pointercancel", "blur"]) addEventListener(end, () => setTimeout(() => { pressed = false; if (owed) { owed = false; draw(); } }));
+addEventListener("pointerdown", e => { if (e.button === 0) pressed = Date.now(); });
+for (const end of ["pointerup", "pointercancel", "blur"]) addEventListener(end, () => setTimeout(() => { pressed = 0; if (owed) { owed = false; draw(); } }));
 
 function draw() {
   if (!S.view) return;

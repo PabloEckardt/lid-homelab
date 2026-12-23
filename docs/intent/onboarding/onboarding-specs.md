@@ -5,7 +5,7 @@ Design: `onboarding-design.md`. Code: `lid_homelab/look.py`, `lid_homelab/interv
 ## Before it asks
 
 - [x] **ONBOARD-001**: If the interview is run by another account than the owner's, or without a terminal, then it shall say so, write nothing and exit with status 1.
-- [x] **ONBOARD-002**: If the lab folder is not a folder or holds anything, then the interview shall say so, leave it as it is and exit with status 1.
+- [x] **ONBOARD-002**: If the lab folder is not a folder or holds anything, before the first question or when the repo is to be written, then the interview shall say so, leave it as it is and exit with status 1; it shall not suggest emptying a folder that holds a commit or anything an interview does not write.
 - [x] **ONBOARD-003**: If the lab folder is not there and the owner cannot make it, or is there and the owner cannot write in it, then the interview shall say so before its first question, with the command that makes one, and exit with status 1.
 - [x] **ONBOARD-004**: If LID's template cannot be read, or does not have the parts the interview fills in or leaves out, then the interview shall say so before its first question and exit with status 1.
 
@@ -15,19 +15,22 @@ Design: `onboarding-design.md`. Code: `lid_homelab/look.py`, `lid_homelab/interv
 - [x] **ONBOARD-011**: The look shall run no command as another account and none that changes anything.
 - [x] **ONBOARD-012**: If a program the look uses is missing, fails, or takes longer than ten seconds, then the look shall go on and name what it could not see.
 - [x] **ONBOARD-013**: The look shall not ask a network share how full it is.
-- [x] **ONBOARD-014**: The look shall offer for questions, of what runs or has failed, every container, every service or timer whose file is in `/etc/systemd/system` or the owner's systemd folder, and every other service that listens on a port other machines can reach, except plumbing and this package's own, and shall say which have failed.
-- [x] **ONBOARD-015**: The look shall give names with nothing in them but letters, digits, spaces and `. , _ @ : / + - ( )`, and none longer than 100 characters.
+- [x] **ONBOARD-014**: The look shall offer for questions, and say which of them have failed: every container that runs or ended with an error; every service, timer and socket, running or failed, whose file is in `/etc/systemd/system`, `/etc/containers/systemd` or the owner's folders for these, whatever its name, except this package's own; and every other service or socket that listens on a port open to other machines, except plumbing.
+- [x] **ONBOARD-015**: The look shall give names with nothing in them but letters, digits, spaces and `. , _ @ : / + - ( ) \`, and none longer than 100 characters.
+- [x] **ONBOARD-016**: The look shall name a service as the holder of a port only where the system's systemd or the owner's runs that service, shall name the account for any other port, and shall leave out what other accounts have mounted.
 
 ## The questions
 
 - [x] **ONBOARD-020**: Before its first question the interview shall say that agents will read the answers and that no password belongs in them.
 - [x] **ONBOARD-021**: When the owner answers a question with Enter alone, outside a list, the interview shall take it as not known and go on.
 - [x] **ONBOARD-022**: When the owner answers `-` to what a service is for, the interview shall leave that service out of the design and ask no more about it.
-- [x] **ONBOARD-023**: If an answer holds a character that cannot be seen, then the interview shall say so and ask again.
-- [x] **ONBOARD-024**: When an answer is given, the interview shall keep it in a file that only the owner can read before it asks the next question.
+- [x] **ONBOARD-023**: If an answer holds a character that cannot be seen, other than a joiner between two characters, then the interview shall say so and ask again.
+- [x] **ONBOARD-024**: When a question is answered for the first time, the interview shall keep the answer in a file that only the owner can read before it asks the next question.
 - [x] **ONBOARD-025**: When the interview is run after one that was cut off, it shall keep the answers given then and go on at the first question without one.
 - [x] **ONBOARD-026**: If the file of kept answers cannot be read, then the interview shall name it, leave it as it is and exit with status 1.
-- [x] **ONBOARD-027**: Before it writes the lab repo, the interview shall show every answer and let the owner answer any of them again.
+- [x] **ONBOARD-027**: Before it writes the lab repo, the interview shall show every answer, let the owner answer any of them again, and go on only when the owner types `yes`; if it is stopped while something is answered again, the earlier answers shall still be kept.
+- [x] **ONBOARD-028**: While an interview runs, a second one shall say so, change nothing and exit with status 1.
+- [x] **ONBOARD-029**: When the owner answers `-`, or a word for none, to who else uses the lab, what can be reached, where a copy is or when it was last used, the interview shall take it as none; in a list it shall end the list.
 
 ## The lab repo
 

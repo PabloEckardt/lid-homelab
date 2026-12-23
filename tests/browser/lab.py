@@ -103,6 +103,16 @@ class Lab:
         with self.desk.change():
             self.desk.runner.quiet = set()
 
+    def move(self, epic, walk, to):
+        """The branch moves under held work: the file it changes is renamed, or another one is added."""
+        if to:
+            git(LAB, "mv", "services/backup.timer", to)
+        else:
+            (LAB / "other").write_text("x\n")
+            git(LAB, "add", "other")
+        git(LAB, "commit", "-q", "-m", "moved")
+        self.event(epic, walk, "noted", text="Now it does." if to else "Nothing to do with it.")
+
     def hand_in(self, epic, walk, files):
         subprocess.run(["rm", "-rf", WORK], check=True)
         git(TOP, "clone", "-q", "lab", "work")

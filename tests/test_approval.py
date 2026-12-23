@@ -229,6 +229,18 @@ class Approving(Base):
         self.add("held", reasons=["It changes .claude."])
         self.assertEqual(self.approval.accepted("photo-backup", "one"), set())  # other work than was accepted
 
+    # @spec WORK-APPROVAL-033
+    def test_an_acceptance_ends_with_its_hold(self):
+        self.hold()
+        self.approval.accept(PASSWORD, "photo-backup", "one", card_hash(self.cards["one"]), COMMIT, TIP, TREE)
+        self.add("noted", by="owner", text="x")
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), {(TIP, TREE)})
+        self.add("returned", reason="No, do not do this.")
+        self.add("handed-in", commit=COMMIT)
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), set())  # while it is checked
+        self.add("held", reasons=["It changes .claude."])
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), set())  # and when the same work is held again
+
 
 class Holding(Base):
     def folder(self, epic="photo-backup"):

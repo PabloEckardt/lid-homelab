@@ -62,7 +62,7 @@ ANSWERS = ["Films for the family.", "-", "", "An old desktop in the hall.", "", 
            "Photos in /srv/photos", "A disk in the shed", "-", "Taxes", "-", "Letters", "", "",  # data
            "Never restart in the evening.", "Never touch /srv/taxes.", "",  # rules
            "A backup every night.", "",  # next
-           ""]  # write it
+           "yes"]  # write it
 
 
 class Asked(unittest.TestCase):
@@ -164,11 +164,49 @@ class Questions(Asked):
     def test_answering_again(self):
         number = {what: str(n) for n, (what, _, _) in enumerate(self.answered().groups(), 1)}
         i = self.interview(["99", "x", number["What the lab is for"], "Music.", number["films"], "-", number["Rules"], "Ask first.", "",
-                            number["tunnel"], "The way in.", "Nobody gets in.", number["Other services"], "", ""])
+                            number["tunnel"], "The way in.", "Nobody gets in.", number["Other services"], "", "", "yes"])
         i.review()
         self.assertEqual((i.answers["purpose"], i.answers["service/films/for"], i.answers["rules/0"], i.answers["rules/1"], i.answers["service/tunnel/down"], i.answers["more/0"]),
                          ("Music.", "-", "Ask first.", None, "Nobody gets in.", None))
         self.assertEqual(i.answers["data/0"], "Photos in /srv/photos")
+
+
+    # @spec ONBOARD-027
+    def test_stopping_while_answering_again(self):
+        i = self.answered()
+        kept, number = self.draft.read_text(), {what: str(n) for n, (what, _, _) in enumerate(i.groups(), 1)}
+        for answers in ([number["Data that must survive"]], [number["Data that must survive"], "Films", "-"], [number["films"], "x"]):
+            with self.assertRaises(Stopped):
+                self.interview(answers).review()
+            self.assertEqual(self.draft.read_text(), kept)
+        with self.assertRaises(Stopped):
+            self.interview([number["Rules"], "Ask.", ""]).review()
+        self.assertEqual(json.loads(self.draft.read_text())["answers"]["rules/0"], "Ask.")
+        with self.assertRaises(Stopped):  # Enter alone, as from a paste, writes nothing
+            self.interview(["", "", ""]).review()
+
+    # @spec ONBOARD-029
+    def test_ways_to_say_none(self):
+        i = self.answered(["", "No one.", "n", "", "Nothing", "-", "Photos", "none", "Letters", "x", "Never!", "NONE", "-", "no", "yes"])
+        self.assertEqual([i.answers[k] for k in ("people", "reach", "data/0/copy", "data/1/back")], ["-"] * 4)
+        self.assertEqual([len(i.items(k)) for k in ("more", "data", "rules", "next")], [0, 2, 0, 0])
+        asked = " ".join(interview.open_questions(i))
+        for text in ("Photos: there is no copy", "Letters: nothing was ever", "No rule has been given", "does not do yet"):
+            self.assertIn(text, asked)
+
+    # @spec ONBOARD-023
+    def test_other_scripts(self):
+        for text in ("می\u200cخواهم", "क्\u200dष", "👨\u200d👩\u200d👧"):
+            self.draft.unlink(missing_ok=True)
+            i = self.interview([text])
+            with self.assertRaises(Stopped):
+                i.review()
+            self.assertEqual(i.answers["purpose"], text)
+        self.draft.unlink()
+        i = self.interview(["\u200cab", "home\u00adlab"])
+        with self.assertRaises(Stopped):
+            i.review()
+        self.assertEqual(i.answers["purpose"], "homelab")
 
 
 class Written(Asked):
@@ -237,14 +275,14 @@ class Written(Asked):
 
     # @spec ONBOARD-033
     def test_nothing_is_known(self):
-        i = self.answered(["", "", "n", "", "", "", "", "", "", ""])
+        i = self.answered(["", "", "n", "", "", "", "", "", "", "yes"])
         self.assertEqual(len(interview.open_questions(i)), 8)
         files = self.write(i)
         self.assertNotIn("docs/found.md", files)
         self.assertNotIn("found.md", files["docs/high-level-design.md"])
         self.draft.unlink()
-        i = self.answered(["", "", "", "", "", "", "", "", "", ""], {"system": [], "disks": [], "ports": [], "services": [], "unseen": ["open ports: ss is not installed"]})
-        self.assertIn("reach\n\nNothing that the look could see.\n", interview.found_text(i, "alex"))
+        i = self.answered(["", "", "", "", "", "", "", "", "", "yes"], {"system": [], "disks": [], "ports": [], "services": [], "unseen": ["open ports: ss is not installed"]})
+        self.assertIn("ask it.\n\nNothing that the look could see.\n", interview.found_text(i, "alex"))
         self.assertIn("Alex has given none yet. Ask before", files["AGENTS.md"])
 
     # @spec ONBOARD-034
@@ -257,7 +295,7 @@ class Written(Asked):
     def test_answers_that_would_be_markdown(self):
         for bad in ("# Rules", "- x", "1. x", "```", "~~~", "> x", "* x", "| x", "=== x", "<!-- x", "<details>"):
             self.draft.unlink(missing_ok=True)
-            i = self.answered([bad, bad, "", bad, bad, "", "", "", "", "", "", bad + "s", bad, bad, "", bad, bad, bad, "", bad, "", bad, "", ""])
+            i = self.answered([bad, bad, "", bad, bad, "", "", "", "", "", "", bad + "s", bad, bad, "", bad, bad, bad, "", bad, "", bad, "", "yes"])
             files = interview.files_of(i, self.cfg | {"owner.name": bad}, "## LID\n")
             for name, text in files.items():
                 if isinstance(text, str):
@@ -273,6 +311,9 @@ class Written(Asked):
         with mock.patch.object(Lab, "check_ready", side_effect=interview.NotTaken("the disk is full")), self.assertRaisesRegex(Refused, "the disk is full"):
             self.write(i)
         self.assertEqual((os.listdir(self.lab), self.draft.exists()), ([], True))
+        with mock.patch.object(Lab, "check_ready", side_effect=KeyboardInterrupt), self.assertRaisesRegex(Refused, "stopped"):
+            self.write(i)
+        self.assertEqual(os.listdir(self.lab), [])
         self.write(i)
 
     # @spec ONBOARD-004
@@ -293,9 +334,18 @@ class Places(Asked):
         with self.assertRaisesRegex(Refused, "holds something already") as e:
             interview.check_place(str(self.lab), "alex")
         self.assertEqual(len(e.exception.problems), 1)
-        with self.assertRaises(Refused) as e:
-            interview.check_place(str(self.lab), "alex", True)
-        self.assertIn("answers are kept", e.exception.problems[1])
+        def hints():
+            with self.assertRaises(Refused) as e:
+                interview.check_place(str(self.lab), "alex", True)
+            return " ".join(e.exception.problems[1:])
+        self.assertEqual(hints(), "")  # this is not the interview's
+        (self.lab / "x").rename(self.lab / "docs")
+        self.assertIn("answers are kept", hints())
+        (self.lab / "docs").rename(self.top / "x")
+        self.lab.rmdir()
+        self.write(self.answered())
+        self.assertEqual(hints(), "")  # nobody is told to empty a finished repo
+        (self.lab / "x").touch()
         with self.assertRaisesRegex(Refused, "not a folder"):
             interview.check_place(str(self.lab / "x"), "alex")
         if os.geteuid():
@@ -309,6 +359,34 @@ class Places(Asked):
             interview.check(self.cfg | {"owner.account": "nobody"})
         with mock.patch("sys.stdin", mock.Mock(isatty=lambda: False)), self.assertRaisesRegex(Refused, "needs a terminal"):
             interview.check(self.cfg)
+        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)), mock.patch("sys.stdout", mock.Mock(isatty=lambda: False)), self.assertRaisesRegex(Refused, "needs a terminal"):
+            interview.check(self.cfg)
+
+    # @spec ONBOARD-028
+    def test_two_at_once(self):
+        with interview.alone(str(self.state)):
+            with self.assertRaisesRegex(Refused, "another interview"), interview.alone(str(self.state)):
+                self.fail("both went ahead")
+        with interview.alone(str(self.state)):
+            pass
+
+    # @spec ONBOARD-002, ONBOARD-037
+    def test_something_comes_meanwhile(self):
+        """The folder is looked at again before it is written, and the answers outlast a failure."""
+        def ask(question):
+            if question.startswith("Type yes"):
+                self.lab.mkdir(exist_ok=True)
+                (self.lab / "mine").touch()
+                return "yes"
+            return "n" if "look" in question else ""
+        with mock.patch.object(interview, "ask_on_terminal", ask), mock.patch("builtins.print"), self.assertRaisesRegex(Refused, "holds something already"):
+            interview.hold(self.cfg, "## LID\n")
+        self.assertEqual((os.listdir(self.lab), self.draft.exists()), (["mine"], True))
+        (self.lab / "mine").unlink()
+        with mock.patch.object(interview, "ask_on_terminal", lambda q: "yes"), mock.patch("builtins.print"), \
+                mock.patch.object(interview, "write_repo", side_effect=Refused("full")), self.assertRaisesRegex(Refused, "full"):
+            interview.hold(self.cfg, "## LID\n")
+        self.assertTrue(self.draft.exists())
 
 
 RUN = """
@@ -317,7 +395,7 @@ sys.path.insert(0, sys.argv[1])
 from lid_homelab import cli, config, interview
 config.load = lambda: {config!r}
 interview.TEMPLATE = {template!r}
-interview.look = lambda home: {found!r}
+interview.look = lambda home, uid: {found!r}
 sys.exit(cli.main(["interview"]))
 """
 

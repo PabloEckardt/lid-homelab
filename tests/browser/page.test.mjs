@@ -181,13 +181,28 @@ test("a session that stands still", async () => {
 // @spec WORK-PAGE-031, WORK-PAGE-012, WORK-PAGE-038
 test("held work is looked at and merged", async () => {
   await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e ${"x".repeat(500)}\n` });
-  await sees("Look at its work, below");
+  await sees("Its work is held for you");
   await sees("services/.envrc");
   await sees("⟨U+202E⟩");
   assert.ok(!(await shown()).includes("stood still"));
   assert.ok(await run("const all = [...document.querySelectorAll('.diff span')]; return all.length > 0 && all.every(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1)"), "a line of the changes runs off the screen");
   await sees("+OnCalendar=02:00");
   await picture("5-held");
+  assert.ok(await run("return document.getElementById('decide').getBoundingClientRect().top > [...document.querySelectorAll('.diff')].pop().getBoundingClientRect().bottom"), "the decision comes before what it is about");
+  // @spec WORK-PAGE-039
+  // The branch moves while the owner reads: first without a difference to this work, then with one.
+  await tell("move", "photo-backup", "nightly-timer", null);
+  await sees("Nothing to do with it.");
+  await sleep(1500);
+  assert.ok(!(await shown()).includes("The branch has moved"));
+  await tell("move", "photo-backup", "nightly-timer", "services/start.timer");
+  await sees("The branch has moved since you opened this");
+  await sees("services/start.timer");
+  assert.ok(await run("return document.getElementById('b-accept-photo-backup/nightly-timer').disabled"));
+  await picture("6-moved");
+  await press("again-photo-backup/nightly-timer");
+  await sleep(200);
+  assert.ok(!(await run("return document.getElementById('b-accept-photo-backup/nightly-timer').disabled")));
   await type("f-accept-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-accept-photo-backup/nightly-timer");
   await sees("Alex merged the work".replace("Alex", "The desk"));
