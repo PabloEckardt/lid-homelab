@@ -34,8 +34,8 @@ Because of this there is no program that watches an agent's every command. What 
 |---|---|---|
 | Record | `docs/intent/work/record/`: a post and its rules, the events of an epic, the states that follow from them, and how they are stored. Owns `WORK-RECORD`. | Built |
 | Approval | `docs/intent/work/approval/`: the owner's key and password, what is signed, and when an approval holds. Owns `WORK-APPROVAL`. | Built |
-| Desk | The owner's service and the socket agents ask it over | To design |
-| Runner | Starting a session, taking its work back, merging or holding it, and reaching a session | To design |
+| Desk | `docs/intent/work/desk/`: the owner's service and the socket agents ask it over. Owns `WORK-DESK`. | Designed |
+| Runner | `docs/intent/work/runner/`: starting a session, taking its work back, merging or holding it, and reaching a session. Owns `WORK-RUNNER`. | Designed |
 | Skills | What an agent session is told about posting an epic and walking a walk | To design |
 | Page | What the owner sees and does in the browser | To design |
 

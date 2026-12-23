@@ -1,0 +1,117 @@
+---
+parent: work
+prefix: WORK-RUNNER
+---
+
+# Runner
+
+## Context and Design Philosophy
+
+The runner takes an approved walk to merged work. It has two halves, one on each side of the line between the accounts.
+
+- **The hands** are a service of the agent account. They start sessions, keep them going and give up on them. They decide nothing: they ask the desk what to do, and what they report is no more trusted than a session's word.
+- **The desk's half** decides what may start, gives out the branch, and checks and merges what comes back.
+
+So no program of the owner's ever starts one as the agent, and no right to do so has to be given.
+
+## Starting a walk
+
+The desk offers a walk to the hands when it is ready (Record), its approval holds (Approval), fewer than 3 walks are running, waiting or checking, and no other such walk has a scope that overlaps its own. Two scopes overlap when a path of one is a path of the other or lies below it. An approval that does not hold fails the walk with that reason.
+
+The hands then:
+
+1. `take` the walk: its card, its epic's request, its mode, and a bundle of the branch it goes into.
+2. Make `<paths.work>/<epic>/<walk>/`, a clone of the bundle with the branch `walk/<walk>` checked out. A folder that is there from an earlier try is moved aside to `<walk>.<n>` and never reused.
+3. Mark the folder as trusted in the agent account's `~/.claude.json`, the way Claude Code documents, so that no question about it waits at the start.
+4. Start a tmux session named `<epic>/<walk>` with `/` written as `_`, on a tmux server of the hands' own, running Claude Code in that folder with in permission mode `auto`, with a session ID the hands chose and a prompt that names the skill for walks, the card and the mode.
+5. Report `started` with the session ID and the commit it starts from. The desk refuses a commit other than the one it gave out.
+
+A `manual` walk starts the same way. Its prompt tells the session to begin by waiting for the owner, who attends.
+
+A session that shows no sign of having begun within 60 seconds is ended, and the walk is `failed` with what its screen showed.
+
+## While it runs
+
+A session speaks to the desk through one command, `lid-homelab walk`:
+
+| Command | Does |
+|---|---|
+| `ask <question>` | Asks the owner, then waits for the answer and prints it |
+| `hand-in` | Bundles the branch's commits, hands them in, then waits for what became of them and prints it |
+| `wait` | Takes up a wait that was cut off |
+| `fail <reason>` | Gives the walk up |
+
+It finds its walk from the folder it is run in.
+
+**When a session ends before its walk does**, as after a restart of the machine, the hands bring it back with the same session ID, and tell it to run `lid-homelab walk wait` if it was waiting, or to go on. A walk whose session ends 3 times within an hour is `failed`.
+
+**When a session stands still.** Claude Code asks for permission when `auto` is not available to the account or its classifier has refused several actions in a row, and nobody is there to answer. The hands report every session whose screen has not changed for 10 minutes and that has no command waiting on the desk. The page shows the walk as *quiet*, with the command to attach. That is not an event, and it is gone once the screen changes.
+
+**When something has come for a session that is not waiting for it**, an answer or the word that its work was returned, and its screen has not changed for a minute, the hands end the session and bring it back, told to run `lid-homelab walk wait`. A session's commands have a time limit, so a wait of hours cannot rest on one of them.
+
+**When the owner stops a walk**, the hands end its session. The folder stays.
+
+## Reaching a session
+
+The page gives the owner a command to copy: `lid-homelab attach <epic> <walk>`. It runs `sudo -u <agent> -H tmux … attach` for that session. `sudo` asks for the owner's password before the agent's program starts and gives that program a terminal of its own, so that it cannot type into the owner's. `attach` refuses when sudo's `use_pty` is off.
+
+Everything shown after that comes from the agent account. The command says so before it attaches, with the reminder never to type a password there.
+
+## Taking work back
+
+For a bundle handed in for a walk that is `running`, the desk, in the lab repo and with the repo's hooks off:
+
+1. Fetches the one branch `walk/<walk>` from the bundle to `refs/lid-homelab/in/<epic>/<walk>`, after git has checked every object in the bundle (`git index-pack --strict`, since older versions of git leave those checks out of a fetch from a bundle). Nothing else in the bundle is taken.
+2. Writes `handed-in` with the commit.
+3. Checks it, and merges, returns or holds it.
+
+**Returned**, because the session can put it right:
+
+- there is no commit beyond where the walk started, or the work does not descend from there;
+- a file outside the card's scope is changed;
+- it does not merge into the branch as the branch is now. The session is told to `take` the branch anew and merge it.
+
+**Held**, because the owner should look:
+
+- the walk's mode is `manual`;
+- it changes a file that tools run or obey when a repo is opened: a path with a part named `.claude`, `.vscode`, `.idea`, `.devcontainer`, `.husky` or `.githooks`, or whose last part is `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.envrc`, `.gitattributes`, `.gitmodules` or `.gitconfig`, whatever the case of its letters;
+- it adds a submodule, or a symbolic link that is absolute or leads out of the repo;
+- the owner's checkout has changes of its own in a file the merge would write.
+
+Every reason that applies is given at once. Work that has both kinds of reason is returned.
+
+A commit's changes are read over the whole range from where the walk started, commit by commit as well as from end to end, so that a file changed and changed back is seen too.
+
+## Merging
+
+The merge is made without a checkout (`git merge-tree`, `git commit-tree`), as a commit with two parents whose message names the epic, the walk and the approval. When the branch is checked out in the lab repo, the checkout is moved to it with `git merge --ff-only`, which leaves the owner's other changes alone. Otherwise the branch alone is moved, and only if it still stands where the merge was made from.
+
+`merged` is then written with the merge commit. When the desk was stopped between the two, it finds the merge by its second parent on the branch and writes the event without merging again.
+
+Held work is merged once an `accept` holds for it (Approval). Only the reasons for returning are checked again.
+
+A lab repo that is not there, or a branch it does not have, keeps a walk from starting, and the page says so.
+
+## Decisions & Alternatives
+
+| Decision | Chosen | Alternatives Considered | Rationale |
+|---|---|---|---|
+| Who starts sessions | A service of the agent account that asks for work | The desk, through a `sudo` rule; root | Neither the desk nor the owner's account gains a right it can misuse. |
+| Out of scope | Returned | Held for the owner | The session can fix it or ask, and the owner is not asked to judge what was never agreed. |
+| Files that tools obey | Held | Refused | A walk may be about exactly such a file. |
+| The validation of a card | Run by the session, never by the desk | Run by the desk before merging | It would run what the agent wrote as the owner. |
+| How an answer reaches a session | A command that waits and prints it | Typed into the session's terminal | What is typed can land in a prompt or a menu that happens to be open. |
+| Permission mode | `auto` | `bypassPermissions` | Either is held in by the account. `auto` also stops a session that has gone astray inside its own folders and on the network. |
+| Running at once | 3 | A setting | Enough for a small machine. It becomes a setting when somebody needs another number. |
+
+## Relies on
+
+- What may be asked for (`desk` § Who may ask for what), approvals (`approval` § When an approval holds; WORK-APPROVAL-030, WORK-APPROVAL-032).
+- `git merge-tree --write-tree`, in git 2.38 and later (https://git-scm.com/docs/git-merge-tree).
+- Claude Code's `--session-id`, `--resume`, `--permission-mode auto` and `hasTrustDialogAccepted` (https://code.claude.com/docs/en/cli-reference, https://code.claude.com/docs/en/permissions).
+- `sudo` runs a command in a terminal of its own when `use_pty` is on, the default on every supported system.
+
+## References
+
+- `docs/high-level-design.md` § The unit of work is a walk
+- `docs/intent/work/work-design.md` § A walk from start to end
