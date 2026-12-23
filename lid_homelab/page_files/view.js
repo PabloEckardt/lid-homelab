@@ -1,0 +1,112 @@
+// What the page works out from the record. No document here, so that it can be tested by itself.
+// Design: docs/intent/work/page/page-design.md
+
+export const STATES = {
+  posted: ["not approved", "yours"], approved: ["approved", "run"], running: ["running", "run"], waiting: ["has a question", "yours"],
+  checking: ["being checked", "run"], held: ["held for you", "yours"], merged: ["merged", "good"], failed: ["failed", "bad"], stopped: ["stopped", "bad"],
+  "needs-owner": ["needs you", "yours"], working: ["under way", "run"], closed: ["closed", "good"], trashed: ["in the trash", ""], damaged: ["damaged", "bad"],
+};
+export const LABELS = {
+  approve: "to approve", question: "asks you", look: "look at its work", failed: "failed", stopped: "stopped", quiet: "stands still",
+  "cannot start": "cannot start", close: "ready to close", damaged: "damaged",
+};
+const DID = {
+  posted: "posted", approved: "approved", started: "started", asked: "asked", answered: "answered", "handed-in": "handed in its work", returned: "returned the work",
+  held: "held the work", merged: "merged the work", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
+  trashed: "moved the epic to the trash", restored: "took the epic out of the trash",
+};
+
+/** The epics as the first screen lists them. */
+export function groups(epics) {
+  const found = { yours: [], working: [], closed: [], trashed: [] };
+  for (const epic of epics) {
+    if (epic.over === "trashed") found.trashed.push(epic);
+    else if (epic.over === "closed") found.closed.push(epic);
+    else (epic.waiting.length ? found.yours : found.working).push(epic);
+  }
+  const last = e => e.events.length ? e.events[e.events.length - 1].at : "";
+  for (const list of Object.values(found)) list.sort((a, b) => last(b).localeCompare(last(a)) || a.name.localeCompare(b.name));
+  return found;
+}
+
+/** The walks in the order they run: one that waits comes after all that it waits on. */
+export function inOrder(walks) {
+  const left = [...walks], done = [], names = new Set();
+  while (left.length) {
+    const i = left.findIndex(w => w.card.waits_on.every(n => names.has(n)));
+    const [next] = left.splice(Math.max(i, 0), 1);
+    done.push(next);
+    names.add(next.name);
+  }
+  return done;
+}
+
+export const canApprove = walk => ["posted", "failed", "stopped"].includes(walk.state);
+export const hasSession = walk => ["running", "waiting", "checking"].includes(walk.state);
+export const canStop = walk => ["approved", "running", "waiting", "checking", "held"].includes(walk.state);
+export const isBusy = epic => epic.walks.some(w => ["running", "waiting", "checking", "held"].includes(w.state));
+
+/** Which card has been read: another card under the same name is another card. */
+export const cardKey = (epic, walk) => `${epic.name}/${walk.name}/${walk.sha256}`;
+
+/** Why these walks cannot be approved yet, or "". */
+export function approveProblem(epic, chosen, read) {
+  if (!chosen.length) return "Choose at least one walk.";
+  const unread = chosen.filter(w => !read.has(cardKey(epic, w))).map(w => w.name);
+  return unread.length ? `Read the whole card first: ${unread.join(", ")}` : "";
+}
+
+export function count(n, one, more) {
+  return n === 1 ? `1 ${one}` : `${n} ${more || one + "s"}`;
+}
+
+/** What an event says, as [who did what, what was said]. */
+export function told(event, owner) {
+  const who = { owner, agent: "The agent", desk: "The desk" }[event.by];
+  const said = event.question ?? event.answer ?? event.reason ?? event.text ?? (event.reasons ? event.reasons.join("\n") : "");
+  const more = event.kind === "approved" ? `, ${event.mode}` : ["handed-in", "merged"].includes(event.kind) ? `, ${event.commit.slice(0, 10)}` : "";
+  return [`${who} ${DID[event.kind] ?? event.kind}${more}`, said];
+}
+
+/** How long ago, in words; the whole time is shown beside it. */
+export function ago(at, now) {
+  const s = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return count(Math.floor(s / 60), "minute") + " ago";
+  if (s < 86400) return count(Math.floor(s / 3600), "hour") + " ago";
+  return count(Math.floor(s / 86400), "day") + " ago";
+}
+
+/** Changes as git gives them, cut into files: [{name, add, del, lines: [[class, text]]}]. */
+export function files(text) {
+  const found = [];
+  let hunk = false;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      found.push({ name: line.slice(11), add: 0, del: 0, lines: [] });
+      hunk = false;
+    }
+    const file = found[found.length - 1];
+    if (!file || line === "" ) continue;
+    if (line.startsWith("@@")) hunk = true;
+    if (!hunk) {
+      if (line.startsWith("+++ b/")) file.name = line.slice(6);
+      else if (line.startsWith("--- a/")) file.name = line.slice(6);
+      file.lines.push(["at", line]);
+      continue;
+    }
+    const kind = { "+": "add", "-": "del", "@": "at", "\\": "at" }[line[0]] ?? "";
+    if (kind === "add") file.add += 1;
+    if (kind === "del") file.del += 1;
+    file.lines.push([kind, line]);
+  }
+  return found;
+}
+
+/** The epic and walk an address names. */
+export function place(hash) {
+  const [epic, walk] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  return { epic: epic || null, walk: walk || null };
+}
+
+export const address = (epic, walk) => "#/" + [epic, walk].filter(Boolean).map(encodeURIComponent).join("/");

@@ -1,0 +1,303 @@
+"""The page's server, over its real socket."""
+import contextlib
+import http.client
+import json
+import os
+import shutil
+import socket
+import threading
+import time
+import unittest
+from unittest import mock
+
+from lid_homelab import approval, desk, page
+from lid_homelab.record import card_hash
+from tests import test_runner
+from tests.test_record import card, post
+
+HOST = "localhost:8765"
+JSON = {"Host": HOST, "Origin": f"http://{HOST}", "Content-Type": "application/json"}
+PASSWORD = test_runner.PASSWORD
+
+
+class Base(test_runner.Base):
+    owner = os.getuid()
+
+    def begin(self):
+        self.desk = desk.Desk(self.state, self.repo, os.getuid(), 2 ** 31 - 7)
+        self.record, self.runner = self.desk.record, self.desk.runner
+        self.desk.listen(self.top / "desk.sock")
+        self.path = self.top / "page.sock"
+        page.serve(self.desk, self.path, self.owner, 8765, "Alex")
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(lambda: self.desk.end())
+
+    def ask(self, method, path, body=None, headers=None):
+        """(status, headers, body) of one request."""
+        conn = http.client.HTTPConnection("x", timeout=10)
+        conn.sock = socket.socket(socket.AF_UNIX)
+        conn.sock.settimeout(10)
+        conn.sock.connect(str(self.path))
+        try:
+            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            for k, v in (headers if headers is not None else JSON if method == "POST" else {"Host": HOST}).items():
+                conn.putheader(k, v)
+            data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
+            if data is not None:
+                conn.putheader("Content-Length", str(len(data)))
+            with contextlib.suppress(BrokenPipeError):  # a refusal may come before all is sent
+                conn.endheaders(data)
+            r = conn.getresponse()
+            return r.status, r.headers, r.read()
+        finally:
+            conn.close()
+
+    def get(self, path):
+        status, _, body = self.ask("GET", path)
+        return status, json.loads(body)
+
+    def do(self, action, **body):
+        status, _, got = self.ask("POST", f"/api/{action}", body)
+        return status, json.loads(got)
+
+    def view(self):
+        return self.get("/api/record")[1]["ok"]["view"]
+
+    def about(self, walk="one", epic="photos"):
+        return {"epic": epic, "walk": walk, "seen": len(self.record.epic(epic).walks[walk].events)}
+
+    def run_walk(self, *kinds):
+        """Post, approve and start the walk, then these events."""
+        self.epic()
+        self.started()
+        for kind, more in kinds:
+            self.runner.add("photos", "one", kind, **more)
+
+
+class Guards(Base):
+    # @spec WORK-PAGE-002, WORK-PAGE-003
+    def test_other_web_pages(self):
+        self.epic()
+        for host in ("evil.example:8765", "localhost", "localhost:80", "127.0.0.1", "LOCALHOST:8765.evil.example", ""):
+            for method, path in (("GET", "/"), ("GET", "/api/record"), ("POST", "/api/trash")):
+                with self.subTest(host=host, path=path):
+                    self.assertEqual(self.ask(method, path, {"epic": "photos"}, {**JSON, "Host": host})[0], 403)
+        self.assertEqual(self.ask("GET", "/", headers={})[0], 403)
+        for change in ({"Origin": "http://evil.example"}, {"Origin": "null"}, {"Origin": "https://localhost:8765"}, {"Origin": "http://127.0.0.1:8765"},
+                       {"Origin": None}, {"Content-Type": "text/plain"}, {"Content-Type": "application/x-www-form-urlencoded"}, {"Content-Type": None}):
+            headers = {k: v for k, v in {**JSON, **change}.items() if v is not None}
+            with self.subTest(change):
+                self.assertEqual(self.ask("POST", "/api/trash", {"epic": "photos"}, headers)[0], 403)
+        self.assertEqual(self.record.epic("photos").state, "working")
+        for host in (HOST, "127.0.0.1:8765"):
+            self.assertEqual(self.ask("POST", "/api/note", {"epic": "photos", "walk": None, "text": "x"}, {**JSON, "Host": host, "Origin": f"http://{host}"})[0], 200)
+
+    # @spec WORK-PAGE-004
+    def test_headers(self):
+        for method, path in (("GET", "/"), ("GET", "/api/record"), ("GET", "/none"), ("POST", "/api/none")):
+            headers = self.ask(method, path, {} if method == "POST" else None)[1]
+            policy = headers["Content-Security-Policy"]
+            for part in ("default-src 'none'", "script-src 'self';", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"):
+                self.assertIn(part, policy)
+            self.assertNotIn("unsafe", policy)
+            self.assertEqual((headers["Cache-Control"], headers["X-Content-Type-Options"]), ("no-store", "nosniff"))
+            self.assertIsNone(headers["Access-Control-Allow-Origin"])
+
+    # @spec WORK-PAGE-005
+    def test_paths(self):
+        for path in ("/etc/passwd", "/../page.py", "/%2e%2e/page.py", "//etc/passwd", "/page_files/index.html", "/app.js/..", "/api", "/api/"):
+            self.assertEqual(self.ask("GET", path)[0], 404, path)
+        for path in ("/api/", "/approve", "/api/owner", "/api/end", "/api/approve/x"):
+            self.assertEqual(self.ask("POST", path, {})[0], 404, path)
+        for path in page.FILES:
+            self.assertEqual(self.ask("GET", path)[0], 200, path)
+
+    # @spec WORK-PAGE-006
+    def test_bodies(self):
+        self.epic()
+        for body in (b"", b"x", b"[]", b"\xff", b"[" * 100000, {}, {"epic": 1}, {"epic": "photos", "more": 1}):
+            self.assertEqual(self.ask("POST", "/api/trash", body)[0], 400, body)
+        self.assertEqual(self.do("stop", epic="photos", walk="one", seen=True)[0], 400)
+        for size in (str(page.MAX_BODY + 1), "-1", "x", "1" * 30):
+            self.assertEqual(self.ask("POST", "/api/trash", None, {**JSON, "Content-Length": size})[0], 413, size)
+        with mock.patch.object(page.Handler, "timeout", 0.3), socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(5)
+            s.connect(str(self.path))
+            s.sendall("".join(["POST /api/trash HTTP/1.1\r\n", *(f"{k}: {v}\r\n" for k, v in JSON.items()), "Content-Length: 20\r\n\r\n{"]).encode())
+            self.assertEqual(s.recv(100), b"")
+        self.assertEqual(self.record.epic("photos").over, None)
+        self.assertEqual(self.ask("GET", "/")[0], 200)
+
+    def test_a_fault_of_its_own(self):
+        with mock.patch.object(page, "view", side_effect=RuntimeError("secret detail")), mock.patch("traceback.print_exc"):
+            status, got = self.get("/api/record")
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret", str(got))
+
+
+class Stranger(Base):
+    owner = os.getuid() + 1
+
+    # @spec WORK-PAGE-001
+    def test_another_account(self):
+        for method, path in (("GET", "/"), ("GET", "/api/record"), ("POST", "/api/trash")):
+            with self.assertRaises((http.client.HTTPException, OSError)):
+                self.ask(method, path, {} if method == "POST" else None)
+
+
+class Showing(Base):
+    # @spec WORK-PAGE-010
+    def test_the_record_and_its_mark(self):
+        self.epic()
+        first = self.get("/api/record")[1]["ok"]
+        self.assertEqual((first["view"]["owner"], first["view"]["password_set"]), ("Alex", True))
+        walk = first["view"]["epics"][0]["walks"][0]
+        self.assertEqual((walk["sha256"], walk["state"], walk["commit"]), (card_hash(walk["card"]), "approved", None))
+        with mock.patch.object(page, "WAIT", 0.2):
+            self.assertEqual(self.get(f"/api/record?mark={first['mark']}"), (200, {"ok": None}))
+        got = []
+        t = threading.Thread(target=lambda: got.append((self.get(f"/api/record?mark={first['mark']}")[1]["ok"], time.monotonic())))
+        t.start()
+        time.sleep(0.2)
+        self.assertEqual(got, [])
+        now = time.monotonic()
+        self.do("note", epic="photos", walk=None, text="Later.")
+        t.join(5)
+        self.assertLess(got[0][1] - now, 1)
+        self.assertNotEqual(got[0][0]["mark"], first["mark"])
+
+    # @spec WORK-PAGE-033
+    def test_a_desk_that_ends(self):
+        mark, got = self.get("/api/record")[1]["ok"]["mark"], []
+        t = threading.Thread(target=lambda: got.append(self.ask("GET", f"/api/record?mark={mark}")))
+        t.start()
+        time.sleep(0.2)
+        self.desk.end()
+        t.join(5)
+        self.assertEqual((got[0][0], got[0][1]["Connection"]), (409, "close"))
+        self.begin()
+
+    # @spec WORK-PAGE-030
+    def test_what_waits(self):
+        def waits():
+            return [(e["name"], w["walk"], w["label"], w["text"]) for e in self.view()["epics"] for w in e["waiting"]]
+        self.record.post(json.dumps(post("photos", walks=[card(scope=["services/**"])])).encode(), "agent")
+        self.assertEqual(waits(), [("photos", "one", "approve", "")])
+        self.approve("photos", one="auto")
+        self.assertEqual(waits(), [])
+        self.started()
+        self.runner.quiet = {("photos", "one")}
+        self.assertEqual(waits()[0][2], "quiet")
+        self.runner.quiet = set()
+        for kind, more, want in (("asked", {"question": "Which?"}, [("photos", "one", "question", "Which?")]), ("answered", {"answer": "x"}, []),
+                                 ("handed-in", {"commit": self.base}, []), ("held", {"reasons": ["a", "b"]}, [("photos", "one", "look", "a\nb")]),
+                                 ("merged", {"commit": self.base}, [("photos", None, "close", "Every walk is merged.")])):
+            self.runner.add("photos", "one", kind, **more)
+            self.runner.add("photos", "one", "noted", text="x")
+            self.assertEqual(waits(), want, kind)
+        self.do("close", epic="photos")
+        self.assertEqual(waits(), [])
+        self.epic("mail", card("two", merge_into="gone"))
+        self.assertEqual(waits()[0][:3], ("mail", "two", "cannot start"))
+        (self.state / "record/epics/photos/post.json").write_text("{")
+        self.assertIn(("photos", None, "damaged"), [w[:3] for w in waits()])
+
+    # @spec WORK-PAGE-011, WORK-PAGE-012, WORK-PAGE-013
+    def test_changes(self):
+        self.epic("photos", card(scope=["services/**"]), one="manual")
+        self.started()
+        self.assertEqual(self.get("/api/changes?epic=photos&walk=one")[0], 409)
+        for kind in ("diff.evil.command", "diff.evil.textconv", "diff.external"):
+            self.git(self.repo, "config", kind, f"touch {self.top}/ran; cat")
+        self.commit(self.repo, {".gitattributes": "* diff=evil\n", "README": "newer\n"})
+        self.hand({"services/b": "a\u202eb\rc\r\nd\x1b[2J\u200b\n<b>é</b>\n"})
+        status, got = self.get("/api/changes?epic=photos&walk=one")
+        self.assertEqual((status, got["ok"]["cut"], got["ok"]["commit"]), (200, False, approval.handed_in(self.record.epic("photos").walks["one"])))
+        text = got["ok"]["text"]
+        self.assertIn("+a⟨U+202E⟩b⟨U+000D⟩c\r\n+d⟨U+001B⟩[2J⟨U+200B⟩\n+<b>é</b>\n", text)
+        self.assertNotIn("README", text)  # that one is the owner's
+        self.accept()
+        self.assertEqual(self.get("/api/changes?epic=photos&walk=one")[1]["ok"]["text"], text)
+        walk = self.record.epic("photos").walks["one"]
+        text, cut = self.runner.lab.diff(approval.handed_in(walk), "main", walk.events[-1]["commit"], limit=100)
+        self.assertTrue(cut and text.endswith("\n") and len(text) <= 100)
+        for query in ("", "?epic=photos", "?epic=../x&walk=one", "?epic=photos&walk=none"):
+            self.assertEqual(self.get("/api/changes" + query)[0], 409, query)
+
+
+class Acting(Base):
+    def kinds(self):
+        return [(e["kind"], e["by"]) for e in self.record.epic("photos").events][1:]
+
+    # @spec WORK-PAGE-020, WORK-PAGE-022
+    def test_approve(self):
+        self.record.post(json.dumps(post("photos", walks=[card(scope=["services/**"])])).encode(), "agent")
+        walks = {"one": {"card": card_hash(self.record.epic("photos").walks["one"].card), "mode": "auto"}}
+        status, got = self.do("approve", epic="photos", walks=walks, password="not the password")
+        self.assertEqual((status, got["wrong_password"], self.kinds()), (409, True, []))
+        status, got = self.do("approve", epic="photos", walks={"one": {**walks["one"], "card": "0" * 64}}, password=PASSWORD)
+        self.assertEqual((status, "wrong_password" in got, self.kinds()), (409, False, []))
+        with self.desk.changed:
+            self.assertEqual(self.runner.jobs({}), [])
+        self.assertEqual(self.do("approve", epic="photos", walks=walks, password=PASSWORD)[0], 200)
+        self.assertEqual(self.kinds(), [("approved", "owner")])
+        with self.desk.changed:
+            self.assertEqual([j["do"] for j in self.runner.jobs({})], ["start"])
+
+    # @spec WORK-PAGE-020, WORK-PAGE-021
+    def test_answer_return_and_stop(self):
+        self.run_walk(("asked", {"question": "Which?"}))
+        old = self.about()
+        self.do("note", epic="photos", walk="one", text="x")
+        for action, more in (("answer", {"text": "x"}), ("stop", {})):
+            self.assertEqual(self.do(action, **old, **more)[0], 409)
+        self.assertEqual(self.state_of(), "waiting")
+        self.assertEqual(self.do("answer", **self.about(), text="hidden \u200b")[0], 409)
+        self.assertEqual(self.do("answer", **self.about(), text="The second.")[0], 200)
+        self.assertEqual((self.last()["answer"], self.last()["by"]), ("The second.", "owner"))
+        self.hand({"services/.envrc": "x\n"})
+        self.assertEqual(self.do("return", **self.about(), text="Leave it out.")[0], 200)
+        self.assertEqual(self.state_of(), "running")
+        self.assertEqual(self.do("stop", **self.about())[0], 200)
+        self.assertEqual(self.state_of(), "stopped")
+        for action, state in (("trash", "trashed"), ("restore", "needs-owner"), ("close", "closed")):
+            self.assertEqual(self.do(action, epic="photos")[0], 200)
+            self.assertEqual(self.record.epic("photos").state, state)
+
+    # @spec WORK-PAGE-020
+    def test_accept(self):
+        self.run_walk()
+        self.hand({"services/.envrc": "x\n"})
+        walk = self.view()["epics"][0]["walks"][0]
+        about = {"epic": "photos", "walk": "one", "card": walk["sha256"], "password": PASSWORD}
+        self.assertEqual(self.do("accept", **about, commit="0" * 40)[0], 409)
+        self.assertEqual(self.do("accept", **about, commit=walk["commit"])[0], 200)
+        self.assertEqual(self.state_of(), "merged")
+
+    # @spec WORK-PAGE-020, WORK-PAGE-023
+    def test_passwords(self):
+        shutil.rmtree(self.state / "key")
+        self.assertFalse(self.view()["password_set"])
+        with mock.patch.object(approval, "ROUNDS", 1), mock.patch("sys.stderr") as log:
+            self.assertEqual(self.do("set-password", new="short")[0], 409)
+            self.assertEqual(self.do("set-password", new="the first one")[0], 200)
+            self.assertEqual(self.do("set-password", new="the second one")[0], 409)
+            self.assertTrue(self.do("change-password", old="wrong password", new="the second one")[1]["wrong_password"])
+            self.assertEqual(self.do("change-password", old="the first one", new="the second one")[0], 200)
+        self.assertEqual(log.write.call_count, 0)
+        self.assertTrue(self.view()["password_set"])
+
+    # @spec WORK-PAGE-036
+    def test_how_to_reach_it(self):
+        text = page.how_to_reach({"page.port": 9999, "owner.account": "alex"})
+        for part in ("ssh -N -L 9999:/run/lid-homelab/page.sock alex@", "http://localhost:9999/", "not on this machine"):
+            self.assertIn(part, text)
+
+
+del test_runner
+
+
+if __name__ == "__main__":
+    unittest.main()

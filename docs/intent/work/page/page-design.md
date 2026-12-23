@@ -1,0 +1,107 @@
+---
+parent: work
+prefix: WORK-PAGE
+---
+
+# Page
+
+## Context and Design Philosophy
+
+The page is where the owner reads, decides and signs. It answers two questions, in this order: what waits for me, and what is going on. Everything an agent wrote is shown whole and as plain text, since the owner's yes covers what they saw.
+
+It is served by the desk itself, so it shows the record as it is, and what the owner does there is one more change the desk makes.
+
+## Reaching it
+
+The page has no network port. The desk serves it on a second socket, `/run/lid-homelab/page.sock`, and the owner reaches that over ssh from the computer they sit at:
+
+```
+ssh -N -L 8765:/run/lid-homelab/page.sock alex@<machine>
+```
+
+Then they open `http://localhost:8765/`. `lid-homelab page` prints both lines with the lab's own names. The number is `page.port`, the port on the owner's computer.
+
+ssh connects to the socket as the account that logged in, so the desk sees which account asks, as it does on its other socket. Only the owner's account is answered. On a port of the lab's own, every account on the machine could connect, the agent account among them, and answer its own questions. It could also take the port while the desk is down, and show the owner a page that asks for the password.
+
+The same holds for a forward whose near end is on the lab machine: that port is open to the agent account too, and ssh would vouch for it. So the command is for another computer, and `lid-homelab page` says so.
+
+## Keeping other web pages out
+
+Any web page open in the owner's browser can send requests to `localhost`. So the desk answers a request only when:
+
+- its `Host` is `localhost` or `127.0.0.1` with `page.port`, which stops a page that has pointed its own name at this address;
+- when it changes something, its `Origin` is that same address and its content type is JSON, which a browser does not let another page send without asking first.
+
+The page loads nothing from elsewhere and runs only its own script file (`Content-Security-Policy`), cannot be shown inside another page, and is not kept by the browser.
+
+## What it shows
+
+**The first screen** has *Needs you*, with a line for each thing that waits and what it is; *Under way*; and, folded, what is closed and what is in the trash. When no password is set, setting one comes first, since nothing can be approved without it.
+
+What waits for the owner is one of these, for a walk:
+
+| Label | When |
+|---|---|
+| *approve* | It is `posted` |
+| *question* | It is `waiting`; the question is shown |
+| *look* | Its work is `held`; the reasons are shown |
+| *failed*, *stopped* | It ended so; the reason is shown |
+| *quiet* | Its session stands still (Runner) |
+| *cannot start* | It is approved and something keeps it from starting that the owner has to put right: the lab repo or its branch is not there |
+
+An epic whose walks are all merged waits to be *closed*. A damaged epic is listed with the reason.
+
+**An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do.
+
+**A walk** shows its card, every event with its time and who caused it, and what the owner can do. For work that has been handed in it shows what the work changes on its branch, or changed when it was merged, as `git diff` gives it, with none of the repo's or the owner's own diff programs run. Changes over 1 MiB are cut off there, and the page says so and gives the command that shows them all.
+
+**What cannot be seen is made visible.** The record refuses hidden characters in text, but a file may hold them. In changes, each is shown as its number, such as `⟨U+202E⟩`, and so is a carriage return that is not at a line's end.
+
+The page updates by itself within a second or so of a change. What the owner has typed or chosen stays as it is meanwhile. If the desk cannot be reached, it says so, and since when.
+
+Times are shown in the time zone of the owner's browser.
+
+## What the owner can do
+
+| Action | Where | Password |
+|---|---|---|
+| Approve walks, each as `auto` or `manual` | An epic | yes |
+| Accept held work | A walk | yes |
+| Answer a question; return held work with a reason | A walk | no |
+| Stop a walk | A walk | no |
+| Copy the command that attaches to a session | A walk | no |
+| Write a note | An epic, a walk | no |
+| Close, trash, restore | An epic | no |
+| Set the password, change it | The first screen | yes |
+
+**Approving.** Every walk that can be approved is listed with its mode, `auto` chosen beforehand, and can be left out. The button names how many walks it approves. While a card has not been on the screen, the button says to read it first: an approval of what was never opened is no approval.
+
+**An action is about what was shown.** Each sends what the owner had in front of them: the card's SHA-256, the commit that is held, or how many events the walk had. When that has changed, the desk refuses, and the page shows the new state.
+
+**The password** is sent with the one request that needs it. The page empties the field after every try, and stores it nowhere.
+
+## Decisions & Alternatives
+
+| Decision | Chosen | Alternatives Considered | Rationale |
+|---|---|---|---|
+| How it is reached | ssh to a socket | A port on the loopback address; a port on the network with a certificate and a login | The first is open to the agent account. The second is a login page to defend, on a machine that may face the internet. ssh is already there. |
+| Reading needs the password | No | A login | ssh is the login. |
+| Remembering the password | No | For some minutes, in the page | A forgotten open tab could then approve. |
+| Made with | One HTML file, one script and one style sheet, by hand | A framework and a build step | An owner can read what asks for their password. |
+| Live updates | A request that waits for a change | WebSocket; asking every few seconds | The desk already has waiting requests. |
+
+## Open Questions & Future Decisions
+
+### Deferred
+1. A browser on the lab machine itself. It needs a way in that the agent account cannot use, such as an address with a secret that is good once.
+
+## Relies on
+
+- Who asks, waiting, and one change at a time (`desk` § Who may ask for what, § Waiting).
+- What is signed and what an owner has to have seen (`approval` § What needs the password, § The statement; WORK-APPROVAL-022, WORK-APPROVAL-023).
+- States and events (`record` § Events, § States).
+- ssh forwards a local port to a socket (`ssh -L port:remote_socket`, OpenSSH 6.7 and later: https://man.openbsd.org/ssh), and connects to it as the account that logged in.
+
+## References
+
+- `docs/intent/work/work-design.md` § The line between the two accounts

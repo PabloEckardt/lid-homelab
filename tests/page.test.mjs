@@ -1,0 +1,57 @@
+// What the page works out, without a browser: node --test tests/page.test.mjs
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as V from "../lid_homelab/page_files/view.js";
+
+const walk = (name, state = "posted", waits_on = []) => ({ name, state, sha256: name.repeat(3), card: { waits_on }, events: [] });
+const epic = (name, over, waiting, at) => ({ name, over, waiting, walks: [], events: at ? [{ at }] : [] });
+
+// @spec WORK-PAGE-030
+test("epics that wait for the owner come first, the latest at the top", () => {
+  const g = V.groups([epic("a", null, [1], "2026-01-01T00:00:00Z"), epic("b", null, [1], "2026-02-01T00:00:00Z"), epic("c", null, []), epic("d", "closed", []), epic("e", "trashed", []), epic("f", null, [1])]);
+  assert.deepEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(e => e.name)])), { yours: ["b", "a", "f"], working: ["c"], closed: ["d"], trashed: ["e"] });
+});
+
+test("walks stand in the order they run", () => {
+  assert.deepEqual(V.inOrder([walk("c", "posted", ["b"]), walk("b", "posted", ["a"]), walk("a"), walk("d")]).map(w => w.name), ["a", "b", "c", "d"]);
+});
+
+// @spec WORK-PAGE-024
+test("a card that was not read blocks the approval, and so does another card by its name", () => {
+  const e = epic("photos", null, []), one = walk("one"), two = walk("two"), read = new Set([V.cardKey(e, one)]);
+  assert.equal(V.approveProblem(e, [one], read), "");
+  assert.match(V.approveProblem(e, [one, two], read), /two/);
+  assert.match(V.approveProblem(e, [], read), /at least one/);
+  assert.match(V.approveProblem(e, [{ ...one, sha256: "other" }], read), /one/);
+});
+
+test("what can be done in each state", () => {
+  const can = f => ["posted", "approved", "running", "waiting", "checking", "held", "merged", "failed", "stopped"].filter(s => f(walk("a", s)));
+  assert.deepEqual(can(V.canApprove), ["posted", "failed", "stopped"]);
+  assert.deepEqual(can(V.canStop), ["approved", "running", "waiting", "checking", "held"]);
+  assert.deepEqual(can(V.hasSession), ["running", "waiting", "checking"]);
+});
+
+test("events in words", () => {
+  assert.deepEqual(V.told({ kind: "asked", by: "agent", question: "Which?" }, "Alex"), ["The agent asked", "Which?"]);
+  assert.deepEqual(V.told({ kind: "approved", by: "owner", mode: "manual" }, "Alex"), ["Alex approved, manual", ""]);
+  assert.deepEqual(V.told({ kind: "held", by: "desk", reasons: ["a", "b"] }, "Alex"), ["The desk held the work", "a\nb"]);
+});
+
+test("times", () => {
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  for (const [at, want] of [["2026-01-01T23:59:30Z", "just now"], ["2026-01-01T23:59:00Z", "1 minute ago"], ["2026-01-01T21:00:00Z", "3 hours ago"], ["2025-12-31T00:00:00Z", "2 days ago"], ["2026-01-03T00:00:00Z", "just now"]]) assert.equal(V.ago(at, now), want);
+});
+
+test("changes, file by file; a line of a file that looks like a heading stays a line", () => {
+  const text = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-old\n--- a/fake\n+++ b/fake\n+new\n same\n\\ No newline at end of file\ndiff --git a/y b/y\ndeleted file mode 100644\n--- a/y\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
+  const got = V.files(text);
+  assert.deepEqual(got.map(f => [f.name, f.add, f.del]), [["x", 2, 2], ["y", 0, 1]]);
+  assert.deepEqual(got[0].lines.filter(([k]) => k === "del").map(([, l]) => l), ["-old", "--- a/fake"]);
+  assert.deepEqual(V.files(""), []);
+});
+
+test("addresses", () => {
+  assert.deepEqual(V.place(V.address("photos", "one")), { epic: "photos", walk: "one" });
+  assert.deepEqual([V.place(""), V.place("#")], [{ epic: null, walk: null }, { epic: null, walk: null }]);
+});

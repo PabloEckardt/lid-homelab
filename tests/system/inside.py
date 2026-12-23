@@ -476,6 +476,15 @@ class Services(OnAMachine):
             self.assertEqual(pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name, who)
             self.assertIn("NoNewPrivs:\t1", Path(f"/proc/{pid}/status").read_text())
         self.assertEqual(mode("/run/lid-homelab"), ("0o755", "alex"))
+        # The page answers the owner's account alone, and no port was opened for it.
+        fetch = ("import http.client, socket; c = http.client.HTTPConnection('localhost', 8765); c.sock = socket.socket(socket.AF_UNIX); "
+                 "c.sock.connect('/run/lid-homelab/page.sock'); c.request('GET', '/app.js'); print(c.getresponse().status)")
+        self.assertEqual(self.ok(as_account("alex", sys.executable, "-c", fetch)), "200\n")
+        for who in ("lidagent", "nobody"):  # @spec WORK-PAGE-001
+            self.assertNotEqual(as_account(who, sys.executable, "-c", fetch).returncode, 0)
+        ports = [line.split()[1:4] for kind in ("tcp", "tcp6") for line in Path(f"/proc/net/{kind}").read_text().splitlines()[1:]]
+        self.assertEqual([p for p in ports if p[2] == "0A" and p[0].endswith(":2235")], [])  # 8765, listening
+        self.assertIn("ssh -N -L 8765:/run/lid-homelab/page.sock alex@", self.ok(as_account("alex", PROGRAM, "page")))
         for command in ("rm -f /run/lid-homelab/desk.sock", "touch /run/lid-homelab/x"):
             self.assertNotEqual(agent(command).returncode, 0)
 

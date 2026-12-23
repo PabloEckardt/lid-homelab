@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import config, desk, hands, install, wire
+from . import config, desk, hands, install, page, wire
 from .record import Refused
 
 
@@ -109,6 +109,7 @@ def main(argv=None):
     look.add_argument("epic")
     look.add_argument("walk")
     look.set_defaults(run=work_command(lambda cfg, args: hands.attach(cfg, args.epic, args.walk)))
+    commands.add_parser("page", help="how to reach the page from your computer").set_defaults(run=work_command(lambda cfg, args: page.how_to_reach(cfg)))
     for name, service in (("desk", desk), ("hands", hands)):
         commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(lambda cfg, args, s=service: s.main(cfg)))
     args = parser.parse_args(argv)

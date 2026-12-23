@@ -153,6 +153,22 @@ class Lab:
         mine = {entry[3:].rstrip("/") for entry in out.decode(errors="surrogateescape").split("\0") if entry}
         return {w for w in writes if any(w == m or w.startswith(m + "/") or m.startswith(w + "/") for m in mine)}
 
+    # @spec WORK-PAGE-011, WORK-PAGE-013
+    def diff(self, commit, into, merged=None, limit=1024 * 1024):
+        """(what the work changes on its branch, or did when it was merged; whether it was cut), as text of git's."""
+        one, other = (f"{merged}^1", merged) if merged else (self.text("merge-base", self.tip(into), commit), commit)
+        with subprocess.Popen(["git", *SAFE, "-C", str(self.repo), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                               "--src-prefix=a/", "--dst-prefix=b/", one, other, "--"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+            data = p.stdout.read(limit + 1)
+            cut = len(data) > limit
+            if cut:
+                p.kill()
+                data = data[:data.rfind(b"\n", 0, limit) + 1]
+        if p.returncode and not cut:
+            raise NotTaken("git could not show the changes")
+        return data.decode(errors="replace"), cut
+
     # ---- Merging ----
 
     # @spec WORK-RUNNER-060, WORK-RUNNER-061, WORK-RUNNER-062

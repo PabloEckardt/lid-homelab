@@ -480,7 +480,7 @@ def install_programs(made):
     new = Path(APP + ".new")
     remove(new)
     files = ["bin/lid-homelab", "bin/askpass", "config.example.toml", "LICENSE", "lid_homelab/claude-code.asc"]
-    files += [f"lid_homelab/{p.name}" for p in sorted((SOURCE / "lid_homelab").glob("*.py"))]
+    files += [str(p.relative_to(SOURCE)) for kind in ("*.py", "page_files/*") for p in sorted((SOURCE / "lid_homelab").glob(kind))]
     for name in files:
         (new / name).parent.mkdir(parents=True, exist_ok=True)
         put(new / name, (SOURCE / name).read_bytes(), 0o755 if name.startswith("bin/") else 0o644)

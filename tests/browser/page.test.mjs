@@ -1,0 +1,188 @@
+// The owner's page in a real browser, from the first password to a merge.
+//   tests/browser/run [folder for pictures]
+// It needs Chrome or Chromium, Node 22 or later, and runs in a network of its own.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+
+const HERE = import.meta.dirname, PICTURES = process.env.PICTURES, PASSWORD = "a good password";
+let lab, answers, chrome, socket, next = 0;
+const calls = new Map(), logs = [];
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+
+async function tell(...words) {
+  lab.stdin.write(JSON.stringify(words) + "\n");
+  assert.equal((await answers.next()).value, "done", words.join(" ").slice(0, 80));
+}
+function send(method, params = {}) {
+  const id = ++next;
+  socket.send(JSON.stringify({ id, method, params }));
+  return new Promise((ok, bad) => calls.set(id, { ok, bad }));
+}
+async function run(code) {
+  const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  return result.value;
+}
+const shown = () => run("return document.querySelector('main').innerText");
+async function until(code, what) {
+  for (let i = 0; i < 100; i++) { if (await run(`return ${code}`)) return; await sleep(50); }
+  assert.fail(`${what}\n--- the page ends with ---\n${(await shown()).slice(-600)}`);
+}
+const sees = words => until(`document.querySelector('main').innerText.includes(${JSON.stringify(words)})`, `it does not show: ${words}`);
+async function type(id, words) {
+  assert.ok(await run(`const e = document.getElementById(${JSON.stringify(id)}); if (!e) return false; e.focus(); return true`), `there is no field ${id}`);
+  await send("Input.insertText", { text: words });
+}
+async function press(id) {
+  await until(`document.getElementById(${JSON.stringify(id)})`, `there is no button ${id}`);
+  const at = await run(`const e = document.getElementById(${JSON.stringify(id)}); e.scrollIntoView({ block: 'center' }); await new Promise(requestAnimationFrame); const f = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [f.x + f.width / 2, f.y + f.height / 2]`);
+  for (const kind of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type: kind, x: at[0], y: at[1], button: "left", clickCount: 1 });
+}
+const go = async hash => { await run(`location.hash = ${JSON.stringify(hash)}`); await sleep(100); };
+async function picture(name, width = 1100, dark = false) {
+  if (!PICTURES) return;
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+  await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+  await sleep(200);
+  const height = Math.min(4000, await run("return document.documentElement.scrollHeight"));
+  assert.ok(await run("return document.documentElement.scrollWidth <= innerWidth"), `${name}: the page is wider than the screen`);
+  const { data } = await send("Page.captureScreenshot", { captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } });
+  writeFileSync(join(PICTURES, `${name}.png`), Buffer.from(data, "base64"));
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setEmulatedMedia", { features: [] });
+}
+
+before(async () => {
+  lab = spawn("python3", ["-B", join(HERE, "lab.py")], { stdio: ["pipe", "pipe", "inherit"] });
+  answers = createInterface({ input: lab.stdout })[Symbol.asyncIterator]();
+  assert.equal((await answers.next()).value, "ready");
+  chrome = spawn(process.env.CHROME, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${mkdtempSync(join(tmpdir(), "chrome-"))}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  let port;
+  for await (const line of createInterface({ input: chrome.stderr })) if ((port = line.match(/ws:\/\/127\.0\.0\.1:(\d+)/)?.[1])) break;
+  chrome.stderr.resume();
+  const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === "page");
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise(ok => socket.addEventListener("open", ok));
+  socket.addEventListener("message", ({ data }) => {
+    const got = JSON.parse(data);
+    if (got.id) { const { ok, bad } = calls.get(got.id); calls.delete(got.id); got.error ? bad(new Error(got.error.message)) : ok(got.result); }
+    if (got.method === "Runtime.exceptionThrown") logs.push(got.params.exceptionDetails.exception?.description || got.params.exceptionDetails.text);
+    if (got.method === "Log.entryAdded" && got.params.entry.source === "security") logs.push(got.params.entry.text);
+  });
+  for (const what of ["Page", "Runtime", "Log"]) await send(`${what}.enable`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+});
+after(() => { socket?.close(); chrome?.kill(); lab?.kill(); });
+
+const EVIL = "<img src=x onerror=\"window.taken=1\"><script>window.taken=1</script>";
+const card = (name, more) => ({ name, waits_on: [], change: `Run the photo backup every night at 02:00. ${EVIL}`, why: "It ran once a week, and a week of photos was lost in March.",
+  validate: "systemctl list-timers shows backup.timer for 02:00, and this morning's copy is on the second disk.", scope: ["services/**"], merge_into: "main", ...more });
+
+// @spec WORK-PAGE-034, WORK-PAGE-023
+test("the password comes first", async () => {
+  await tell("post", { name: "photo-backup", request: `Back up my photos every night. ${EVIL}`, done: "Last night's photos are on the second disk.", walks: [
+    card("nightly-timer"), card("mail-on-failure", { waits_on: ["nightly-timer"], change: "Send me a mail when a backup fails.\n\n" + "It says which disk and what went wrong.\n".repeat(45) })] });
+  await send("Page.navigate", { url: "http://localhost:8765/" });
+  await sees("First, set your password");
+  assert.ok((await shown()).startsWith("First, set your password"));
+  await picture("1-first-start");
+  await type("f-set-new", PASSWORD);
+  await type("f-set-again", "something else");
+  await press("b-set");
+  await sees("The two new passwords differ.");
+  await run("for (const id of ['f-set-new', 'f-set-again']) { const e = document.getElementById(id); e.value = ''; e.dispatchEvent(new Event('input')); }");
+  await type("f-set-new", PASSWORD);
+  await type("f-set-again", PASSWORD);
+  await press("b-set");
+  await until("!document.querySelector('main').innerText.includes('First, set your password')", "the password was not set");
+  await sees("to approve");
+  await picture("2-needs-you");
+});
+
+// @spec WORK-PAGE-024, WORK-PAGE-022, WORK-PAGE-023, WORK-PAGE-031
+test("approving takes the whole card on the screen, and the right password", async () => {
+  await go("#/photo-backup");
+  await until("/Read the whole card first: .*mail-on-failure/.test(document.querySelector('main').innerText)", "it does not say what is unread");
+  assert.ok(await run("return document.getElementById('b-approve-photo-backup').disabled"));
+  await picture("3-epic");
+  for (let y = 0; y < 4000; y += 300) { await run(`scrollTo(0, ${y})`); await sleep(40); }
+  await until("!document.getElementById('b-approve-photo-backup').disabled", "the button stays off after the cards were read");
+  await run("document.getElementById('p-approve-photo-backup-mail-on-failure-manual').click()");
+  await type("f-approve-photo-backup-password", "wrong password");
+  await press("b-approve-photo-backup");
+  await sees("that is not the password");
+  assert.equal(await run("return document.getElementById('f-approve-photo-backup-password').value"), "");
+  await type("f-approve-photo-backup-password", PASSWORD);
+  await press("b-approve-photo-backup");
+  await until("!document.getElementById('b-approve-photo-backup')", "it was not approved");
+  await run("document.getElementById('s-events-photo-backup').click()");
+  await sees("Alex approved, manual");
+  await sees("Alex approved, auto");
+});
+
+// @spec WORK-PAGE-030, WORK-PAGE-032, WORK-PAGE-035
+test("a question arrives by itself, and what was typed stays", async () => {
+  await go("#/photo-backup/nightly-timer");
+  await tell("start", "photo-backup", "nightly-timer");
+  await sees("lid-homelab attach photo-backup nightly-timer");
+  await tell("event", "photo-backup", "nightly-timer", "asked", { question: `Which disk? sda or sdb? ${EVIL}` });
+  await sees("Which disk?");
+  await type("f-answer-photo-backup-nightly-timer", "The second");
+  await tell("event", "photo-backup", "nightly-timer", "noted", { text: "Still here." });
+  await sees("Still here.");
+  assert.deepEqual(await run("const e = document.activeElement; return [e.id, e.value, e.selectionStart]"), ["f-answer-photo-backup-nightly-timer", "The second", 10]);
+  await send("Input.insertText", { text: ", sdb." });
+  await picture("4-question");
+  await go("#");
+  await sees("asks you");
+  await go("#/photo-backup/nightly-timer");
+  await press("b-answer-photo-backup-nightly-timer");
+  await sees("Alex answered");
+  await sees("The second, sdb.");
+  assert.equal(await run("return document.getElementById('f-answer-photo-backup-nightly-timer')"), null);
+});
+
+// @spec WORK-PAGE-030
+test("a session that stands still", async () => {
+  await tell("quiet", "photo-backup", "nightly-timer");
+  await sees("stood still for a while");
+});
+
+// @spec WORK-PAGE-031, WORK-PAGE-012
+test("held work is looked at and merged", async () => {
+  await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e\n` });
+  await sees("Look at its work, below");
+  await sees("services/.envrc");
+  await sees("⟨U+202E⟩");
+  assert.ok(!(await shown()).includes("stood still"));
+  await sees("+OnCalendar=02:00");
+  await picture("5-held");
+  await type("f-accept-photo-backup-nightly-timer-password", PASSWORD);
+  await press("b-accept-photo-backup-nightly-timer");
+  await sees("Alex merged the work".replace("Alex", "The desk"));
+  await sees("What it changed");
+});
+
+// @spec WORK-PAGE-033
+test("the desk goes away and comes back", async () => {
+  await tell("end");
+  await until("!document.getElementById('away').hidden", "it does not say that the desk is away");
+  assert.match(await run("return document.getElementById('away').innerText"), /cannot be reached since/);
+  await tell("begin");
+  await until("document.getElementById('away').hidden", "it does not notice that the desk is back");
+});
+
+test("nothing of what an agent wrote ran, and nothing went wrong unseen", async () => {
+  await go("#");
+  await picture("6-dark", 1100, true);
+  await go("#/photo-backup");
+  await picture("7-phone", 390);
+  assert.equal(await run("return window.taken ?? null"), null);
+  assert.equal(await run("return document.querySelectorAll('main img, main script').length"), 0);
+  assert.deepEqual(logs, []);
+});

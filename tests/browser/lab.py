@@ -1,0 +1,113 @@
+"""A lab for the browser test: a real desk and page over throwaway folders, a port that leads to the page as ssh would, and an
+agent that does as it is told, one JSON line on standard input at a time. No session and no model."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from lid_homelab import approval, desk, page  # noqa: E402
+
+PORT = 8765
+TOP = Path(tempfile.mkdtemp())
+STATE, LAB, WORK = TOP / "state", TOP / "lab", TOP / "work"
+ENV = {"PATH": "/usr/bin:/bin", "HOME": str(TOP), "GIT_CONFIG_NOSYSTEM": "1", **{f"GIT_{who}_{what}": "a@example.invalid" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}}
+os.environ.update(ENV)
+approval.ROUNDS = 1
+
+
+def git(where, *args):
+    return subprocess.run(["git", "-C", where, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def pipe(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+    except OSError:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def lead():
+    """What ssh -L does."""
+    near = socket.create_server(("127.0.0.1", PORT))
+    while True:
+        conn, _ = near.accept()
+        far = socket.socket(socket.AF_UNIX)
+        try:
+            far.connect(str(TOP / "page.sock"))
+        except OSError:
+            conn.close()
+            continue
+        for ends in ((conn, far), (far, conn)):
+            threading.Thread(target=pipe, args=ends, daemon=True).start()
+
+
+class Lab:
+    def begin(self):
+        self.desk = desk.Desk(STATE, LAB, os.getuid(), 2 ** 31 - 7)
+        self.desk.listen(TOP / "desk.sock")
+        page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
+
+    def end(self):
+        self.desk.end()
+        (TOP / "page.sock").unlink()
+
+    def post(self, post):
+        self.desk.post("agent", json.dumps(post))
+
+    def start(self, epic, walk):
+        base = git(LAB, "rev-parse", "main")
+        with self.desk.change():
+            self.desk.runner.started(epic, walk, "session", base)
+
+    def event(self, epic, walk, kind, **more):
+        with self.desk.change():
+            self.desk.runner.add(epic, walk, kind, by="agent", **more)
+
+    def quiet(self, epic, walk):
+        with self.desk.change():
+            self.desk.runner.quiet = {(epic, walk)}
+
+    def hand_in(self, epic, walk, files):
+        subprocess.run(["rm", "-rf", WORK], check=True)
+        git(TOP, "clone", "-q", "lab", "work")
+        git(WORK, "switch", "-q", "-c", f"walk/{walk}")
+        for name, text in files.items():
+            path = WORK / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        git(WORK, "add", "-A", "-f")
+        git(WORK, "commit", "-q", "-m", "work")
+        git(WORK, "bundle", "create", "-q", TOP / "in", f"walk/{walk}")
+        with self.desk.change():
+            self.desk.runner.hand_in(epic, walk, TOP / "in")
+
+
+STATE.mkdir()
+git(TOP, "init", "-q", "-b", "main", "lab")
+(LAB / "services").mkdir()
+(LAB / "services/backup.timer").write_text("[Timer]\nOnCalendar=weekly\n\n[Install]\nWantedBy=timers.target\n")
+git(LAB, "add", "-A")
+git(LAB, "commit", "-q", "-m", "start")
+lab = Lab()
+lab.begin()
+threading.Thread(target=lead, daemon=True).start()
+print("ready", flush=True)
+for line in sys.stdin:
+    verb, *args = json.loads(line)
+    more = args.pop() if args and isinstance(args[-1], dict) and verb == "event" else {}
+    try:
+        getattr(lab, verb)(*args, **more)
+        print("done", flush=True)
+    except Exception as e:
+        print(f"{type(e).__name__}: {e}".replace("\n", " "), flush=True)

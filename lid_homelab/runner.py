@@ -21,6 +21,7 @@ class Runner:
         self.record, self.approval, self.lab = record, approval, lab
         self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
         self.waiting = {}    # (epic, walk): how many commands wait on the desk now
+        self.blocked = {}    # (epic, walk): what the owner has to put right before it can start
         self.quiet = set()   # walks whose session has shown nothing new for a while
 
     def walk(self, epic, name):
@@ -39,7 +40,7 @@ class Runner:
         """([(epic, walk)] that may start now, {(epic, walk): why it cannot}). Fails walks whose approval does not hold."""
         epics = [e for e in self.record.epics() if not e.damaged and not e.over]
         busy = [w.card["scope"] for e in epics for w in e.walks.values() if w.state in BUSY]
-        offered, kept = [], {}
+        offered, kept, self.blocked = [], {}, {}
         for epic in epics:
             for walk in epic.walks.values():
                 key = (epic.name, walk.name)
@@ -51,7 +52,7 @@ class Runner:
                 try:
                     self.lab.tip(walk.card["merge_into"])
                 except NotTaken as e:
-                    kept[key] = str(e)
+                    kept[key] = self.blocked[key] = str(e)
                     continue
                 if len(busy) >= AT_ONCE:
                     kept[key] = f"{AT_ONCE} walks are under way"

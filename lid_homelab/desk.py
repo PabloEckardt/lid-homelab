@@ -16,7 +16,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
-from . import wire
+from . import page, wire
 from .approval import Approval
 from .merge import Lab, NotTaken
 from .record import Record, Refused, is_name
@@ -52,6 +52,7 @@ class Desk:
         self.who = {agent: AGENT, owner: OWNER}
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
         self.ending = False
+        self.page = None
         self.open = Counter()
 
     @contextlib.contextmanager
@@ -147,6 +148,32 @@ class Desk:
             self.record.add(epic, {"kind": "noted", "by": who, "text": text, **({} if walk is None else {"walk": walk})})
         return {}
 
+    # ---- What the owner does on the page ----
+
+    # @spec WORK-PAGE-020, WORK-PAGE-021
+    def owner(self, kind, epic, walk=None, seen=None, **more):
+        """One event by the owner. `seen` is how many events the walk had on the owner's page."""
+        with self.change():
+            if walk is not None and seen != len(self.runner.walk(epic, walk)[1].events):
+                raise Refused("something has happened since your page showed this; look again")
+            self.record.add(epic, {"kind": kind, "by": OWNER, **({} if walk is None else {"walk": walk}), **more})
+
+    def set_password(self, new):
+        with self.change():
+            self.approval.set_password(new)
+
+    def change_password(self, old, new):
+        with self.change():
+            self.approval.change_password(old, new)
+
+    def approve(self, epic, walks, password):
+        with self.change():
+            self.approval.approve(password, epic, walks)
+
+    def accept(self, epic, walk, card, commit, password):
+        with self.change():
+            self.runner.accept(password, epic, walk, card, commit)
+
     # ---- The socket ----
 
     # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-003, WORK-DESK-004, WORK-DESK-005, WORK-DESK-006, WORK-DESK-014
@@ -230,6 +257,9 @@ class Desk:
             self.ending = True
             self.changed.notify_all()
             self.record.close()
+        if self.page:
+            self.page.shutdown()
+            self.page.server_close()
         with contextlib.suppress(OSError):
             self.listener.shutdown(socket.SHUT_RDWR)
         self.listener.close()
@@ -244,7 +274,7 @@ def tell_systemd(word):
 
 
 # @spec WORK-DESK-012, WORK-DESK-016
-def main(config, path=wire.SOCKET):
+def main(config, path=wire.SOCKET, page_path=page.SOCKET):
     """Run the desk until it is told to stop."""
     owner, agent = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account"))
     if os.getuid() != owner:
@@ -253,6 +283,7 @@ def main(config, path=wire.SOCKET):
     desk = Desk(config["paths.state"], config["paths.lab"], owner, agent)
     desk.runner.take_up()
     desk.listen(path)
+    page.serve(desk, page_path, owner, config["page.port"], config["owner.name"])
     tell_systemd("READY=1")
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: threading.Thread(target=desk.end).start())

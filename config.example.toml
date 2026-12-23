@@ -16,4 +16,4 @@ work = "/srv/lid-homelab/work"    # where agents work
 state = "/var/lib/lid-homelab"    # the record, approvals and verdicts
 
 [page]
-port = 8765          # on this machine only; reach it over ssh
+port = 8765          # on the computer you sit at, for ssh to the page

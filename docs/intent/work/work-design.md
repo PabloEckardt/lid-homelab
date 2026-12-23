@@ -37,7 +37,7 @@ Because of this there is no program that watches an agent's every command. What 
 | Desk | `docs/intent/work/desk/`: the owner's service and the socket agents ask it over. Owns `WORK-DESK`. | Built |
 | Runner | `docs/intent/work/runner/`: starting a session, taking its work back, merging or holding it, and reaching a session. Owns `WORK-RUNNER`. | Built |
 | Skills | What an agent session is told about posting an epic and walking a walk | To design |
-| Page | What the owner sees and does in the browser | To design |
+| Page | `docs/intent/work/page/`: what the owner sees and does in the browser. Owns `WORK-PAGE`. | Built |
 
 ## A walk from start to end
 

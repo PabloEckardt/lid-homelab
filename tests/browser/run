@@ -1,0 +1,14 @@
+#!/bin/sh
+# The page in a real browser. It has a network and a /tmp of its own, so nothing outside can be reached or touched.
+#   tests/browser/run [folder for pictures]
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+for name in google-chrome chromium chromium-browser; do CHROME=$(command -v $name) && break; done
+[ -n "${CHROME:-}" ] || { echo "this needs Chrome or Chromium" >&2; exit 1; }
+export CHROME
+[ $# -eq 0 ] || { mkdir -p "$1"; PICTURES=$(cd "$1" && pwd); export PICTURES; }
+exec unshare -rnm sh -c '
+  [ -z "${PICTURES:-}" ] || mount --bind "$PICTURES" /mnt
+  mount -t tmpfs none /tmp && mkdir /tmp/home && ip link set lo up
+  [ -z "${PICTURES:-}" ] || export PICTURES=/mnt
+  HOME=/tmp/home exec node --test "$0/page.test.mjs"' "$here"

@@ -26,7 +26,7 @@ A program that cannot be sure what the file means does not start. A misspelt key
 | `paths.lab` | The owner's lab repo | `/srv/lid-homelab/lab` |
 | `paths.work` | Where walks' working trees are made, the one folder of the three that the agent account writes | `/srv/lid-homelab/work` |
 | `paths.state` | The record, approvals and verdicts | `/var/lib/lid-homelab` |
-| `page.port` | The page's port on the loopback address | `8765` |
+| `page.port` | The port on the owner's own computer that ssh leads to the page (`docs/intent/work/page/page-design.md` § Reaching it) | `8765` |
 
 ## What makes a value valid
 
