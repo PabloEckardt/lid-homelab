@@ -58,7 +58,7 @@ Each apply is one change. Until the risk check is trusted, each needs the owner 
 - the package has the SHA-256 that was signed, and names the same epic and walk;
 - nothing else is being carried out.
 
-The helper keeps its copy of the public key where only root can write, and never takes one from whoever asks it for something: a program running as the owner could then be first with a key of its own. The owner gives it the key with `sudo lid-homelab trust`, once after setting the password on the page, and again after setting a new one because the old one was lost. The command asks for the password on the page, and takes the key only when that password opens it and nothing less does. So a key that such a program has put in the owner's folder is not taken either. Until then the page says what to run, and asks for no password.
+The helper keeps its copy of the public key where only root can write, and never takes one from whoever asks it for something: a program running as the owner could then be first with a key of its own. The owner gives it the key with `sudo lid-homelab trust`, once after setting the password on the page, and again after setting a new one because the old one was lost. The command asks for the password on the page, and takes the key only when its file is encrypted in the way the page does it, that password opens it, and another one does not. A key's file can ask for a password and take any. So a key that such a program has put in the owner's folder is not taken either. Until then the page says what to run, and asks for no password.
 
 When the desk records that something was not begun, it has the helper mark the statement as used first. Otherwise it could still be handed in for ten minutes.
 
@@ -69,7 +69,7 @@ What belongs to a run is kept in `/var/lib/lid-homelab-root/<id>/`, open to root
 1. **Saving.** Everything in `touches` is copied, with owner, mode and extended attributes, or noted as not there. For a path in a folder that is not there yet, the topmost folder that is missing is noted, since `do` has to make it. A change is not begun when all that comes to more than 200 MiB or 20,000 files, when a filesystem is mounted at an entry or below it, or when an entry holds a device, a socket, or a file that has a second name elsewhere, which would change along with it.
 2. **Doing.** `do` runs.
 3. **Checking.** `check` runs.
-4. **Applied**, when both ended with status 0. What the touched files look like now is noted: names, kinds, owners, modes, sizes and times, and not contents, since data may have come to lie there.
+4. **Applied**, when both ended with status 0. What the touched files look like now is noted, so that a later change to them is noticed: a checksum of their contents, owners, modes and attributes, and where they have grown beyond the size that is ever saved, the times of their last change alone.
 
 When `do` or `check` fails or takes too long, the change is taken back:
 
@@ -78,7 +78,7 @@ When `do` or `check` fails or takes too long, the change is taken back:
 
 **When the machine or the helper stops in between,** the run is taken back when the helper starts again. A run that had not got beyond saving has done nothing, and ends there. An `undo` that was cut off twice, because it restarts the machine perhaps, is not run a third time: the files are put back, and the run is broken.
 
-Scripts run with `bash -eu -o pipefail`, in a folder that holds the files they use, under the paths these have in the repo. They get root's plain environment, no input and no terminal. `do` and `undo` have 30 minutes and `check` has 10. Then they are ended with all that they started, in whatever session it runs: each script has a control group of its own, and the next one begins when that is empty. What is to outlive a script has to be started through systemd or a container manager. The first and the last 128 KiB that a run says are kept.
+Scripts run with `bash -eu -o pipefail`, in a folder that holds the files they use, under the paths these have in the repo. They get root's plain environment, no input and no terminal. `do` and `undo` have 30 minutes and `check` has 10. Then they are ended with all that they started, in whatever session it runs: each script has a control group of its own, and the next one begins when that is empty. A script that takes itself out of its group is not caught; it is root, and the owner has read it. What is to outlive a script has to be started through systemd or a container manager. The first and the last 128 KiB that a run says are kept.
 
 ### Undoing later
 

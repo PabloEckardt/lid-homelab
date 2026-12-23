@@ -1,10 +1,12 @@
 """The root helper, with real scripts and real signatures, on folders of the test's own. Needs to be root in a namespace or a container."""
+import base64
 import contextlib
 import hashlib
 import json
 import os
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -443,6 +445,47 @@ class Undoing(Base):
             number, got = self.apply(f"touch '{self.etc}/data/quick'", touches=("data",))
         self.assertEqual((got["state"], got["changed"]), ("applied", [str(self.etc / "data")]))
 
+    # @spec APPLY-041
+    def test_a_change_that_leaves_size_and_time_alone(self):
+        number, _ = self.apply(f"echo after > '{self.etc}/old'", touches=("old",))
+        old, was = self.etc / "old", os.stat(self.etc / "old")
+        os.chmod(old, was.st_mode)
+        os.utime(old, ns=(1, 1))
+        self.assertEqual(self.helper.state_of(number)["changed"], [])  # touched, and still the same
+        old.write_text("AFTER\n")
+        os.utime(old, ns=(was.st_atime_ns, was.st_mtime_ns))
+        self.assertEqual(self.helper.state_of(number)["changed"], [str(old)])
+        old.write_text("after\n")
+        self.assertEqual(self.helper.state_of(number)["changed"], [])
+        subprocess.run(["setcap", "cap_net_raw+ep", old], check=False, capture_output=True)
+        os.setxattr(old, "trusted.x" if os.getuid() else "user.x", b"1")
+        self.assertEqual(self.helper.state_of(number)["changed"], [str(old)])
+
+    # @spec APPLY-030
+    def test_a_pipe_put_in_a_files_place(self):
+        """By another account, in a folder of its own that is touched as a whole, between a look at the file and its opening."""
+        (self.etc / "data").mkdir()
+        (self.etc / "data/file").write_text("x")
+        real = root.every
+
+        def every(path):
+            for name, info in real(path):
+                if name.endswith("/file") and str(self.etc) in name and os.path.isfile(name):
+                    os.unlink(name)
+                    os.mkfifo(name)
+                yield name, info
+        with mock.patch.object(root, "every", every), mock.patch.object(root, "check_size"):
+            number, got = self.apply("true", touches=("data",))
+        self.assertEqual(got["state"], "not-begun")
+        self.assertIn("changed while it was being read", got["reason"])
+        (self.etc / "pipe").unlink(missing_ok=True)
+        os.mkfifo(self.etc / "pipe")
+        real_run = subprocess.run
+        with mock.patch.object(root, "COPYING", 0.3), mock.patch.object(root.subprocess, "run", lambda c, **k: real_run(["cat", self.etc / "pipe"] if c[0] == "cp" else c, **k)):
+            number, got = self.apply("true", touches=("old",))
+        self.assertEqual(got["state"], "not-begun")
+        self.assertIn("could not be copied within", got["reason"])
+
     # @spec APPLY-045
     def test_an_undo_that_ends_the_helper(self):
         class Stopped(BaseException):
@@ -600,10 +643,28 @@ class Believing(Base):
         before = (self.state / "approval.pub").read_text()
         with self.assertRaisesRegex(Refused, "no password is set"):
             trust()
-        for args, why in ((("somebody else's",), "not the password"), (("",), "opens without a password"), (("the owner's own", (self.keys / "other.pub").read_text()), "not that of the key"),
+        for args, why in ((("somebody else's",), "not the password"), (("",), "opens without the password"), (("the owner's own", (self.keys / "other.pub").read_text()), "not that of the key"),
                           (("the owner's own", "ssh-rsa AAAA"), "right form")):
             put(*args)
             with self.assertRaisesRegex(Refused, why):
+                trust()
+        # A file that says it has a password, and is not encrypted: ssh-keygen asks for one, and takes any.
+        put("")
+        lines = (folder / "approval").read_text().split("\n")
+        data = base64.b64decode("".join(lines[1:-2]))
+
+        def word(text):
+            return struct.pack(">I", len(text)) + text
+        plain = b"openssh-key-v1\0" + word(b"none") + word(b"none") + word(b"")
+        self.assertTrue(data.startswith(plain))
+        for cipher in (b"none", b"aes256-ctr"):
+            made = b"openssh-key-v1\0" + word(cipher) + word(b"bcrypt") + word(word(b"0" * 16) + struct.pack(">I", 1)) + data[len(plain):]
+            (folder / "approval").write_text("\n".join([lines[0], base64.encodebytes(made).decode().strip(), lines[-2], ""]))
+            if cipher == b"none":
+                self.assertEqual(approval.keygen("-Y", "sign", "-n", approval.NAMESPACE, "-f", folder / "approval", passwords=("any",), data=b"x")[0], 0)
+                with mock.patch.object(root, "is_locked", return_value=True), self.assertRaisesRegex(Refused, "opens without the password"):
+                    trust()  # each of the two checks is enough
+            with self.assertRaises(Refused):
                 trust()
         put("the owner's own")
         for wrong in ("", "wrong", "not the password"):
@@ -624,6 +685,7 @@ class Believing(Base):
         package = self.package("touch " + str(self.etc / "ran"))
         statement = self.statement(package)
         self.assertEqual(self.helper.void(f"{1:032x}")["state"], "not-begun")
+        self.assertEqual(os.listdir(self.state / f"{1:032x}"), ["state.json"])
         with self.assertRaisesRegex(Refused, "has been used"):
             self.helper.begin(*statement, package)
         number, _ = self.apply()

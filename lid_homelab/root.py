@@ -2,6 +2,7 @@
 
 It believes a signature and nobody's word. Design: docs/intent/apply/apply-design.md, "The root helper"
 """
+import base64
 import contextlib
 import getpass
 import hashlib
@@ -9,6 +10,7 @@ import json
 import os
 import pwd
 import re
+import secrets
 import signal
 import socket
 import stat
@@ -23,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import wire
-from .approval import NAMESPACE, Approval, check_password, keygen, must
+from .approval import NAMESPACE, Approval, WrongPassword, check_password, keygen, must
 from .record import Refused, is_name, now, strict_json
 
 STATE, SOCKET = "/var/lib/lid-homelab-root", "/run/lid-homelab-root/root.sock"
@@ -34,7 +36,9 @@ MOST_BYTES, MOST_FILES = 200 * 1024 * 1024, 20000
 MOST_MARKED = 200000  # files that are looked at to tell whether something has changed since
 KEPT = 128 * 1024
 SPARE = 64 * 1024
+TOO_MUCH = "more than is saved"
 GRACE = 10
+COPYING = 300
 MOST_UNDOS = 2
 TRUSTED = {0}  # whose folders nobody else can make lead elsewhere
 CGROUPS = "/sys/fs/cgroup"
@@ -102,19 +106,22 @@ def looks(path):
         files += 1
         size += info.st_size if stat.S_ISREG(info.st_mode) else 0
         if size > MOST_BYTES or files > MOST_FILES:
-            return "more than is saved"
+            return TOO_MUCH
         what = os.readlink(name).encode(errors="surrogateescape") if stat.S_ISLNK(info.st_mode) else b""
         more = [(a, os.getxattr(name, a, follow_symlinks=False).hex()) for a in sorted(os.listxattr(name, follow_symlinks=False)) if a != "security.selinux"]
         total.update(repr((os.path.relpath(name, path), info.st_mode, info.st_uid, info.st_gid, what, more)).encode(errors="surrogateescape"))
         if stat.S_ISREG(info.st_mode):
-            with open(name, "rb") as f:
+            # Another account may put a pipe in its place, on which a plain open would wait for ever.
+            with open(name, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise NotDone(f"{name} changed while it was being read")
                 total.update(hashlib.file_digest(f, "sha256").digest())
     return total.hexdigest()
 
 
 def mark(path):
-    """A quick sign of what a path holds, by which to tell later whether something has changed it. It reads no contents and never fails: "" when
-    it cannot be told, which counts as changed."""
+    """A quick sign of what a path holds: as long as it is the same, nothing has changed. It reads no contents and never fails: "" when it cannot
+    be told. The time that counts is the one that the system sets at every change, of contents, rights or attributes, and that nobody can set back."""
     try:
         if mounted_in(path):
             return ""
@@ -123,10 +130,27 @@ def mark(path):
             for n, (name, info) in enumerate(every(path)):
                 if n >= MOST_MARKED:
                     return ""
-                total.update(repr((os.path.relpath(name, path), info.st_mode, info.st_uid, info.st_gid, info.st_size, info.st_mtime_ns)).encode(errors="surrogateescape"))
+                total.update(repr((os.path.relpath(name, path), info.st_mode, info.st_uid, info.st_gid, info.st_size, info.st_ctime_ns)).encode(errors="surrogateescape"))
         return total.hexdigest()
     except OSError:
         return ""
+
+
+def left_as(path):
+    """What `changed` compares with later: the quick sign, and the contents where they are no more than is ever saved."""
+    try:
+        return [mark(path), looks(path) if not mounted_in(path) else ""]
+    except (NotDone, OSError):
+        return ["", ""]
+
+
+# @spec APPLY-041
+def is_as(path, after):
+    quick, full = after
+    if quick and mark(path) == quick:
+        return True
+    # A service may have set the same owner or label once more. Only then are contents read.
+    return full not in ("", TOO_MUCH) and left_as(path)[1] == full
 
 
 def every(path):
@@ -167,7 +191,11 @@ def check_size(paths):
 
 
 def copy(one, other):
-    r = subprocess.run(["cp", "-a", "--reflink=auto", "-T", "--", one, other], env=ENVIRONMENT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    try:
+        r = subprocess.run(["cp", "-a", "--reflink=auto", "-T", "--", one, other], env=ENVIRONMENT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                           timeout=COPYING)
+    except subprocess.TimeoutExpired:  # it waits for a pipe, perhaps, that was put in a file's place
+        raise NotDone(f"{one} could not be copied within {COPYING} seconds") from None
     if r.returncode:
         said = (r.stderr.strip().splitlines() or ["cp failed"])[-1][:300]
         raise (NoRoom if "No space left" in r.stderr or "quota exceeded" in r.stderr else NotDone)(f"{one} could not be copied: {said}")
@@ -300,7 +328,8 @@ class Run:
             new.mkdir(mode=0o700, exist_ok=True)
             if package:
                 (new / "package.json").write_text(json.dumps(package), encoding="utf-8")
-            (new / "spare").write_bytes(os.urandom(SPARE))  # room to write down how it goes; not zeros, which some disks do not store
+            if about["state"] not in OVER:
+                (new / "spare").write_bytes(os.urandom(SPARE))  # room to write down how it goes; not zeros, which some disks do not store
             (new / "state.json").write_text(json.dumps(about), encoding="utf-8")
             for name in os.listdir(new):
                 flush(new / name)
@@ -482,7 +511,7 @@ class Run:
             self.script("check", LIMITS["check"])
         except (NotDone, OSError) as e:
             return self.take_back(str(e))
-        if not self.now("applied", after={path: mark(path) for path in before}):
+        if not self.now("applied", after={path: left_as(path) for path in before}):
             self.take_back("the disk is full: the root helper cannot write down that it is applied")
 
     # @spec APPLY-037, APPLY-045
@@ -655,7 +684,7 @@ class Helper:
     @staticmethod
     def changed(run):
         """The touched paths that are not as the change left them."""
-        return [path for path, after in run.about["after"].items() if not after or mark(path) != after]
+        return [path for path, after in run.about["after"].items() if not is_as(path, after)]
 
     # @spec APPLY-040, APPLY-047
     def carry_out(self, run, of=None):
@@ -805,6 +834,22 @@ def ask_password():
     return sys.stdin.readline().rstrip("\n")
 
 
+def is_locked(key):
+    """Whether a private key's file says that it is encrypted, in the one way that the page makes them. A file can name a password's slow hash
+    and no cipher: then ssh-keygen asks for a password, and takes any."""
+    try:
+        lines = key.decode("ascii").strip().splitlines()
+        if [lines[0], lines[-1]] != [f"-----{end} OPENSSH PRIVATE KEY-----" for end in ("BEGIN", "END")]:
+            return False
+        data = base64.b64decode("".join(lines[1:-1]), validate=True)
+    except (ValueError, IndexError):
+        return False
+
+    def word(text):
+        return struct.pack(">I", len(text)) + text
+    return data.startswith(b"openssh-key-v1\0" + word(b"aes256-ctr") + word(b"bcrypt"))
+
+
 # @spec APPLY-026, APPLY-027
 def trust(config, state=STATE, ask=ask_password):
     """Make the owner's present public key the one the helper believes. The files are in the owner's folder, where any program of the owner's can
@@ -830,9 +875,14 @@ def trust(config, state=STATE, ask=ask_password):
         key = Path(tmp) / "approval"
         key.touch(0o600)
         key.write_bytes(kept["approval"])
-        if keygen("-y", "-P", "", "-f", key)[0] == 0:
-            raise Refused("the key in the owner's folder opens without a password, so it is not the one the page made. Something has put it there")
         said = os.urandom(32).hex().encode()
+
+        def opens(word):
+            with contextlib.suppress(WrongPassword):
+                return keygen("-Y", "sign", "-n", NAMESPACE, "-f", key, passwords=(word,), data=said)[0] == 0
+            return False
+        if not is_locked(kept["approval"]) or opens(secrets.token_hex(16)):
+            raise Refused("the key in the owner's folder opens without the password, so it is not the one the page made. Something has put it there")
         signature = must(keygen("-Y", "sign", "-n", NAMESPACE, "-f", key, passwords=(password,), data=said), "sign with the owner's key")
     if not Approval.ask_keygen(public.split(), said, signature):
         raise Refused("the owner's public key is not that of the key which the password opens. Something has changed it")

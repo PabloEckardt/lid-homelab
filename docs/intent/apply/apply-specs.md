@@ -28,7 +28,7 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-024**: While a run is under way, the helper shall refuse to begin another.
 - [x] **APPLY-025**: If the helper has no copy of the owner's key, or the key it is given is another one, then it shall refuse, keep its copy as it is and name `sudo lid-homelab trust`.
 - [x] **APPLY-026**: When root runs `lid-homelab trust` and gives the password that opens the owner's present key, its public key shall take the place of the helper's copy.
-- [x] **APPLY-027**: If the password given to `trust` is wrong, the key opens without one, or it does not belong to the owner's public key, then `trust` shall change nothing and say so.
+- [x] **APPLY-027**: If the password given to `trust` is wrong, the key is not encrypted or opens with another password, or it does not belong to the owner's public key, then `trust` shall change nothing and say so.
 - [x] **APPLY-028**: While the helper does not know the owner's key, the page shall name the command to run in place of a button that applies or undoes.
 - [x] **APPLY-029**: When the desk records that a statement was not begun, the helper shall refuse that statement from then on.
 
