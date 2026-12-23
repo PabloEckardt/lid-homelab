@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import config, desk, hands, install, page, wire
+from . import config, desk, hands, install, interview, page, wire
 from .record import Refused
 
 
@@ -98,6 +98,7 @@ def main(argv=None):
     off.set_defaults(run=machine_command(install.uninstall))
     for command in (add, off):
         command.add_argument("--yes", action="store_true", help="do not ask before starting")
+    commands.add_parser("interview", help="answer questions about your lab, and get a lab repo written from them").set_defaults(run=work_command(lambda cfg, args: interview.main(cfg)))
     asks = commands.add_parser("post", help="post an epic, a draft for the owner to approve")
     asks.add_argument("file", help="the post, as JSON; - reads it from standard input")
     asks.set_defaults(run=work_command(post))

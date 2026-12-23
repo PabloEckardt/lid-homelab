@@ -4,7 +4,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not ready for use.** What exists is the installer, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. Still to come are the interview that makes that repo, the step that applies merged work to the machine, the risk check, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. Still to come are the step that applies merged work to the machine, the risk check, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
 
 ## Installing it
 
@@ -19,6 +19,14 @@ It makes an account for agents, with no root access, and installs Claude Code an
 It never asks for a password or a key. At the end it tells you how to log the agent account in to Claude Code yourself. If you mean to use a personal Claude plan for that, check that its terms allow it.
 
 `sudo lid-homelab uninstall` takes the programs and settings off and keeps your data. With `--with-data` it removes the agent account and the record too. It never removes your lab repo.
+
+## Describing your lab
+
+```sh
+lid-homelab interview      # as yourself, on the lab machine, without sudo
+```
+
+It asks what the lab is for, what runs in it, which data must survive and what agents must never do, and writes your answers into a git repo of your own. It offers to look at what the machine runs, which only reads. Press Enter where you do not know: the question is kept as an open one. It asks no AI, and can be stopped with Ctrl-C and gone on with later. The repo is yours to correct, and every agent reads it before it changes anything.
 
 ## The page
 

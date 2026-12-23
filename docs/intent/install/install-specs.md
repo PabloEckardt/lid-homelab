@@ -64,3 +64,6 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-063**: While systemd does not run the machine, the installer shall put the services' files in place and print the command that starts them.
 - [x] **INSTALL-064**: When `uninstall` finds a process of the agent account other than the hands' service and the account's own systemd manager, before or after it stops these, it shall name the process, remove nothing, leave the services running and exit with status 1.
 - [x] **INSTALL-065**: If a service does not stay up after the installer has started it, then the installer shall fail and show the end of that service's log.
+- [x] **INSTALL-066**: When the lab folder is not there, or is empty and root's, and every folder above it is there, belongs to root and can be written by root alone, the installer shall make it an empty folder that belongs to the owner; it shall change no other lab folder.
+- [x] **INSTALL-067**: Where `--with-data` is given, `uninstall` shall remove a lab folder that is empty, and no other.
+- [x] **INSTALL-068**: When it finishes and the lab folder holds nothing, the installer shall tell the owner the command that starts the first-run interview.

@@ -455,6 +455,23 @@ def make_folders(made, cfg, owner):
     agent = account(cfg["agent.account"])
     folder(made, cfg["paths.state"], "data", owner.pw_uid, owner.pw_gid, 0o700)
     folder(made, cfg["paths.work"], "data", agent.pw_uid, owner.pw_gid, 0o2750)
+    make_lab_folder(cfg["paths.lab"], owner)
+
+
+# @spec INSTALL-066
+def make_lab_folder(lab, owner):
+    """An empty lab folder where the owner could not make one. It is not in the list: what is in it is never this program's to remove."""
+    if not all(os.path.lexists(above) and only_roots(above) for above in Path(lab).parents):
+        return
+    if not os.path.lexists(lab):
+        os.mkdir(lab, 0o755)
+    info = os.lstat(lab)
+    if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not os.listdir(lab):
+        os.chown(lab, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
+
+
+def is_empty(folder):
+    return os.path.isdir(folder) and not os.path.islink(folder) and not os.listdir(folder)
 
 
 # @spec INSTALL-023
@@ -735,6 +752,10 @@ def install(args):
   cd {cfg['paths.work']} && sudo -u {agent} -H {CLAUDE}
 Then type /login and follow it. It needs a browser, on any machine, and your own plan or API key.
 Never type your own password into a session of {agent}'s.""")
+    # @spec INSTALL-068
+    if not os.path.lexists(cfg["paths.lab"]) or is_empty(cfg["paths.lab"]):
+        print(f"""Then describe your lab, as {owner.pw_name} and without sudo:
+  lid-homelab interview""")
 
 
 # @spec INSTALL-050, INSTALL-051, INSTALL-052, INSTALL-053, INSTALL-056
@@ -753,10 +774,13 @@ def uninstall(args):
     # The data first and the programs last, so that a removal that failed can be run again.
     going = (data if args.with_data else []) + [p for p, kind in made.paths.items() if kind == "program"]
     staying = [] if args.with_data else data
+    lab = made.settings["paths.lab"]
+    # @spec INSTALL-067
+    empty = [lab] if args.with_data and is_empty(lab) and not bad_place(lab) else []
     check_removal(made, going, hands=os.path.isdir(BOOTED) and os.path.exists(HANDS))
 
     print("This removes:")
-    for line in going + [f"the account {agent}"] * (here and args.with_data):
+    for line in going + [f"{path}, which is empty" for path in empty] + [f"the account {agent}"] * (here and args.with_data):
         print(f"  {line}")
     print("This stays:")
     for line in staying + [f"the account {agent}"] * (here and not args.with_data):
@@ -782,6 +806,9 @@ def uninstall(args):
                 run("userdel", agent)
             made.accounts = {}
             made.write()
+            for path in empty:
+                with contextlib.suppress(OSError):
+                    os.rmdir(path)  # which takes an empty folder and nothing else
         for path in [p for p in going if p not in data]:
             take_off(made, path)
         if stopped:

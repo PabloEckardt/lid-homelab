@@ -94,7 +94,7 @@ graph TD
 | Privacy | `docs/intent/privacy/`: the scan that keeps real people's details out of this public repo. Owns `PRIVACY`. | Built |
 | Install | `docs/intent/install/`: one command that sets up a fresh Debian or Fedora machine, and its removal. Owns `INSTALL`. | Built |
 | Work | `docs/intent/work/`: the record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh. A sub-HLD that roots `WORK`. | Built |
-| Onboarding | The first-run interview and the lab repo it writes | To design |
+| Onboarding | `docs/intent/onboarding/`: the first-run interview, which asks the owner about their lab, and the lab repo it writes. Owns `ONBOARD`. | Built |
 | Apply | The approved commands, health check and undo, and the root helper | To design |
 | Risk | The rules, the model's reading, the verdicts and their calibration | To design |
 | Why | The trail from a service or file back to the request behind it | To design |

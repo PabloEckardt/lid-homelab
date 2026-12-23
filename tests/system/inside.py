@@ -243,6 +243,7 @@ class Story(OnAMachine):
         self.assertIn("systemctl enable --now lid-homelab-desk.service lid-homelab-hands.service", r.stdout)  # no systemd runs this container
         self.assertTrue(os.path.exists(I.DESK) and os.path.exists(I.HANDS))
         self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
+        self.assertRegex(r.stdout, r"as alex and without sudo:\n  lid-homelab interview")  # @spec INSTALL-068
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
         self.assertEqual(sh(PROGRAM, "config", "check").stdout, "ok\n")
         for program in ("/usr/bin/ssh-keygen", I.APP + "/bin/askpass"):
@@ -257,8 +258,9 @@ class Story(OnAMachine):
         password = [x for x in Path("/etc/shadow").read_text().splitlines() if x.startswith("lidagent:")][0].split(":")[1]
         self.assertTrue(password.startswith(("!", "*")), password)
 
-    # @spec INSTALL-021
+    # @spec INSTALL-021, INSTALL-066
     def test_13_the_folders(self):
+        self.assertEqual((mode(LAB), os.listdir(LAB)), (("0o755", "alex"), []))
         self.assertEqual(mode(STATE), ("0o700", "alex"))
         self.assertEqual(mode(WORK), ("0o2750", "lidagent"))
         self.assertEqual(os.stat(WORK).st_gid, pwd.getpwnam("alex").pw_gid)
@@ -394,12 +396,12 @@ class Story(OnAMachine):
 
     # @spec INSTALL-051, INSTALL-052
     def test_32_uninstall_with_data(self):
-        LAB.mkdir()
         (LAB / "why.md").write_text("the lab")
-        shutil.chown(LAB, "alex")
         r = sh(PROGRAM, "uninstall", "--yes", "--with-data")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((LAB / "why.md").read_text(), "the lab")
+        shutil.chown(LAB, "nobody")
+        LAB.chmod(0o700)
         for path in (STATE, WORK, CONFIG.parent, "/home/lidagent", I.LIB, PROGRAM, "/etc/claude-code"):
             self.assertFalse(os.path.lexists(path), path)
         self.assertNotEqual(sh("id", "lidagent").returncode, 0)
@@ -410,11 +412,19 @@ class Story(OnAMachine):
     def test_33_only_what_is_in_the_list(self):
         CONFIG.parent.mkdir()
         CONFIG.write_text('format = 1\n[owner]\nname = "Alex"\naccount = "alex"\n')
+        r = self.install("--yes")
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("lid-homelab interview", r.stdout)  # there is a lab already
+        self.assertEqual(mode(LAB), ("0o700", "nobody"))  # and it stays as it was
+        # @spec INSTALL-066, INSTALL-067
+        (LAB / "why.md").unlink()
+        shutil.chown(LAB, "root")
         self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertEqual(mode(LAB)[1], "alex")
         self.assertEqual(sh(PROGRAM, "uninstall", "--yes", "--with-data").returncode, 0)
         self.assertTrue(CONFIG.exists())  # the owner wrote it
         self.assertFalse(os.path.exists(I.LIST))
-        self.assertEqual((LAB / "why.md").read_text(), "the lab")
+        self.assertFalse(LAB.exists())
 
 
 def config_with(paths="", owner="alex", agent_account="lidagent", port=8765):
@@ -494,16 +504,46 @@ class Services(OnAMachine):
         for command in ("rm -f /run/lid-homelab/desk.sock", "touch /run/lid-homelab/x"):
             self.assertNotEqual(agent(command).returncode, 0)
 
+    # @spec ONBOARD-001, ONBOARD-004, ONBOARD-011, ONBOARD-014, ONBOARD-030, ONBOARD-031, ONBOARD-039
+    def interview(self):
+        """The lab repo as a new owner gets it, from the real LID's template and a look at this machine. The walk then goes into it."""
+        for who, says in (("lidagent", "run it as alex"), ("root", "run it as alex"), ("alex", "needs a terminal")):
+            r = as_account(who, PROGRAM, "interview")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn(says, r.stderr)
+        unit = Path("/etc/systemd/system/films.service")
+        unit.write_text("[Unit]\nDescription=Films\n[Service]\nUser=nobody\nExecStart=/usr/bin/python3 -m http.server --directory /usr/share 8096\n")
+        self.ok(sh("systemctl", "daemon-reload"))
+        self.ok(sh("systemctl", "start", "films"))
+        before = picture()
+        status, out = on_a_terminal(["runuser", "-l", "alex", "-c", "lid-homelab interview"], [(asked, 0.1, answer + b"\n") for asked, answer in (
+            ("What is this lab for?", b"Films for the family."), ("besides you?", b""), ("May I look?", b"y"), ("where is it?", b"A test."), ("from the internet, and how?", b"-"),
+            ("films  (service, Films", b"Shows films."), ("down for a day?", b""), ("another service", b""), ("must not be lost", b""), ("must agents never", b"Never play films at night."),
+            ("What else?", b""), ("does not do yet", b""), ("Enter to write your lab repo", b""))], timeout=60)
+        self.assertEqual(status, 0, out)
+        changed = differences(before, picture())
+        self.assertEqual([p for p in changed if not p.startswith(str(LAB))], [str(STATE)] if str(STATE) in changed else [])
+        text = {name: (LAB / name).read_text() for name in ("AGENTS.md", "docs/high-level-design.md", "docs/found.md")}
+        self.assertIn("- Never play films at night.\n", text["AGENTS.md"])
+        self.assertIn("## LID\n- Mode: Full\n- Version: 1.5.0\n\n## Linked-Intent Development (MANDATORY)\n", text["AGENTS.md"])
+        self.assertIn("### Code annotations", text["AGENTS.md"])
+        self.assertNotRegex(text["AGENTS.md"], r"\{(Full|Version|pattern|linked)|Include this section|declined \*\(")
+        self.assertIn("#### films\n\n- **What it is for:** Shows films.\n", text["docs/high-level-design.md"])
+        self.assertIn("- films: service, Films", text["docs/found.md"])
+        if shutil.which("ss"):
+            self.assertIn("tcp 8096: films", text["docs/found.md"])
+        else:
+            self.assertIn("ss is not installed", text["docs/found.md"])
+        self.assertEqual({mode(LAB / name) for name in text}, {("0o644", "alex")})
+        self.assertNotEqual(agent(f"touch {LAB}/x").returncode, 0)
+        print(text["docs/found.md"])
+
     def test_02_a_walk(self):
         """From a post by the agent account to a merge in the owner's repo, through both services."""
         os.rename("/usr/bin/claude", "/usr/bin/claude.real")
         Path("/usr/bin/claude").write_text(CLAUDE)
         os.chmod("/usr/bin/claude", 0o755)
-        LAB.mkdir()
-        shutil.chown(LAB, "alex")
-        git = ["git", "-C", LAB, "-c", "user.name=a", "-c", "user.email=a@example.invalid"]
-        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "start"]):
-            self.ok(as_account("alex", *git, *args))
+        self.interview()
         Path("/tmp/post.json").write_text(json.dumps(POST))
         self.assertIn("draft", self.ok(as_account("lidagent", PROGRAM, "post", "/tmp/post.json")))
         self.assertNotEqual(as_account("nobody", PROGRAM, "post", "/tmp/post.json").returncode, 0)
