@@ -585,6 +585,7 @@ def name_of(unit):
 
 
 def unit_text(what, account, command, more):
+    # The desk is told to stop by itself, and git may finish what it is doing to the owner's checkout.
     # Python is named, though the program names it too: SELinux judges a service by the file systemd starts, and for one
     # that is labelled as part of a library it allows neither ssh-keygen nor tmux.
     return f"""[Unit]
@@ -595,7 +596,6 @@ User={account}
 ExecStart=/usr/bin/python3 -I {PROGRAM} {command}
 Restart=always
 RestartSec=2
-UMask=0077
 NoNewPrivileges=yes
 {more[1]}
 [Install]
@@ -606,9 +606,9 @@ WantedBy=multi-user.target
 # @spec INSTALL-062, INSTALL-063
 def write_services(made, owner, agent):
     folder(made, os.path.dirname(DESK))
-    units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
+    units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
              # Sessions outlive a restart of the hands, which find them again.
-             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\n"))}
+             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\n"))}
     for path, text in units.items():
         made.add(path, "program")
         put(path, text)
@@ -659,16 +659,19 @@ def manager(agent):
     return f"user@{account(agent).pw_uid}.service"
 
 
-def running(agent, option):
-    """Names of the agent account's processes that are there on two looks; the hands start short ones all the time."""
+def running(agent, option, hands):
+    """Names of the agent account's processes. While its hands run, which start short ones all the time, those that are there
+    on two looks; and after that, any that is there on one of ten."""
     looks = []
-    for pause in (0.3, 0):
+    for _ in range(2 if hands else 10):
         looks.append(set(run("pgrep", option, agent, ok=(0, 1)).stdout.split()))
-        time.sleep(pause)
+        time.sleep(0.3 if hands else 0.05)
     names = set()
-    for pid in looks[0] & looks[1] - its_own(agent):
-        with contextlib.suppress(OSError):
+    for pid in (set.intersection if hands else set.union)(*looks) - its_own(agent):
+        try:
             names.add(Path(f"/proc/{pid}/comm").read_text().strip())
+        except OSError:
+            names.update(() if hands else ("one that ends and starts anew",))
     return names
 
 
@@ -750,7 +753,7 @@ def uninstall(args):
     # The data first and the programs last, so that a removal that failed can be run again.
     going = (data if args.with_data else []) + [p for p, kind in made.paths.items() if kind == "program"]
     staying = [] if args.with_data else data
-    check_removal(made, going)
+    check_removal(made, going, hands=os.path.isdir(BOOTED) and os.path.exists(HANDS))
 
     print("This removes:")
     for line in going + [f"the account {agent}"] * (here and args.with_data):
@@ -814,11 +817,11 @@ def mount_places(mountinfo):
     return [os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), place)) for place in places]
 
 
-def check_removal(made, going):
+def check_removal(made, going, hands=False):
     problems = []
     agent = made.settings["agent.account"]
     if account(agent):
-        names = running(agent, "-u") | running(agent, "-U")  # by effective and by real account
+        names = running(agent, "-u", hands) | running(agent, "-U", hands)  # by effective and by real account
         if names:
             problems = [f"{agent} still has a process running ({', '.join(sorted(names))}); end its sessions first"]
     for path in going:

@@ -3,6 +3,7 @@
 Design: docs/intent/work/approval/approval-design.md
 """
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -85,6 +86,7 @@ class Approval:
     def __init__(self, record):
         self.record = record
         self.folder = record.folder.parent / "key"
+        self.checked = {}  # what was verified, and whether it holds: ssh-keygen takes a while, and is asked often
 
     def has_key(self):
         return self.folder.is_dir()
@@ -188,6 +190,15 @@ class Approval:
             public = (self.folder / "approval.pub").read_text(encoding="ascii").split()[:2]
         except (OSError, UnicodeDecodeError):
             return False
+        key = hashlib.sha256(json.dumps([*public, signature.hex(), said.hex()]).encode()).digest()
+        if key not in self.checked:
+            if len(self.checked) > 1000:
+                self.checked.clear()
+            self.checked[key] = self.ask_keygen(public, said, signature)
+        return self.checked[key]
+
+    @staticmethod
+    def ask_keygen(public, said, signature):
         # Handed over as open files, so that nothing is written, and nothing can change between a check and its use.
         fds = []
         try:

@@ -1,23 +1,29 @@
-"""Take a walk's work into the lab repo: fetch it from a bundle, judge it, merge it. Runs as the owner.
+"""Take a walk's work into the lab repo: judge it in quarantine, fetch it, merge it. Runs as the owner.
 
 Nothing here checks out or runs what the work brings, and git's hooks are off throughout.
 Design: docs/intent/work/runner/runner-design.md, "Taking work back" and "Merging"
 """
+import contextlib
+import os
 import posixpath
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .record import is_commit, text_problem
 
 SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true",
         "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "submodule.recurse=false", "-c", "gc.auto=0",
-        "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "merge.verifySignatures=false", "-c", "core.quotePath=false")
+        "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "merge.verifySignatures=false", "-c", "core.quotePath=false", "-c", "merge.directoryRenames=false",
+        "-c", "core.bigFileThreshold=50m")
 OBEYED_PARTS = {".claude", ".vscode", ".idea", ".devcontainer", ".husky", ".githooks"}
 OBEYED_NAMES = {"claude.md", "claude.local.md", "agents.md", ".mcp.json", ".envrc", ".gitattributes", ".gitmodules", ".gitconfig"}
-LINK, SUBMODULE = "120000", "160000"
+LINK, SUBMODULE, NOTHING = "120000", "160000", "000000"
+MOST_COMMITS = 1000
+LARGE = 200 * 1024 * 1024
 SHOWN = 20
-LIMIT = 300
+LIMIT = 60
 
 
 class NotTaken(Exception):
@@ -25,29 +31,34 @@ class NotTaken(Exception):
 
 
 class Moved(Exception):
-    """The branch or the checkout changed since it was judged."""
+    """The branch or the checkout changed since it was judged; the message is git's, if it said something."""
 
 
 class Verdict:
-    def __init__(self, returned, held, tip):
-        self.returned, self.held, self.tip = returned, held, tip
+    def __init__(self, returned, held, tip=None, tree=None):
+        self.returned, self.held, self.tip, self.tree = returned, held, tip, tree
 
 
 class Lab:
-    def __init__(self, repo):
-        self.repo = Path(repo)
+    """The lab repo. With `objects`, git writes to that folder and only reads the repo, and sees both."""
 
-    def git(self, *args, ok=(0,), data=None, out=None):
+    def __init__(self, repo, objects=None):
+        self.repo, self.env, self.said = Path(repo), {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, ""
+        if objects:
+            real = self.text("rev-parse", "--path-format=absolute", "--git-path", "objects")
+            self.env |= {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": quoted(real)}
+
+    def git(self, *args, ok=(0,), data=None, out=None, at=None):
         """(status, output as bytes) of git in the lab repo, given data (bytes or an open file); NotTaken when the status is not in ok."""
         try:
             given = {"input": data} if isinstance(data, bytes) else {"stdin": data or subprocess.DEVNULL}
-            r = subprocess.run(["git", *SAFE, "-C", str(self.repo), *map(str, args)], stderr=subprocess.PIPE,
+            r = subprocess.run(["git", *SAFE, "-C", str(at or self.repo), *map(str, args)], stderr=subprocess.PIPE, env=self.env,
                                stdout=out or subprocess.PIPE, timeout=LIMIT, **given)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise NotTaken(f"git {args[0]} did not finish: {type(e).__name__}") from None
+        self.said = last_line(r.stderr)
         if r.returncode not in ok:
-            said = r.stderr.decode(errors="replace").strip().splitlines()
-            raise NotTaken(f"git {args[0]}: {plain(said[-1]) if said else f'status {r.returncode}'}")
+            raise NotTaken(f"git {args[0]}: {self.said or f'status {r.returncode}'}")
         return r.returncode, r.stdout
 
     def text(self, *args, **more):
@@ -58,6 +69,13 @@ class Lab:
         if code:
             raise NotTaken(f"the lab repo {self.repo} has no branch {branch}" if self.repo.is_dir() else f"there is no lab repo at {self.repo}")
         return out.decode().strip()
+
+    # @spec WORK-RUNNER-004
+    def check_ready(self, branch):
+        """NotTaken when a walk into this branch could not start."""
+        self.tip(branch)
+        if self.text("rev-parse", "--is-shallow-repository") == "true":
+            raise NotTaken(f"the lab repo {self.repo} is a shallow clone; run git fetch --unshallow in it")
 
     def has(self, branch, commit):
         """Whether this commit is on the branch."""
@@ -70,18 +88,37 @@ class Lab:
         self.git("bundle", "create", "-q", "-", f"refs/heads/{branch}", out=file)
         return tip
 
-    # @spec WORK-RUNNER-040, WORK-RUNNER-041
+    # ---- Work that comes back ----
+
+    # @spec WORK-RUNNER-041, WORK-RUNNER-051
+    @contextlib.contextmanager
+    def quarantine(self, bundle, walk):
+        """(a Lab that sees the bundle's objects beside the repo's, the walk's commit). Nothing is written to the repo.
+
+        git checks every object here: before 2.46 or so, a fetch from a bundle leaves out the checks that the settings ask for."""
+        with tempfile.TemporaryDirectory(prefix="objects-", dir=Path(bundle).parent) as folder:
+            seen, commit, ref = Lab(self.repo, folder), None, f"refs/heads/walk/{walk}".encode()
+            with open(bundle, "rb", buffering=0) as f:  # git reads on from where this stops
+                if not re.fullmatch(rb"# v[23] git bundle\n", f.readline(100)):
+                    raise NotTaken("this is not a git bundle")
+                while (line := f.readline(4096)) != b"\n":
+                    if not line.endswith(b"\n"):
+                        raise NotTaken("the bundle is damaged")
+                    number, _, name = line[:-1].partition(b" ")
+                    if name == ref:
+                        commit = number.decode(errors="replace")
+                if not is_commit(commit):
+                    raise NotTaken(f"the bundle does not hold the branch walk/{walk}")
+                seen.git("index-pack", "--stdin", "--fix-thin", "--strict", data=f)
+            if seen.git("cat-file", "-e", f"{commit}^{{commit}}", ok=(0, 1, 128))[0]:
+                raise NotTaken(f"walk/{walk} is not a commit")
+            seen.git("rev-list", "--objects", "--quiet", commit, "--not", "--all")  # nothing it needs is missing
+            yield seen, commit
+
+    # @spec WORK-RUNNER-040
     def take(self, bundle, epic, walk):
-        """Fetch the walk's branch, and nothing else, from a bundle. Returns its commit."""
+        """Fetch the walk's branch, and nothing else, from a bundle that has been in quarantine. Returns its commit."""
         ref = f"refs/lid-homelab/in/{epic}/{walk}"
-        # Before git 2.46 or so, a fetch from a bundle leaves out the checks of objects that the settings ask for.
-        with open(bundle, "rb", buffering=0) as f:  # git reads on from where this stops
-            if not re.fullmatch(rb"# v[23] git bundle\n", f.readline(100)):
-                raise NotTaken("this is not a git bundle")
-            while (line := f.readline(4096)) != b"\n":
-                if not line.endswith(b"\n"):
-                    raise NotTaken("the bundle is damaged")
-            self.git("index-pack", "--stdin", "--fix-thin", "--strict", data=f)
         self.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
                  Path(bundle).absolute(), f"+refs/heads/walk/{walk}:{ref}")
         return self.text("rev-parse", "--verify", f"{ref}^{{commit}}")
@@ -89,17 +126,22 @@ class Lab:
     # ---- Judging ----
 
     # @spec WORK-RUNNER-042, WORK-RUNNER-043, WORK-RUNNER-044, WORK-RUNNER-045, WORK-RUNNER-046, WORK-RUNNER-047, WORK-RUNNER-048, WORK-RUNNER-049
+    # @spec WORK-RUNNER-052, WORK-RUNNER-053
     def judge(self, commit, base, scope, into, mode):
+        """What becomes of the work. Both what its commits did and what the merge would do to the branch are held to the card."""
         tip, returned, held = self.tip(into), [], []
         if self.git("merge-base", "--is-ancestor", base, commit, ok=(0, 1))[0]:
-            return Verdict(["the work does not descend from the commit the walk started from"], held, tip)
-        if commit == base:
-            return Verdict(["there is no commit beyond where the walk started"], held, tip)
-        changes = self.changes(commit, base, tip)
+            return Verdict(["the work does not descend from the commit the walk started from"], held)
+        own = self.text("rev-list", f"--max-count={MOST_COMMITS + 1}", commit, f"^{base}", f"^{tip}").split()
+        if not own:
+            return Verdict([f"there is no commit beyond where the walk started that is not on {into} already"], held)
+        if len(own) > MOST_COMMITS:
+            return Verdict([f"it has more than {MOST_COMMITS} commits; join them into fewer"], held)
+        code, tree, conflicts = self.try_merge(tip, commit)
+        changes = self.commits_change(own) | (set() if code else self.differ(tip, tree))
         outside = {path for path, _, _ in changes if not in_scope(path, scope)}
         if outside:
             returned.append(f"these files are outside the card's scope: {names(outside)}")
-        code, tree, conflicts = self.try_merge(tip, commit)
         if code:
             returned.append(f"it does not merge into {into} as it is now; these files conflict: {names(conflicts)}")
         if mode == "manual":
@@ -107,33 +149,44 @@ class Lab:
         obeyed = {path for path, _, _ in changes if is_obeyed(path)}
         if obeyed:
             held.append(f"it changes files that tools run or obey: {names(obeyed)}")
-        leading = {path for path, kind, blob in changes if kind == SUBMODULE or kind == LINK and self.leads_out(path, blob)}
+        sizes = self.sizes({blob for _, kind, blob in changes if kind not in (SUBMODULE, NOTHING)})
+        leading = {path for path, kind, blob in changes if kind == SUBMODULE or kind == LINK and (sizes[blob] > 4096 or self.leads_out(path, blob))}
         if leading:
-            held.append(f"it adds submodules, or links that lead out of the repo: {names(leading)}")
+            held.append(f"it adds submodules, or links that lead out of the repo or into its .git: {names(leading)}")
+        if sum(sizes.values()) > LARGE:
+            held.append(f"its files are large, {sum(sizes.values()) // 2 ** 20} MiB in all")
         if not code:
             mine = self.in_the_way(tip, tree, into)
             if mine:
                 held.append(f"your checkout has changes of its own in files it would write: {names(mine)}")
-        return Verdict(returned, held, tip)
+            if self.is_rebased(into):
+                held.append(f"you are in the middle of a rebase of {into}")
+        return Verdict(returned, held, tip, tree)
 
-    def changes(self, commit, base, tip):
-        """(path, mode, object) of all that the work's own commits change, and of the work as a whole.
+    def commits_change(self, commits):
+        """(path, mode, object) of all that these commits change. A merge counts for what it holds that no parent of its does;
+        what a merge drops shows in what the work does to the branch."""
+        _, out = self.git("diff-tree", "--stdin", "-r", "-z", "-c", "--root", "--no-commit-id", "--no-renames", "--raw", "--no-abbrev",
+                          data="".join(c + "\n" for c in commits).encode())
+        return read_raw(out)
 
-        A commit already on the branch is the owner's. A merge counts for what it holds that no parent of its does; one that
-        drops what the branch had shows in the work as a whole."""
-        own = self.text("rev-list", commit, f"^{base}", f"^{tip}").split()
-        found = set()
-        for one in own:
-            _, out = self.git("diff-tree", "-r", "-z", "-c", "--root", "--no-commit-id", "--no-renames", "--raw", "--no-abbrev", one)
-            found |= read_raw(out)
-        start = self.text("merge-base", tip, commit)
-        _, out = self.git("diff-tree", "-r", "-z", "--no-renames", "--raw", "--no-abbrev", start, commit)
-        return found | read_raw(out)
+    def differ(self, one, other):
+        return read_raw(self.git("diff-tree", "-r", "-z", "--no-renames", "--raw", "--no-abbrev", one, other)[1])
+
+    def sizes(self, blobs):
+        """{object: its size in bytes}"""
+        out = self.git("cat-file", "--batch-check=%(objectname) %(objectsize)", data="".join(b + "\n" for b in blobs).encode())[1].decode()
+        return {name: int(size) for name, size in (line.split() for line in out.splitlines())}
 
     def leads_out(self, path, blob):
+        """A link's folder is a real one, so its leading `..` mean what they say. One after a name may be behind another link."""
         target = self.git("cat-file", "blob", blob)[1].decode(errors="surrogateescape")
+        parts = [p for p in target.split("/") if p not in ("", ".")]
+        while parts and parts[0] == "..":
+            parts.pop(0)
         where = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-        return target.startswith("/") or where in ("..", ".") or where.startswith("../")
+        return (target.startswith("/") or ".." in parts or where in ("..", ".") or where.startswith("../")
+                or where.split("/")[0].lower() == ".git")
 
     def try_merge(self, tip, commit):
         """(0, tree, []) or (1, None, the files that conflict)."""
@@ -142,16 +195,33 @@ class Lab:
         return (1, None, [f for f in files if f]) if code else (0, tree, [])
 
     def checked_out(self, branch):
-        return self.text("symbolic-ref", "-q", "HEAD", ok=(0, 1)) == f"refs/heads/{branch}" and self.text("rev-parse", "--is-bare-repository") == "false"
+        """The folder this branch is checked out in, the repo's own or another worktree of it, or None."""
+        _, out = self.git("worktree", "list", "--porcelain", "-z")
+        for part in out.decode(errors="surrogateescape").split("\0\0"):
+            fields = dict(line.partition(" ")[::2] for line in part.split("\0") if line)
+            if fields.get("branch") == f"refs/heads/{branch}" and "bare" not in fields and os.path.isdir(fields["worktree"]):
+                return fields["worktree"]
+        return None
+
+    def is_rebased(self, branch):
+        """Whether a rebase of this branch is under way, in any worktree. The branch then is checked out nowhere."""
+        common = Path(self.text("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        for file in (*common.glob("rebase-*/head-name"), *common.glob("worktrees/*/rebase-*/head-name")):
+            with contextlib.suppress(OSError):
+                if file.read_text(errors="replace").strip() == f"refs/heads/{branch}":
+                    return True
+        return False
 
     def in_the_way(self, tip, tree, into):
         """Files the merge would write in which the owner's checkout has changes, those not yet added to git included."""
-        if not self.checked_out(into):
+        where = self.checked_out(into)
+        if not where:
             return set()
-        writes = {path for path, _, _ in read_raw(self.git("diff-tree", "-r", "-z", "--no-renames", "--raw", "--no-abbrev", tip, tree)[1])}
-        _, out = self.git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching")
+        writes = {path for path, _, _ in self.differ(tip, tree)}
+        _, out = self.git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", at=where)
         mine = {entry[3:].rstrip("/") for entry in out.decode(errors="surrogateescape").split("\0") if entry}
-        return {w for w in writes if any(w == m or w.startswith(m + "/") or m.startswith(w + "/") for m in mine)}
+        above = {parent for m in mine for parent in parents(m)}
+        return {w for w in writes if w in mine or w in above or any(p in mine for p in parents(w))}
 
     # @spec WORK-PAGE-011, WORK-PAGE-013
     def diff(self, commit, into, merged=None, limit=1024 * 1024):
@@ -172,32 +242,48 @@ class Lab:
     # ---- Merging ----
 
     # @spec WORK-RUNNER-060, WORK-RUNNER-061, WORK-RUNNER-062
-    def merge(self, commit, into, tip, message):
-        """Merge work that was judged against this tip of the branch. Returns the merge commit."""
-        code, tree, _ = self.try_merge(tip, commit)
-        if code:
-            raise Moved()
+    def merge(self, commit, into, verdict, message):
+        """Put the very tree that was judged on the branch, if the branch still stands where it did. Returns the merge commit."""
         who = {}
         for key, default in (("user.name", "lid-homelab"), ("user.email", "lid-homelab@localhost")):
             who[key] = self.text("config", key, ok=(0, 1)) or default
-        made = self.text(*(x for k, v in who.items() for x in ("-c", f"{k}={v}")), "commit-tree", tree, "-p", tip, "-p", commit, "-F", "-",
-                         data=message.encode())
-        if self.checked_out(into):
-            code, _ = self.git("merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", made, ok=(0, 1, 2, 128))
+        made = self.text(*(x for k, v in who.items() for x in ("-c", f"{k}={v}")), "commit-tree", verdict.tree, "-p", verdict.tip, "-p", commit,
+                         "-F", "-", data=message.encode())
+        where = self.checked_out(into)
+        if where:
+            code, _ = self.git("merge", "-q", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", made, ok=(0, 1, 2, 128),
+                               at=where)
         else:
-            code, _ = self.git("update-ref", "-m", "lid-homelab: merge", f"refs/heads/{into}", made, tip, ok=(0, 1, 128))
+            code, _ = self.git("update-ref", "-m", "lid-homelab: merge", f"refs/heads/{into}", made, verdict.tip, ok=(0, 1, 128))
+        said = self.said
         if code or self.tip(into) != made:
-            raise Moved()
+            raise Moved(said)
         return made
 
     # @spec WORK-RUNNER-063
-    def merged(self, commit, into, base):
-        """The commit that merged this work into the branch, or None."""
+    def merged(self, commit, into, base, signed):
+        """The commit by which the desk merged this work into the branch, or None. Its message ends in `signed`."""
         for line in self.text("rev-list", "--first-parent", "--merges", "--parents", f"refs/heads/{into}", f"^{base}").splitlines():
             made, _, *others = line.split()
-            if commit in others:
+            if commit in others and self.text("log", "-1", "--format=%B", made).endswith(signed.strip()):
                 return made
         return None
+
+
+def quoted(path):
+    """A path as git takes it in a list of folders."""
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def last_line(data):
+    lines = data.decode(errors="replace").strip().splitlines()
+    return plain(lines[-1], 200) if lines else ""
+
+
+def parents(path):
+    """Every folder above a path."""
+    parts = path.split("/")
+    return ["/".join(parts[:n]) for n in range(1, len(parts))]
 
 
 def read_raw(out):
@@ -227,11 +313,11 @@ def is_obeyed(path):
     return parts[-1] in OBEYED_NAMES or bool(OBEYED_PARTS & set(parts))
 
 
-def plain(text):
+def plain(text, most=80):
     """A name from the work, as one line that can be shown anywhere."""
     text = text.encode(errors="surrogateescape").decode(errors="backslashreplace")
     text = "".join(c if c.isprintable() and not text_problem(f".{c}") else c.encode("unicode_escape").decode() for c in text)
-    return re.sub(r"\s{2,}", " ", text)[:80]
+    return re.sub(r"\s{2,}", " ", text)[:most]
 
 
 def names(paths):

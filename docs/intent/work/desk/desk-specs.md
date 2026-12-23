@@ -18,3 +18,5 @@ Design: `desk-design.md`. Code: `lid_homelab/desk.py`. Tests: `tests/test_desk.p
 - [x] **WORK-DESK-015**: When the desk refuses a request before it has read all of it, the program that asked shall still give the desk's reasons.
 - [x] **WORK-DESK-016**: When systemd starts the desk, the desk shall tell it that it is ready only once its socket answers.
 - [x] **WORK-DESK-014**: If a request fails for a reason that is the desk's own, then the desk shall answer that it failed, without the details, write the details to its log, and go on serving.
+- [x] **WORK-DESK-017**: If the desk cannot take a connection, for want of open files or threads, then it shall go on serving, and take connections again once it can.
+- [x] **WORK-DESK-018**: If a check that a stop cut short cannot be finished at the desk's start, then the desk shall answer requests all the same.

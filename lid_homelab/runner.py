@@ -3,6 +3,8 @@
 Every answer is worked out from the record, so nothing is lost when the desk is restarted.
 Design: docs/intent/work/runner/runner-design.md
 """
+import contextlib
+
 from .approval import handed_in
 from .merge import Moved, NotTaken, overlaps
 from .record import Refused
@@ -15,7 +17,7 @@ TRIES = 3
 
 
 class Runner:
-    """Every method is called with the desk's lock held."""
+    """Every method but hand_in is called with the desk's lock held."""
 
     def __init__(self, record, approval, lab):
         self.record, self.approval, self.lab = record, approval, lab
@@ -50,7 +52,7 @@ class Runner:
                     self.add(*key, "failed", reason="Its approval does not hold: the card, the approval or the key is not the one that was signed.")
                     continue
                 try:
-                    self.lab.tip(walk.card["merge_into"])
+                    self.lab.check_ready(walk.card["merge_into"])
                 except NotTaken as e:
                     kept[key] = self.blocked[key] = str(e)
                     continue
@@ -87,6 +89,7 @@ class Runner:
     # @spec WORK-RUNNER-022, WORK-RUNNER-024, WORK-RUNNER-027, WORK-RUNNER-028, WORK-RUNNER-029
     def jobs(self, sessions):
         """What to do, given {(epic, walk): seconds its screen has stood still} for the live sessions."""
+        self.take_up()
         jobs, offered = [], self.offers()[0]
         walks = {(e.name, w.name): w for e in self.record.epics() if not e.damaged for w in e.walks.values()}
         damaged = {e.name for e in self.record.epics() if e.damaged}
@@ -120,41 +123,71 @@ class Runner:
 
     # ---- What becomes of work ----
 
-    # @spec WORK-RUNNER-040, WORK-RUNNER-041
-    def hand_in(self, epic, name, bundle):
-        _, walk = self.walk(epic, name)
+    def running(self, epic, name):
+        walk = self.walk(epic, name)[1]
         if walk.state != "running":
             raise Refused(f"{name} is {walk.state}; work is handed in while a walk is running")
-        self.add(epic, name, "handed-in", by="agent", commit=self.lab.take(bundle, epic, name))
-        self.settle(epic, name)
+        return walk
+
+    def terms(self, walk):
+        """What the walk's work is judged by."""
+        started, approved = ([e for e in walk.events if e["kind"] == kind][-1] for kind in ("started", "approved"))
+        return {"base": started["base"], "scope": walk.card["scope"], "into": walk.card["merge_into"], "mode": approved["mode"]}, approved
+
+    # @spec WORK-RUNNER-040, WORK-RUNNER-041, WORK-RUNNER-051
+    def hand_in(self, epic, name, bundle, change=contextlib.nullcontext):
+        """Judge a bundle, and merge, return or hold its work. Only the parts under change(), the desk's lock, need the record to stand still."""
+        with change():
+            walk = self.running(epic, name)
+        with self.lab.quarantine(bundle, name) as (seen, commit):
+            verdict = seen.judge(commit, **self.terms(walk)[0])
+        with change():
+            if len(self.running(epic, name).events) != len(walk.events):
+                raise Refused(f"something else happened to {name} meanwhile; hand it in again")
+            self.add(epic, name, "handed-in", by="agent", commit=commit)
+            if verdict.returned:  # and nothing of it has reached the repo
+                self.add(epic, name, "returned", reason="\n".join(verdict.returned))
+                return
+            self.settle(epic, name, bundle)
+
+    # @spec WORK-RUNNER-054
+    def settle(self, epic, name, bundle=None):
+        """Bring a walk that is checking to an end: merged, returned or held. Work that cannot be checked is held."""
+        try:
+            if bundle:
+                self.lab.take(bundle, epic, name)
+            self.conclude(epic, name)
+        except (Refused, OSError):  # the record itself: it is taken up again later
+            raise
+        except Exception as e:
+            why = str(e) if isinstance(e, NotTaken) else type(e).__name__
+            self.add(epic, name, "held", reasons=[f"it could not be checked: {why}"])
 
     # @spec WORK-RUNNER-049, WORK-RUNNER-060, WORK-RUNNER-062, WORK-RUNNER-063, WORK-RUNNER-064
-    def settle(self, epic, name):
+    def conclude(self, epic, name):
         """Merge, return or hold the work of a walk that is checking, or held and accepted. Safe to do again after a stop."""
-        _, walk = self.walk(epic, name)
-        commit, base = handed_in(walk), [e for e in walk.events if e["kind"] == "started"][-1]["base"]
-        into, scope = walk.card["merge_into"], walk.card["scope"]
-        approved = [e for e in walk.events if e["kind"] == "approved"][-1]
-        accepted = self.approval.accepted(epic, name)
-        reasons = []
+        walk = self.walk(epic, name)[1]
+        commit, (terms, approved) = handed_in(walk), self.terms(walk)
+        signed = f"Epic: {epic}\nWalk: {name}\nApproval: {approved['approval']}\n"
+        accepted, reasons, said = self.approval.accepted(epic, name), [], ""
         for _ in range(TRIES):
-            made = self.lab.merged(commit, into, base)
+            made = self.lab.merged(commit, terms["into"], terms["base"], signed)
             if made is None:
-                verdict = self.lab.judge(commit, base, scope, into, approved["mode"])
+                verdict = self.lab.judge(commit, **terms)
                 if verdict.returned:
                     self.add(epic, name, "returned", reason="\n".join(verdict.returned))
                     return
                 reasons = verdict.held
                 if reasons and not accepted:
                     break
-                message = f"Merge {epic}/{name}\n\n{walk.card['change']}\n\nEpic: {epic}\nWalk: {name}\nApproval: {approved['approval']}\n"
                 try:
-                    made = self.lab.merge(commit, into, verdict.tip, message)
-                except Moved:
+                    made = self.lab.merge(commit, terms["into"], verdict, f"Merge {epic}/{name}\n\n{walk.card['change']}\n\n{signed}")
+                except Moved as e:
+                    said = str(e)
                     continue
             self.add(epic, name, "merged", commit=made)
             return
-        reasons = reasons or [f"{into} or your checkout of it kept changing while this was merged"]
+        reasons = reasons or [f"{terms['into']} or your checkout of it could not be moved to the merge" + (f"; git says: {said}" if said else "")]
         if walk.state == "checking":
             self.add(epic, name, "held", reasons=reasons)
         else:
@@ -162,19 +195,19 @@ class Runner:
 
     # @spec WORK-RUNNER-063
     def take_up(self):
-        """After a start of the desk: finish the checks a stop cut short. What cannot be finished is held."""
+        """Finish the checks that a stop cut short. With the desk's lock held no other walk is ever found checking."""
         for epic in self.record.epics():
             for walk in epic.walks.values():
                 if epic.damaged or epic.over or walk.state != "checking":
                     continue
-                try:
+                if self.lab.git("cat-file", "-e", f"{handed_in(walk)}^{{commit}}", ok=(0, 1, 128))[0]:
+                    self.add(epic.name, walk.name, "returned", reason="The desk was stopped before it had the work. Hand it in again.")
+                else:
                     self.settle(epic.name, walk.name)
-                except NotTaken as e:
-                    self.add(epic.name, walk.name, "held", reasons=[f"it could not be checked: {e}"])
 
     # @spec WORK-RUNNER-064
     def accept(self, password, epic, name, card, commit):
         self.walk(epic, name)
         if not self.approval.accepted(epic, name):
             self.approval.accept(password, epic, name, card, commit)
-        self.settle(epic, name)
+        self.conclude(epic, name)

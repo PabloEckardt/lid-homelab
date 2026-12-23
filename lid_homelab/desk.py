@@ -5,6 +5,7 @@ Design: docs/intent/work/desk/desk-design.md
 import contextlib
 import os
 import pwd
+import shutil
 import signal
 import socket
 import struct
@@ -53,7 +54,10 @@ class Desk:
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
         self.ending = False
         self.page = None
-        self.open = Counter()
+        self.open, self.counting = Counter(), threading.Lock()
+        self.one_hand_in = threading.Lock()  # git's work on a bundle is heavy, and done without holding up the rest
+        for left in self.state.glob(".bundle-*"):
+            shutil.rmtree(left, ignore_errors=True)
 
     @contextlib.contextmanager
     def change(self):
@@ -121,8 +125,8 @@ class Desk:
         return {}
 
     def hand_in(self, who, epic, walk, bundle):
-        with self.change():
-            self.runner.hand_in(epic, walk, bundle)
+        with self.one_hand_in:
+            self.runner.hand_in(epic, walk, bundle, self.change)
         return {}
 
     def wait(self, who, epic, walk):
@@ -136,17 +140,29 @@ class Desk:
                 raise Refused(f"{walk} is {found.state}, and nothing is being waited for")
             return news and {"news": news, "events": len(found.events)}
         with self.changed:
+            self.runner.walk(epic, walk)
             self.runner.waiting[key] = self.runner.waiting.get(key, 0) + 1
         try:
             return self.until(look, WAIT) or {"news": None}
         finally:
             with self.changed:
                 self.runner.waiting[key] -= 1
+                if not self.runner.waiting[key]:
+                    del self.runner.waiting[key]
 
     def note(self, who, epic, walk, text):
         with self.change():
             self.record.add(epic, {"kind": "noted", "by": who, "text": text, **({} if walk is None else {"walk": walk})})
         return {}
+
+    # @spec WORK-DESK-018
+    def take_up(self):
+        """Finish what a stop cut short. The desk answers meanwhile, and no fault in this ends it."""
+        try:
+            with self.change():
+                self.runner.take_up()
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
 
     # ---- What the owner does on the page ----
 
@@ -179,7 +195,7 @@ class Desk:
     # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-003, WORK-DESK-004, WORK-DESK-005, WORK-DESK-006, WORK-DESK-014
     def serve(self, conn, uid):
         """Answer the one request of a connection."""
-        with contextlib.suppress(wire.Broken), tempfile.TemporaryDirectory(prefix=".bundle-", dir=self.state) as tmp:
+        with contextlib.suppress(wire.Broken), contextlib.ExitStack() as after:
             try:
                 doc, rest = wire.read_line(conn, LINE_LIMIT)
             except wire.Broken as e:
@@ -192,6 +208,8 @@ class Desk:
                 if set(doc) != set(keys) or not all(isinstance(doc[k], t) and type(doc[k]) is not bool for k, t in keys.items()):
                     raise Refused(f"{verb} takes {', '.join(keys)}")
                 out = None
+                if verb in ("hand-in", "take"):
+                    tmp = after.enter_context(tempfile.TemporaryDirectory(prefix=".bundle-", dir=self.state))
                 if verb == "hand-in":
                     if not 0 < doc["bundle"] <= wire.MAX_BUNDLE:
                         raise Refused("a bundle is at most 512 MiB")
@@ -218,21 +236,31 @@ class Desk:
                 wire.send(conn, {"refused": ["the desk failed; its log says how"]}, limit=5)
 
     # @spec WORK-DESK-007
-    def connection(self, conn):
-        with conn:
-            uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[1]
-            with self.changed:
-                full = self.open[uid] >= MAX_OPEN
-                self.open[uid] += 1
-            try:
-                if full:
-                    with contextlib.suppress(wire.Broken):
-                        wire.send(conn, {"refused": [f"{MAX_OPEN} requests of your account are open; end some first"]}, limit=5)
-                else:
-                    self.serve(conn, uid)
-            finally:
-                with self.changed:
-                    self.open[uid] -= 1
+    def connection(self, conn, uid):
+        try:
+            with conn:
+                self.serve(conn, uid)
+        finally:
+            with self.counting:
+                self.open[uid] -= 1
+
+    def admit(self, conn):
+        """Start a thread for a connection, unless its account has too many already. Never waits for the desk's lock."""
+        uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[1]
+        uid = uid if uid in self.who else None  # all strangers count as one
+        with self.counting:
+            full = self.open[uid] >= MAX_OPEN
+            self.open[uid] += not full
+        if full:
+            with conn, contextlib.suppress(wire.Broken):
+                wire.send(conn, {"refused": [f"{MAX_OPEN} requests of your account are open; end some first"]}, limit=0.1)
+            return
+        try:
+            threading.Thread(target=self.connection, args=(conn, uid), daemon=True).start()
+        except RuntimeError:  # no more threads
+            conn.close()
+            with self.counting:
+                self.open[uid] -= 1
 
     def listen(self, path):
         with contextlib.suppress(FileNotFoundError):
@@ -242,13 +270,16 @@ class Desk:
         os.chmod(path, 0o666)  # the desk judges who asks; the folder keeps others from putting a socket in its place
         self.listener.listen(64)
 
+    # @spec WORK-DESK-017
     def run(self):
         while True:
             try:
-                conn, _ = self.listener.accept()
-            except OSError:
-                return
-            threading.Thread(target=self.connection, args=(conn,), daemon=True).start()
+                self.admit(self.listener.accept()[0])
+            except OSError as e:
+                if self.ending:
+                    return
+                print(f"a connection could not be taken: {e}", file=sys.stderr)
+                time.sleep(0.1)  # out of files, perhaps; some will be free again
 
     # @spec WORK-DESK-013
     def end(self):
@@ -279,12 +310,12 @@ def main(config, path=wire.SOCKET, page_path=page.SOCKET):
     owner, agent = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account"))
     if os.getuid() != owner:
         raise Refused(f"the desk runs as {config['owner.account']}")
-    os.umask(0o077)
+    os.umask(0o022)  # for the lab repo, whose files services read; what is the desk's own is made private by itself
     desk = Desk(config["paths.state"], config["paths.lab"], owner, agent)
-    desk.runner.take_up()
     desk.listen(path)
     page.serve(desk, page_path, owner, config["page.port"], config["owner.name"])
     tell_systemd("READY=1")
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: threading.Thread(target=desk.end).start())
+    threading.Thread(target=desk.take_up, daemon=True).start()
     desk.run()

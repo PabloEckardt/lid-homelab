@@ -68,8 +68,10 @@ class Hands:
         """{(epic, walk): seconds its screen has stood still} of the sessions that are alive."""
         try:
             out = self.tmux("list-windows", "-a", "-F", "#{session_name} #{window_activity}")
-        except Trouble:
-            return {}  # no server runs while there is no session
+        except Trouble as e:
+            if re.search("no server running|error connecting|no sessions", str(e)):
+                return {}  # there is a server only while there is a session
+            raise
         found = {}
         for line in out.splitlines():
             name, _, at = line.partition(" ")
@@ -129,6 +131,17 @@ class Hands:
         # tmux ends a command at an argument that ends in ";", and none of these does.
         self.tmux("new-session", "-d", "-s", f"{epic}_{walk}", "-x", "200", "-y", "50", "-c", folder, self.claude, "--permission-mode", "auto", *args)
 
+    def watch_begins(self, live):
+        """After a restart of the hands: take up the wait for a session to begin."""
+        for epic, walk in live:
+            if (epic, walk) not in self.begins:
+                try:
+                    session = json.loads((self.work / epic / f"{walk}.json").read_text())["session"]
+                except (OSError, ValueError, KeyError):
+                    continue
+                if not transcript(session):
+                    self.begins[epic, walk] = (session, time.monotonic() + BEGIN)
+
     # @spec WORK-RUNNER-007
     def check_begins(self, live):
         for (epic, walk), (session, until) in list(self.begins.items()):
@@ -168,8 +181,10 @@ class Hands:
     def turn(self):
         """Ask once what is next, and do it."""
         live = self.live()
+        self.watch_begins(live)
         self.check_begins(live)
-        for job in self.ask("next", sessions=[{"epic": e, "walk": w, "still": s} for (e, w), s in self.live().items()])["jobs"]:
+        live = self.live()
+        for job in self.ask("next", sessions=[{"epic": e, "walk": w, "still": s} for (e, w), s in live.items()])["jobs"]:
             do, epic, walk = job["do"], job["epic"], job["walk"]
             try:
                 if do == "start":
@@ -189,7 +204,7 @@ class Hands:
         while not self.stop.is_set():
             try:
                 self.turn()
-            except (wire.Broken, wire.Refusal) as e:
+            except (wire.Broken, wire.Refusal, Trouble) as e:
                 log(str(e))
                 self.stop.wait(AGAIN)
 
@@ -230,7 +245,7 @@ def trust(folder):
 def main(config):
     os.umask(0o077)
     hands = Hands(config["paths.work"])
-    signal.signal(signal.SIGTERM, lambda *_: hands.stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # at once: what this cuts off, the next start finds in the record
     hands.serve()
 
 

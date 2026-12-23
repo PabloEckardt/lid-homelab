@@ -2,6 +2,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -70,13 +71,18 @@ class Base(unittest.TestCase):
     def hand_in(self, files=None, *refs):
         if files is not None:
             self.commit(self.work, files)
-        return self.lab.take(self.bundle(*refs), "photos", "one")
+        with self.lab.quarantine(self.bundle(*refs), "one"):
+            return self.lab.take(self.top / "in", "photos", "one")
 
     def judge(self, commit, scope=("services/**",), mode="auto", into="main"):
         return self.lab.judge(commit, self.base, list(scope), into, mode)
 
     def refs(self):
         return self.git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)").splitlines()
+
+    def files(self):
+        """All that stands in the repo's folder of objects, and beside the bundle."""
+        return sorted(str(p) for p in [*(self.repo / ".git/objects").rglob("*"), *self.top.glob("objects-*")])
 
     def tearDown(self):
         self.assertFalse((self.top / "ran").exists(), "a hook ran")
@@ -107,9 +113,9 @@ class Taking(Base):
         self.git(self.work, "commit", "-q", "--amend", "-m", "again")  # work handed in again need not descend from the last
         self.assertNotEqual(self.hand_in(), commit)
 
-    # @spec WORK-RUNNER-041
+    # @spec WORK-RUNNER-041, WORK-RUNNER-051
     def test_bundles_refused(self):
-        before = self.refs()
+        before, files = self.refs(), self.files()
         self.commit(self.work, {"services/b": os.urandom(20000).hex()})
         good = self.bundle().read_bytes()
         cases = {"empty": b"", "not a bundle": b"x" * 500, "cut short": good[:len(good) // 2], "changed": good[:-900] + b"\0" * 880 + good[-20:]}
@@ -129,8 +135,9 @@ class Taking(Base):
             with self.subTest(what):
                 (self.top / "bad").write_bytes(data)
                 with self.assertRaises(NotTaken):
-                    self.lab.take(self.top / "bad", "photos", "one")
-                self.assertEqual(self.refs(), before)
+                    with self.lab.quarantine(self.top / "bad", "one"):
+                        self.fail("it was let in")
+                self.assertEqual((self.refs(), self.files()), (before, files))
 
 
 class Judging(Base):
@@ -248,9 +255,104 @@ class Judging(Base):
         self.check({"services/a": "x\n"})
 
 
+class Attacks(Base):
+    """Histories and files made to get past the judge."""
+
+    def give(self, name="out2"):
+        with open(self.top / name, "wb") as f:
+            self.lab.give("main", f)
+        self.git(self.work, "fetch", "-q", self.top / name, "+main:refs/remotes/desk/main")
+
+    # @spec WORK-RUNNER-052
+    def test_a_criss_cross_that_takes_the_owners_work_out(self):
+        self.git(self.repo, "switch", "-q", "-c", "side")
+        self.commit(self.repo, {"firewall.conf": "deny\n"})
+        self.git(self.repo, "switch", "-q", "main")
+        self.commit(self.repo, {"README": "newer\n"})
+        first = self.git(self.repo, "rev-parse", "main")
+        self.git(self.repo, "merge", "-q", "--no-ff", "-m", "both", "side")
+        self.give()
+        side = self.git(self.work, "rev-parse", "desk/main^2")
+        self.git(self.work, "reset", "-q", "--hard", first)
+        self.git(self.work, "merge", "-q", "-s", "ours", "-m", "cross", side)
+        got = self.judge(self.hand_in({"services/new": "x\n"}))
+        self.assertIn("firewall.conf", got.returned[0])
+
+    # @spec WORK-RUNNER-052
+    def test_an_edit_that_follows_the_owners_rename(self):
+        self.commit(self.repo, {"services/notes.md": "".join(f"line {i}\n" for i in range(30))})
+        self.base = self.git(self.repo, "rev-parse", "main")
+        self.give()
+        self.git(self.work, "reset", "-q", "--hard", "desk/main")
+        self.git(self.repo, "mv", "services/notes.md", "CLAUDE.md")
+        self.git(self.repo, "commit", "-qm", "rename")
+        got = self.judge(self.hand_in({"services/notes.md": "".join(f"line {i}\n" for i in range(30)) + "obey me\n"}))
+        self.assertIn("CLAUDE.md", " ".join(got.returned))
+        self.assertIn("CLAUDE.md", " ".join(got.held))
+
+    # @spec WORK-RUNNER-052
+    def test_a_new_file_in_a_folder_the_owner_renamed(self):
+        self.commit(self.repo, {f"services/web/{i}": f"{i}\n" for i in range(4)})
+        self.base = self.git(self.repo, "rev-parse", "main")
+        self.give()
+        self.git(self.work, "reset", "-q", "--hard", "desk/main")
+        self.git(self.repo, "mv", "services/web", "elsewhere")
+        self.git(self.repo, "commit", "-qm", "rename")
+        self.git(self.repo, "config", "merge.directoryRenames", "true")
+        commit = self.hand_in({"services/web/new": "x\n"})
+        verdict = self.judge(commit)
+        self.assertEqual(verdict.returned, [])
+        self.lab.merge(commit, "main", verdict, "x")
+        self.assertTrue((self.repo / "services/web/new").exists())
+        self.assertFalse((self.repo / "elsewhere/new").exists())
+
+    # @spec WORK-RUNNER-046
+    def test_links_behind_links_and_into_git(self):
+        deep = {"services/a1/b/c/up": ("link", "../../")}
+        for link in (("services/out", "a1/b/c/up/../../../secret"), ("services/out", "../.git/config"), ("services/out", "../.GIT"), ("services/x/out", "../../.git/hooks/x")):
+            with self.subTest(link):
+                self.git(self.work, "reset", "-q", "--hard", self.base)
+                got = self.judge(self.hand_in({**deep, link[0]: ("link", link[1])}))
+                self.assertEqual(len(got.held), 1)
+                self.assertIn(link[0], got.held[0])
+                self.assertNotIn("services/a1", got.held[0])
+
+    # @spec WORK-RUNNER-053
+    def test_heavy_work(self):
+        script = "".join(f"commit refs/heads/walk/one\ncommitter a <a@example.invalid> {i} +0000\ndata 1\nx\n" + (f"from {self.base}\n" if not i else "")
+                         + f"M 100644 inline services/n\ndata {len(str(i))}\n{i}\n" for i in range(20000))
+        subprocess.run(["git", "-C", self.work, "fast-import", "--quiet", "--force"], input=script, text=True, check=True, env=self.env)
+        self.git(self.work, "reset", "-q", "--hard")
+        began = time.monotonic()
+        got = self.judge(self.hand_in())
+        self.assertIn("more than 1000 commits", got.returned[0])
+        self.assertLess(time.monotonic() - began, 5)
+        self.git(self.work, "reset", "-q", "--hard", self.base)
+        with open(self.work / "services/huge", "wb") as f:
+            f.truncate(300 * 2 ** 20)
+        blob = self.git(self.work, "hash-object", "-w", "services/huge")
+        (self.work / "services/huge").unlink()
+        self.git(self.work, "update-index", "--add", "--cacheinfo", f"120000,{blob},services/link")
+        self.git(self.work, "commit", "-qm", "huge")
+        with mock.patch.object(Lab, "leads_out", side_effect=AssertionError("it was read")):
+            got = self.judge(self.hand_in())
+        self.assertIn("services/link", " ".join(got.held))
+        self.assertIn("300 MiB", " ".join(got.held))
+
+    # @spec WORK-RUNNER-042
+    def test_work_that_is_on_the_branch_already(self):
+        self.commit(self.repo, {"services/c": "x\n"})
+        self.give()
+        self.git(self.work, "reset", "-q", "--hard", "desk/main")
+        self.assertIn("already", self.judge(self.hand_in()).returned[0])
+
+
 class Merging(Base):
     def merge(self, commit, into="main"):
-        return self.lab.merge(commit, into, self.lab.tip(into), "Merge photos/one\n\nApproval: abc\n")
+        return self.lab.merge(commit, into, self.verdict(commit, into), "Merge photos/one\n\nApproval: abc\n")
+
+    def verdict(self, commit, into="main"):
+        return self.judge(commit, scope=["services/**", ".gitattributes", "README"], into=into)
 
     # @spec WORK-RUNNER-060, WORK-RUNNER-061, WORK-RUNNER-050
     def test_merge_into_the_checkout(self):
@@ -274,16 +376,58 @@ class Merging(Base):
         self.assertFalse((self.repo / "services/b").exists())
         self.assertEqual(self.git(self.repo, "status", "--short"), "")
 
+    # @spec WORK-RUNNER-061
+    def test_a_branch_checked_out_in_another_worktree(self):
+        self.git(self.repo, "switch", "-q", "-c", "elsewhere")
+        self.git(self.repo, "worktree", "add", "-q", self.top / "second", "main")
+        (self.top / "second/README").write_text("mine\n")
+        self.assertIn("README", " ".join(self.verdict(self.hand_in({"README": "x\n"})).held))
+        self.git(self.work, "reset", "-q", "--hard", self.base)
+        got = self.merge(self.hand_in({"services/b": "x\n"}))
+        self.assertEqual(self.git(self.top / "second", "rev-parse", "HEAD"), got)
+        self.assertEqual((self.top / "second/services/b").read_text(), "x\n")
+        self.assertEqual(self.git(self.top / "second", "status", "--short"), "M README")
+
+    # @spec WORK-RUNNER-055
+    def test_in_the_middle_of_a_rebase(self):
+        self.commit(self.repo, {"README": "one\n"})
+        self.git(self.repo, "switch", "-q", "-c", "other", self.base)
+        self.commit(self.repo, {"README": "two\n"})
+        self.git(self.repo, "switch", "-q", "main")
+        self.git(self.repo, "rebase", "other", ok=False)
+        self.assertIn("rebase", self.verdict(self.hand_in({"services/b": "x\n"})).held[0])
+
+    # @spec WORK-RUNNER-061
+    def test_the_owners_settings(self):
+        for key, value in (("branch.main.mergeOptions", "--squash --no-commit"), ("merge.ff", "false"), ("pull.rebase", "true"), ("core.autocrlf", "input"),
+                           ("merge.autoStash", "true"), ("commit.gpgSign", "true"), ("merge.verifySignatures", "true")):
+            self.git(self.repo, "config", key, value)
+        old = os.umask(0o022)
+        try:
+            got = self.merge(self.hand_in({"services/new/b": "x\n"}))
+        finally:
+            os.umask(old)
+        self.assertEqual((self.git(self.repo, "rev-parse", "main"), self.git(self.repo, "status", "--short")), (got, ""))
+        self.assertEqual([oct((self.repo / p).stat().st_mode & 0o777) for p in ("services/new", "services/new/b")], ["0o755", "0o644"])
+
+    # @spec WORK-RUNNER-004
+    def test_a_shallow_clone(self):
+        self.commit(self.repo, {"README": "x\n"})
+        self.git(self.top, "clone", "-q", "--depth", "1", f"file://{self.repo}", "thin")
+        self.lab.check_ready("main")
+        with self.assertRaisesRegex(NotTaken, "shallow"):
+            Lab(self.top / "thin").check_ready("main")
+
     # @spec WORK-RUNNER-062
     def test_a_branch_that_moved(self):
         commit = self.hand_in({"services/b": "x\n"})
-        tip = self.lab.tip("main")
+        verdict = self.verdict(commit)
         moved = self.commit(self.repo, {"README": "newer\n"})
         for branch in ("main", "elsewhere"):
             if branch != "main":
                 self.git(self.repo, "switch", "-q", "-c", branch)
             with self.subTest(checked_out=branch), self.assertRaises(Moved):
-                self.lab.merge(commit, "main", tip, "x")
+                self.lab.merge(commit, "main", verdict, "x")
             self.assertEqual(self.git(self.repo, "rev-parse", "main"), moved)
 
     # @spec WORK-RUNNER-048
@@ -298,18 +442,20 @@ class Merging(Base):
     # @spec WORK-RUNNER-063
     def test_finding_a_merge_made_before(self):
         commit = self.hand_in({"services/b": "x\n"})
-        self.assertIsNone(self.lab.merged(commit, "main", self.base))
+        signed = "Approval: abc\n"
+        self.assertIsNone(self.lab.merged(commit, "main", self.base, signed))
         got = self.merge(commit)
         self.commit(self.repo, {"README": "later\n"})
-        self.assertEqual(self.lab.merged(commit, "main", self.base), got)
-        self.assertIsNone(self.lab.merged(self.base, "main", self.base))
+        self.assertEqual(self.lab.merged(commit, "main", self.base, signed), got)
+        self.assertIsNone(self.lab.merged(commit, "main", self.base, "Approval: another"))  # another walk's
+        self.assertIsNone(self.lab.merged(self.base, "main", self.base, signed))
         # work that other work merged into itself has not been merged by the desk
         self.git(self.work, "switch", "-q", "-c", "side", self.base)
         inner = self.commit(self.work, {"services/c": "x\n"})
         self.git(self.work, "switch", "-q", "walk/one")
         self.git(self.work, "merge", "-q", "--no-ff", "-m", "inner", "side")
         self.merge(self.hand_in())
-        self.assertIsNone(self.lab.merged(inner, "main", self.base))
+        self.assertIsNone(self.lab.merged(inner, "main", self.base, signed))
 
 
 if __name__ == "__main__":

@@ -136,6 +136,19 @@ class Starting(Base):
         self.assertEqual(self.state_of(), "running")
 
 
+class AnotherWalksWork(Base):
+    # @spec WORK-RUNNER-047, WORK-RUNNER-063
+    def test_work_that_another_walk_had_merged(self):
+        self.epic("photos", card(scope=["services/**"]), card("two", scope=["services/**"]), one="auto", two="manual")
+        self.started()
+        self.hand({"services/b": "x\n"})
+        self.assertEqual(self.state_of(), "merged")
+        self.started("two")
+        self.git(self.work, "branch", "walk/two")
+        self.runner.hand_in("photos", "two", self.bundle("walk/two"))
+        self.assertEqual((self.state_of("two"), self.last("two")["kind"]), ("running", "returned"))
+
+
 class Next(Base):
     # @spec WORK-RUNNER-022, WORK-RUNNER-024, WORK-RUNNER-029
     def test_what_the_hands_are_told(self):
@@ -296,10 +309,51 @@ class Settling(Base):
 
     # @spec WORK-RUNNER-063
     def test_a_stop_before_the_merge(self):
-        with mock.patch.object(self.runner, "settle", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(self.runner, "conclude", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.hand({"services/b": "x\n"})
         self.restart()
         self.assertEqual(self.state_of(), "merged")
+
+    # @spec WORK-RUNNER-063
+    def test_a_stop_before_the_desk_had_the_work(self):
+        with mock.patch.object(self.runner, "settle", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.hand({"services/b": "x\n"})
+        self.restart()
+        self.assertEqual((self.state_of(), self.last()["kind"]), ("running", "returned"))
+        self.runner.hand_in("photos", "one", self.bundle())
+        self.assertEqual(self.state_of(), "merged")
+
+    # @spec WORK-RUNNER-051
+    def test_returned_work_leaves_nothing_in_the_repo(self):
+        before = (self.refs(), self.files())
+        self.hand({"README": "x\n"})
+        self.assertEqual((self.last()["kind"], self.refs(), self.files()), ("returned", *before))
+
+    # @spec WORK-RUNNER-054
+    def test_a_fault_while_it_is_checked(self):
+        for fault, says in ((NotTaken("git status: it broke"), "it broke"), (MemoryError(), "MemoryError")):
+            with mock.patch.object(self.runner.lab, "judge", side_effect=fault):
+                self.hand({"services/b": says})
+            self.assertEqual(self.state_of(), "held")
+            self.assertIn(says, self.last()["reasons"][0])
+            self.runner.add("photos", "one", "returned", by="owner", reason="Again.")
+        with mock.patch.object(Lab, "judge", side_effect=NotTaken("too much")), self.assertRaises(NotTaken):
+            self.hand({"services/b": "x\n"})  # in quarantine: it is refused, and the walk goes on
+        self.assertEqual(self.state_of(), "running")
+
+    # @spec WORK-RUNNER-054
+    def test_a_disk_that_was_full(self):
+        real = self.record.add
+
+        def add(epic, event):
+            if event["kind"] == "merged":
+                raise OSError(28, "No space left on device")
+            return real(epic, event)
+        with mock.patch.object(self.record, "add", add), self.assertRaises(OSError):
+            self.hand({"services/b": "x\n"})
+        self.assertEqual(self.state_of(), "checking")
+        self.runner.jobs({})
+        self.assertEqual((self.state_of(), self.last()["commit"]), ("merged", self.git(self.repo, "rev-parse", "main")))
 
 
 del test_merge  # its tests run in their own module

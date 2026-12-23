@@ -1,4 +1,3 @@
-import copy
 import json
 import os
 import re
@@ -119,7 +118,7 @@ class Posts(Base):
     # @spec WORK-RECORD-007
     def test_text(self):
         bad = ("", " \n", "a\u200bb", "a\u202eb", "a\x1b[2Jb", "a\rb", "a\x00", "a\u2028b", "\u3164", "a\ue000", "a\n\n\n\nb",
-               "a\n \n\t\n \nb", "a" + " " * 41 + "b", "a" + " " * 41, " " * 81 + "a", "\t" * 11 + "a", "a\U000e0101", "a\U000e0041")
+               "a\n \n\t\n \nb", "a" + " " * 41 + "b", "a" + " " * 41, " " * 81 + "a", "\t" * 11 + "a", "a\U000e0101", "a\U000e0041", "a\u180bb", "a\u180fb", "a\U0001d159b", "a\U00016fe4b", "a\U0001107fb")
         good = ("a", "a\n\n\nb", " " * 80 + "a", "a" + " " * 40 + "b", "Zoë 王 ✔\ufe0f 👍", "a\tb")
         for text in bad:
             with self.subTest(bad=text):
@@ -144,12 +143,12 @@ class Posts(Base):
     # @spec WORK-RECORD-009
     def test_branches_are_judged_as_git_does(self):
         names = ("main", "a/b", "feature-1.2", "é", "", "-a", "a..b", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "/a", "a/",
-                 "a//b", ".a", "a/.b", "a.lock", "a.lock/b", "a.", "a@{b", "@", "a\x7f", "a\tb", "HEAD", "a@b", "x.locker")
+                 "a//b", ".a", "a/.b", "a.lock", "a.lock/b", "a.", "a@{b", "@", "a\x7f", "a\tb", "HEAD", "a@b", "x.locker", "walk", "walk/one", "walks/one", "walker")
         for i, name in enumerate(names):
             git = subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True).returncode == 0
             with self.subTest(name=name, git=git):
                 doc = json.dumps(post(f"b{i}", walks=[card(merge_into=name)])).encode()
-                if git and name not in ("HEAD", "@"):  # git takes these, and means the commit that is checked out
+                if git and name not in ("HEAD", "@", "walk", "walk/one"):  # the first two mean the commit that is checked out
                     self.record.post(doc, "owner")
                 else:
                     self.refused(lambda: self.record.post(doc, "owner"), "merge_into")
@@ -383,11 +382,13 @@ class Storage(Base):
         self.record.close()
         Record(self.root).close()
 
-    def test_callers_cannot_change_what_is_read(self):
+    def test_it_is_read_again_only_when_it_changed(self):
         self.record.post(self.data, "owner")
-        want = copy.deepcopy(self.record.epic("photo-backup").post)
-        self.record.epic("photo-backup").post["walks"][0]["change"] = "x"
-        self.assertEqual(self.record.epic("photo-backup").post, want)
+        first = self.record.epic("photo-backup")
+        with mock.patch.object(self.record, "read", side_effect=AssertionError):
+            self.assertIs(self.record.epic("photo-backup"), first)
+        self.add("noted", by="owner", text="x")
+        self.assertEqual(len(self.record.epic("photo-backup").events), 2)
 
 
 if __name__ == "__main__":

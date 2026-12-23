@@ -48,11 +48,13 @@ What is only the owner's, approving above all, goes through the page and not thi
 
 ## Waiting
 
-`next` and `wait` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do), and then asked again. A waiting request changes nothing, so one that is cut off is simply asked again.
+`next` and `wait` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do), and then asked again. A waiting request can be cut off and simply asked again: what it may change, a walk that is failed because its approval does not hold or a check that is taken up, would come about the same way without it.
 
 ## Starting and stopping
 
-At its start the desk opens the record as its writer; when another process has it, it ends with the reason. It then takes up any walk in `checking`, since a stop may have cut its check short (Runner). When told to stop it finishes the change it is making and answers no more.
+At its start the desk opens the record as its writer; when another process has it, it ends with the reason. Once it answers, it takes up any walk in `checking`, since a stop may have cut its check short (Runner). When told to stop it finishes the change it is making and answers no more. systemd tells the desk alone, and not the git that may be writing to the owner's checkout for it.
+
+Nothing that an asker does ends the desk. Connections beyond an account's 32 are turned away before anything waits for the desk's lock, and when it runs out of open files it goes on once some are free.
 
 ## Decisions & Alternatives
 

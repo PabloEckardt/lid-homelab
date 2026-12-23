@@ -44,7 +44,7 @@ Each time the hands ask what is `next`, they say which walks have a live session
 | A session of a walk that was stopped, or that the record does not know | `end` it |
 | A session of a walk that is merged or failed and stands still for a minute | `end` it |
 
-Neither side has to remember what it told the other, so either can be restarted at any time.
+Neither side has to remember what it told the other, so either can be restarted at any time, and the hands stop at once when they are told to, whatever they are doing.
 
 ## While it runs
 
@@ -77,15 +77,13 @@ Everything shown after that comes from the agent account. The command says so be
 
 ## Taking work back
 
-For a bundle handed in for a walk that is `running`, the desk, in the lab repo and with the repo's hooks off:
+A bundle handed in for a walk that is `running` is first looked at in *quarantine*. git unpacks it into a folder of its own beside the bundle, from where it can see the lab repo's objects and write none there. It checks every object on the way (`git index-pack --strict`, since older versions of git leave those checks out of a fetch from a bundle). A bundle that is damaged, lacks the branch `walk/<walk>` or does not get through within a minute at any step is refused, and the walk goes on. This happens without the desk's lock, one bundle at a time, so that a heavy one holds up nobody but the next.
 
-1. Fetches the one branch `walk/<walk>` from the bundle to `refs/lid-homelab/in/<epic>/<walk>`, after git has checked every object in the bundle (`git index-pack --strict`, since older versions of git leave those checks out of a fetch from a bundle). Nothing else in the bundle is taken.
-2. Writes `handed-in` with the commit.
-3. Checks it, and merges, returns or holds it.
+The work is then judged, with these outcomes:
 
 **Returned**, because the session can put it right:
 
-- there is no commit beyond where the walk started, or the work does not descend from there;
+- it has no commit that the branch does not have already, does not descend from where the walk started, or has more than 1,000 commits;
 - a file outside the card's scope is changed;
 - it does not merge into the branch as the branch is now. The session is told to `refresh` and merge what that brings.
 
@@ -93,22 +91,25 @@ For a bundle handed in for a walk that is `running`, the desk, in the lab repo a
 
 - the walk's mode is `manual`;
 - it changes a file that tools run or obey when a repo is opened: a path with a part named `.claude`, `.vscode`, `.idea`, `.devcontainer`, `.husky` or `.githooks`, or whose last part is `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.envrc`, `.gitattributes`, `.gitmodules` or `.gitconfig`, whatever the case of its letters;
-- it adds a submodule, or a symbolic link that is absolute or leads out of the repo;
-- the owner's checkout has changes of its own in a file the merge would write.
+- it adds a submodule, or a symbolic link that is absolute, leads out of the repo or into its `.git`, or has a `..` after a name, which may stand for another link;
+- its files come to more than 200 MiB;
+- the owner's checkout has changes of its own in a file the merge would write, or the owner is in the middle of a rebase of the branch.
 
-Every reason that applies is given at once. Work that has both kinds of reason is returned.
+**What is held to the card is both what the commits did and what the merge does.** Each commit of the work is read, so that a file changed and changed back is seen. The merge is then made as a tree, and what that tree changes on the branch is read as well. A history can be built so that no commit of it seems to touch a file that the merge then takes out, and git carries an edit over to a file that the owner has renamed since.
 
-A commit's changes are read over the whole range from where the walk started, commit by commit as well as from end to end, so that a file changed and changed back is seen too.
+Every reason that applies is given at once. Work that has both kinds of reason is returned, and nothing of returned work has reached the lab repo. For the rest, `handed-in` is written, the one branch is fetched to `refs/lid-homelab/in/<epic>/<walk>`, and the work is judged once more where it now is, since the owner may have done something meanwhile.
+
+Work that cannot be judged after that, because git fails, is held with git's reason.
 
 ## Merging
 
-The merge is made without a checkout (`git merge-tree`, `git commit-tree`), as a commit with two parents whose message names the epic, the walk and the approval. When the branch is checked out in the lab repo, the checkout is moved to it with `git merge --ff-only`, which leaves the owner's other changes alone. Otherwise the branch alone is moved, and only if it still stands where the merge was made from.
+The merge is a commit with two parents whose tree is the very one that was judged, and whose message names the epic, the walk and the approval. When the branch is checked out, in the lab repo or in another worktree of it, that checkout is moved to it with `git merge --ff-only`, which leaves the owner's other changes alone. Otherwise the branch alone is moved, and only if it still stands where the merge was made from. The files it writes can be read by every account, as the owner's own can, since services have to read them.
 
-`merged` is then written with the merge commit. When the desk was stopped between the two, it finds the merge by its second parent on the branch and writes the event without merging again.
+`merged` is then written with the merge commit. When the desk was stopped on the way, it goes on from what it finds: a merge on the branch that has the work as its second parent and names this epic, walk and approval is written down and not made again; work it does not have is returned, to be handed in once more; and anything else is judged anew. It does so after it has begun to answer, and again each time the hands ask what is next, so that work that cannot be checked never keeps the desk from starting.
 
-Held work is merged once an `accept` holds for it (Approval). Only the reasons for returning are checked again.
+Held work is merged once an `accept` holds for it (Approval). The reasons for returning it are checked again, and the owner's checkout is never overwritten, accepted or not.
 
-A lab repo that is not there, or a branch it does not have, keeps a walk from starting, and the page says so.
+A lab repo that is not there, is a shallow clone, or does not have the branch keeps a walk from starting, and the page says so.
 
 ## Decisions & Alternatives
 
@@ -116,6 +117,7 @@ A lab repo that is not there, or a branch it does not have, keeps a walk from st
 |---|---|---|---|
 | Who starts sessions | A service of the agent account that asks for work | The desk, through a `sudo` rule; root | Neither the desk nor the owner's account gains a right it can misuse. |
 | Out of scope | Returned | Held for the owner | The session can fix it or ask, and the owner is not asked to judge what was never agreed. |
+| Where work is first unpacked | A folder that is thrown away | The lab repo | git leaves what it has unpacked behind when it refuses a bundle, and a session could fill the owner's disk with refusals. |
 | Files that tools obey | Held | Refused | A walk may be about exactly such a file. |
 | The validation of a card | Run by the session, never by the desk | Run by the desk before merging | It would run what the agent wrote as the owner. |
 | How an answer reaches a session | A command that waits and prints it | Typed into the session's terminal | What is typed can land in a prompt or a menu that happens to be open. |

@@ -2,7 +2,6 @@
 
 Design: docs/intent/work/record/record-design.md
 """
-import copy
 import fcntl
 import hashlib
 import json
@@ -14,7 +13,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-MAX_POST = 256 * 1024
+MAX_POST = 64 * 1024
 MAX_WALKS = 30
 MAX_DRAFTS = 20
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
@@ -37,8 +36,8 @@ class Refused(Exception):
 # ---- Text the owner can see all of ----
 
 # Letters and symbols that show nothing, beside the categories of characters that never do.
-UNSEEN = set("\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5")
-VARIATION = re.compile("[\ufe00-\ufe0d\U000e0100-\U000e01ef]")  # the two left out choose how an emoji looks
+UNSEEN = set("\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\U0001d159\U00016fe4\U0001107f")
+VARIATION = re.compile("[\u180b-\u180f\ufe00-\ufe0d\U000e0100-\U000e01ef]")  # the two left out choose how an emoji looks
 
 
 # @spec WORK-RECORD-007
@@ -144,7 +143,7 @@ def card_problems(card):
         else:
             problems += [f"scope: {str(path)[:60]!r} is not a plain path in the repo; it may end in /**" for path in scope if not is_scope(path)]
     if "merge_into" in card and not is_branch(card["merge_into"]):
-        problems.append("merge_into is not the name of a branch")
+        problems.append("merge_into is not the name of a branch, or is one that walks use themselves")
     return problems
 
 
@@ -158,8 +157,8 @@ def is_scope(path):
 
 
 def is_branch(name):
-    """git check-ref-format's rules for a branch, and text that can be seen."""
-    if not isinstance(name, str) or not name or len(name) > 200 or name in ("@", "HEAD") or text_problem(name):
+    """git check-ref-format's rules for a branch, and text that can be seen; walk/ is where the walks' own branches are."""
+    if not isinstance(name, str) or not name or len(name) > 200 or name in ("@", "HEAD", "walk") or name.startswith("walk/") or text_problem(name):
         return False
     if name[0] == "-" or name[-1] == "." or ".." in name or "@{" in name or re.search(r"[\s~^:?*\[\\\x00-\x20\x7f]", name):
         return False
@@ -279,6 +278,7 @@ class Record:
     # @spec WORK-RECORD-045
     def __init__(self, state, write=True):
         self.folder = Path(state) / "record"
+        self.known = {}  # name: (what its files looked like, the epic read from them)
         self.lock = None
         if write:
             for folder in (self.folder, self.folder / "epics"):
@@ -315,7 +315,7 @@ class Record:
     def post(self, data, by):
         self.writing()
         if len(data) > MAX_POST:
-            raise Refused("a post is at most 256 KiB")
+            raise Refused("a post is at most 64 KiB")
         try:
             post = strict_json(data)
         except (ValueError, RecursionError) as e:
@@ -352,9 +352,22 @@ class Record:
 
     # @spec WORK-RECORD-042, WORK-RECORD-043
     def epic(self, name):
-        """The epic of this name, damaged or not, or None."""
+        """The epic of this name, damaged or not, or None. It is shared by all who ask, and not to be changed."""
         if not is_name(name) or not os.path.lexists(self.path(name)):
+            self.known.pop(name, None) if isinstance(name, str) else None
             return None
+        looks = []
+        for file in ("post.json", "events.jsonl"):
+            try:
+                info = os.stat(self.path(name) / file)
+                looks.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+            except OSError:
+                looks.append(None)
+        if name not in self.known or self.known[name][0] != looks:
+            self.known[name] = (looks, self.read(name))
+        return self.known[name][1]
+
+    def read(self, name):
         try:
             post = strict_json((self.path(name) / "post.json").read_bytes())
             problems = post_problems(post)
@@ -363,7 +376,7 @@ class Record:
             data = (self.path(name) / "events.jsonl").read_bytes()
         except (OSError, ValueError, RecursionError) as e:
             return Epic(name, damaged=f"it cannot be read: {e}")
-        epic = Epic(name, copy.deepcopy(post))
+        epic = Epic(name, post)
         for number, line in enumerate(data.split(b"\n")[:-1], 1):  # what follows the last line end was cut short
             try:
                 event = strict_json(line)

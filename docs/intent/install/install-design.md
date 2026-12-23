@@ -81,7 +81,7 @@ A second run does the same steps. It replaces the programs, LID and the settings
 
 ## Taking it off
 
-`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while the agent account has a process running, by its real or its effective account, and names it, the hands' own service aside and the manager that systemd starts for an account when `sudo` is used, as Fedora does. After the answer it stops those and the desk and looks again; when something runs even then, it starts them and refuses. It also refuses when another filesystem is mounted inside something it would remove, and, with `--with-data`, when the account that goes by the agent account's name is not the one that was made.
+`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while the agent account has a process running, by its real or its effective account, and names it, the hands' own service aside and the manager that systemd starts for an account when `sudo` is used, as Fedora does. After the answer it stops those and the desk and looks again, ten times, for a process that ends and starts anew all the time; when something runs even then, it starts them and refuses. It also refuses when another filesystem is mounted inside something it would remove, and, with `--with-data`, when the account that goes by the agent account's name is not the one that was made.
 
 - **Removed:** the two services, the line for sudo, the settings file, the programs, their link and LID.
 - **Stays:** the agent account and its home, the state and work folders, the config file and the list. It prints them, and says that installing again picks them up.

@@ -169,6 +169,27 @@ class Starting(Base):
         self.hands.turn()
         self.assertIn("ended before it began", self.last()["reason"])
 
+    # @spec WORK-RUNNER-007
+    def test_a_restart_while_a_session_should_begin(self):
+        (self.top / "silent").touch()
+        self.go()
+        self.hands = self.new_hands()
+        with mock.patch.object(hands, "BEGIN", 0.3):
+            self.hands.turn()
+            time.sleep(0.4)
+            self.hands.turn()
+        self.assertEqual(self.state_of(), "failed")
+
+    # @spec WORK-RUNNER-022
+    def test_a_tmux_that_does_not_answer(self):
+        self.go()
+        self.begun()
+        with mock.patch.object(self.hands, "tmux", side_effect=Trouble("tmux did not finish: TimeoutExpired")), self.assertRaises(Trouble):
+            self.hands.turn()
+        self.hands.turn()
+        self.calls(1)
+        self.assertEqual((self.state_of(), list(self.hands.live())), ("running", [KEY]))
+
     def test_a_start_that_goes_wrong(self):
         (self.top / ".claude.json").write_text("{")
         self.epic()

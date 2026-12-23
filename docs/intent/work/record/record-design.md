@@ -34,11 +34,11 @@ A card:
 | `why` | Why it matters |
 | `validate` | What somebody can run or look at to tell that it works |
 | `scope` | A list of one or more paths of the lab repo the walk may change; a path ending in `/**` covers all below it |
-| `merge_into` | The branch the work goes into |
+| `merge_into` | The branch the work goes into; not `walk` or one below `walk/`, where the walks' own branches are |
 
 **Names** are 1 to 50 lower-case letters, digits and hyphens, starting with a letter or digit. They name folders, branches and sessions.
 
-**Text** has to be readable in full by the person approving it. It is refused when it is empty or blank, or when part of it could go unseen: control characters other than line ends and tabs, characters that are invisible or change the direction of writing, more than two blank lines in a row, or more than 40 white-space characters in a row. The one exception to the last is a line's indent, up to 80. A post is at most 256 KiB.
+**Text** has to be readable in full by the person approving it. It is refused when it is empty or blank, or when part of it could go unseen: control characters other than line ends and tabs, characters that are invisible or change the direction of writing, more than two blank lines in a row, or more than 40 white-space characters in a row. The one exception to the last is a line's indent, up to 80. A post is at most 64 KiB.
 
 **Walks that wait** on each other in a circle, on themselves or on a walk that is not in the epic are refused.
 

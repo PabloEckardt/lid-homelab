@@ -480,6 +480,7 @@ class Services(OnAMachine):
             self.assertEqual((self.unit(name, "ActiveState"), self.unit(name, "UnitFileState")), ("active", "enabled"))
             self.assertEqual(pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name, who)
             self.assertIn("NoNewPrivs:\t1", Path(f"/proc/{pid}/status").read_text())
+        self.assertEqual((self.unit("desk", "KillMode"), self.unit("hands", "KillMode")), ("mixed", "process"))  # @spec WORK-DESK-013
         self.assertEqual(mode("/run/lid-homelab"), ("0o755", "alex"))
         # The page answers the owner's account alone, and no port was opened for it.
         fetch = ("import http.client, socket; c = http.client.HTTPConnection('localhost', 8765); c.sock = socket.socket(socket.AF_UNIX); "
@@ -516,7 +517,9 @@ class Services(OnAMachine):
     # @spec INSTALL-062, WORK-DESK-016
     def test_03_a_restart_of_the_hands(self):
         before = as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout
+        began = time.time()
         self.ok(sh("systemctl", "restart", "lid-homelab-hands", "lid-homelab-desk"))
+        self.assertLess(time.time() - began, 5)
         time.sleep(3)
         self.assertEqual(as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout, before)
         self.ok(self.install("--yes"))
@@ -549,6 +552,8 @@ class Services(OnAMachine):
         script = f"cd {folder} && mkdir services && echo x > services/b && git add -A && git commit -qm work && {PROGRAM} walk hand-in"
         self.assertIn("merged as", self.ok(agent(script)))
         self.assertEqual((LAB / "services/b").read_text(), "x\n")
+        self.assertEqual([mode(LAB / p)[0] for p in ("services", "services/b")], ["0o755", "0o644"])  # @spec WORK-RUNNER-061
+        self.assertEqual([p for p in STATE.rglob("*") if os.lstat(p).st_mode & 0o077 and p.name != "approval.pub"], [])  # @spec WORK-RECORD-040
         self.assertEqual(os.stat(LAB / "services/b").st_uid, pwd.getpwnam("alex").pw_uid)
 
     # @spec INSTALL-064
@@ -566,7 +571,14 @@ class Services(OnAMachine):
         started[0].wait()
         self.assertEqual(code, 1, out)
         self.assertIn("running (sleep)", out)
-        self.assertEqual([(self.unit(n, "ActiveState"), self.unit(n, "UnitFileState")) for n in ("desk", "hands")], [("active", "enabled")] * 2)
+        again = subprocess.Popen([sys.executable, "-c", "import os, time\nend = time.time() + 20\nwhile time.time() < end:\n    if os.fork(): os._exit(0)\n    time.sleep(0.05)"],
+                                 user="lidagent")  # one that is never the same process for long
+        again.wait()
+        r = sh(PROGRAM, "uninstall", "--yes")
+        self.until(lambda: sh("pgrep", "-u", "lidagent", "-f", "os.fork").returncode, "it runs on", 45)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual([(self.unit(n, "ActiveState"), self.unit(n, "UnitFileState")) for n in ("desk", "hands")], [("active", "enabled")] * 2,
+                         sh("journalctl", "-u", "lid-homelab-hands", "-n", "30", "--no-pager").stdout)
 
     # @spec INSTALL-065
     def test_08_a_service_that_fails(self):

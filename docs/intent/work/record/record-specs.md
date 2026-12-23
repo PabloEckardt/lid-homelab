@@ -12,10 +12,10 @@ Design: `record-design.md`. Code: `lid_homelab/record.py`. Tests: `tests/test_re
 - [x] **WORK-RECORD-006**: If a card waits on itself, on a name that is no card of the post, on one name twice, or in a circle, then the record shall refuse the post and name the card.
 - [x] **WORK-RECORD-007**: If a text of a post, a question, an answer, a reason or a note is blank or holds something that the design's rule on text refuses, then the record shall refuse it and name the place.
 - [x] **WORK-RECORD-008**: If a scope is empty or one of its paths is absolute, holds an empty, `.` or `..` part, or holds `**` anywhere but as its whole last part, then the record shall refuse the post and name the path's card.
-- [x] **WORK-RECORD-009**: If `merge_into` is not a branch name git accepts, then the record shall refuse the post.
+- [x] **WORK-RECORD-009**: If `merge_into` is not a branch name git accepts, or is `walk` or begins with `walk/`, then the record shall refuse the post.
 - [x] **WORK-RECORD-010**: When a post that is a JSON object has several problems, the record shall report all of them together.
 - [x] **WORK-RECORD-011**: If an epic of the post's name exists, in any state or damaged, then the record shall refuse the post and change nothing.
-- [x] **WORK-RECORD-012**: If a post is larger than 256 KiB, is not valid JSON or names a key twice in one object, then the record shall refuse it.
+- [x] **WORK-RECORD-012**: If a post is larger than 64 KiB, is not valid JSON or names a key twice in one object, then the record shall refuse it.
 - [x] **WORK-RECORD-013**: If the agent account posts while 20 epics it posted have no approved walk and are neither closed nor trashed, then the record shall refuse the post; an owner's post shall not be refused for this.
 
 ## Events and states

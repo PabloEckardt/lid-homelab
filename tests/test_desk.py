@@ -179,7 +179,7 @@ class Agent(Base):
             if self.desk.runner.told:
                 break
             time.sleep(0.01)
-        self.assertEqual((self.desk.runner.told, self.desk.runner.waiting), ({("photos", "one"): 4}, {("photos", "one"): 0}))
+        self.assertEqual((self.desk.runner.told, self.desk.runner.waiting), ({("photos", "one"): 4}, {}))
 
     # @spec WORK-DESK-009
     def test_nothing_yet(self):
@@ -197,6 +197,52 @@ class Agent(Base):
             with self.assertRaises(Refusal) as e:
                 self.ask("show", epic=None)
         self.assertNotIn("secret", str(e.exception))
+        log.assert_called_once()
+        self.ask("show", epic=None)
+
+    # @spec WORK-DESK-007, WORK-DESK-017
+    def test_a_flood_of_connections(self):
+        """While the lock is held, as by a long change, more connections than the desk may have files open."""
+        import resource
+        limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, limits)
+        socks = []
+        with self.desk.changed, mock.patch("builtins.print"):
+            resource.setrlimit(resource.RLIMIT_NOFILE, (len(os.listdir("/proc/self/fd")) + 60, limits[1]))
+            for _ in range(200):
+                try:
+                    s = socket.socket(socket.AF_UNIX)
+                    s.settimeout(1)
+                    socks.append(s)
+                    s.connect(self.path)
+                except OSError:
+                    break
+            time.sleep(0.5)
+        for s in socks:
+            s.close()
+        resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+        self.assertTrue(self.thread.is_alive())
+        for _ in range(200):
+            if not self.desk.open[ME]:
+                break
+            time.sleep(0.02)
+        self.ask("show", epic=None)
+
+    # @spec WORK-DESK-007
+    def test_refused_waits_leave_nothing(self):
+        for i in range(50):
+            self.refused("wait", epic=f"none-{i}", walk="one")
+        self.assertEqual((self.desk.runner.waiting, self.desk.runner.told), ({}, {}))
+
+    def test_an_answer_longer_than_a_request_may_be(self):
+        for i in range(20):
+            self.ask("post", post=json.dumps(post(f"e{i}", request="a" * 60000)))
+        self.assertEqual(len(self.ask("show", epic=None)["epics"]), 20)
+
+    # @spec WORK-DESK-018
+    def test_a_start_that_finds_trouble(self):
+        with mock.patch.object(self.desk.runner, "take_up", side_effect=OSError("disk full")), mock.patch("traceback.print_exc") as log:
+            self.desk.take_up()
         log.assert_called_once()
         self.ask("show", epic=None)
 

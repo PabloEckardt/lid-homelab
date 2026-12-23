@@ -17,8 +17,10 @@ The owner's account and the agent account share a machine and nothing else. Ever
 
 - **One program of the owner's writes the record.** The *desk*, a service that runs as the owner, holds the record, serves the page and merges finished work. An agent asks it for things over a local socket, where the system itself tells the desk which account is asking. What an agent may ask for is a short list, and none of it approves, starts or merges.
 - **Work crosses the line as data.** A session never works in the owner's repo. The desk gives it the branch as a git bundle, a file of commits. The session works in a clone of its own and hands its commits back as another bundle. Git runs programs named in a repo's own settings, so the desk never runs git in a folder an agent can write.
-- **The desk believes git and not the agent.** That a walk is finished, what it changed and what it started from are read from the bundle.
+- **The desk believes git and not the agent.** What a walk changed is read from the bundle, and what it would do to the branch from a merge the desk makes itself. The commit it says it started from has to be on the branch.
 - **Nothing the agent wrote runs as the owner on its own.** Some files in a repo are run or obeyed by the owner's tools as soon as the repo is opened: Claude Code's settings and hooks, an editor's tasks, git's own attributes. A walk that touches one is held for the owner to look at before it is merged (Runner).
+
+The desk takes everything that comes from the agent account for hostile: requests, bundles, file names and histories. The high-level design says that the package is no sandbox, and that is about the other side: what a session can do under its own account, such as use the network and the machine's time.
 
 Because of this there is no program that watches an agent's every command. What an agent does in its own folders stays there until the desk takes it, and the desk takes only the work of a walk that was approved and is running.
 

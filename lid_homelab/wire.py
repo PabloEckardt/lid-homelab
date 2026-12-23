@@ -8,6 +8,7 @@ import time
 
 SOCKET = "/run/lid-homelab/desk.sock"
 MAX_LINE = 1024 * 1024
+MAX_ANSWER = 256 * 1024 * 1024
 MAX_BUNDLE = 512 * 1024 * 1024
 PIECE = 256 * 1024
 
@@ -36,18 +37,18 @@ def receive(conn, size, until):
         raise Broken(str(e) or type(e).__name__) from None
 
 
-def read_line(conn, limit):
+def read_line(conn, limit, most=MAX_LINE):
     """(the line's JSON object, what came after the line) within limit seconds."""
-    data, until = b"", time.monotonic() + limit
-    while b"\n" not in data:
-        if len(data) > MAX_LINE:
+    data, piece, until = bytearray(), b"", time.monotonic() + limit
+    while b"\n" not in piece:
+        if len(data) > most:
             raise Broken("the line is too long")
         piece = receive(conn, PIECE, until)
         if not piece:
             raise Broken("it broke off")
         data += piece
-    line, _, rest = data.partition(b"\n")
-    if len(line) > MAX_LINE:
+    line, _, rest = bytes(data).partition(b"\n")
+    if len(line) > most:
         raise Broken("the line is too long")
     try:
         doc = json.loads(line)
@@ -101,7 +102,7 @@ def ask(verb, bundle=None, into=None, path=SOCKET, **more):
         except Broken as e:
             cut = e  # a refusal may come before all is sent
         try:
-            doc, rest = read_line(conn, 900)
+            doc, rest = read_line(conn, 900, MAX_ANSWER)
         except Broken as e:
             raise cut or e from None
         if "ok" not in doc:
