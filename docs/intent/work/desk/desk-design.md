@@ -33,7 +33,7 @@ The account at the other end is read from the socket (`SO_PEERCRED`), never from
 | `post` | yes | yes | Posts an epic, a draft |
 | `show` | yes | yes | Gives the epics, or one, with their states and events |
 | `next` | yes | no | Waits for something the hands have to do, and gives it (Runner) |
-| `take` | yes | no | Gives the card and the branch of a walk that is approved or running (Runner) |
+| `take` | yes | no | Gives the card and the branch of a walk that is ready or running (Runner) |
 | `started`, `failed` | yes | no | Says that a session began, or that a walk cannot go on |
 | `ask` | yes | no | Asks the owner a question |
 | `hand-in` | yes | no | Hands in a walk's finished work |

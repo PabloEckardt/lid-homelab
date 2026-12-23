@@ -1,9 +1,10 @@
-"""lid-homelab <config|install|uninstall>, started by bin/lid-homelab"""
+"""lid-homelab <command>, started by bin/lid-homelab"""
 import argparse
 import json
 import sys
 
-from . import config, install
+from . import config, desk, hands, install, wire
+from .record import Refused
 
 
 # @spec CONFIG-030, CONFIG-031, CONFIG-032, CONFIG-033
@@ -39,6 +40,48 @@ def machine_command(act):
     return command
 
 
+def work_command(act):
+    """A command that needs the config; what it returns is printed."""
+    def command(args):
+        try:
+            said = act(config.load(), args)
+        except config.Invalid as e:
+            problems = e.problems
+        except Refused as e:
+            problems = e.problems
+        except wire.Refusal as e:
+            problems = e.reasons
+        except (wire.Broken, hands.Trouble) as e:
+            problems = [str(e)]
+        else:
+            if said is not None:
+                print(said)
+            return 0
+        for problem in problems:
+            print(f"{args.command}: {problem}", file=sys.stderr)
+        return 1
+    return command
+
+
+def walk(cfg, args):
+    session = hands.Session(cfg["paths.work"])
+    if args.verb in ("ask", "fail"):
+        if not args.text:
+            raise hands.Trouble(f"say what: lid-homelab walk {args.verb} <text>")
+        return (session.question if args.verb == "ask" else session.fail)(" ".join(args.text))
+    if args.text:
+        raise hands.Trouble(f"{args.verb} takes nothing more")
+    return getattr(session, args.verb.replace("-", "_"))()
+
+
+def post(cfg, args):
+    try:
+        text = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+    except (OSError, ValueError) as e:
+        raise hands.Trouble(f"{args.file} cannot be read: {e}") from None
+    return f"{wire.ask('post', post=text)['epic']} is posted. It is a draft: nothing starts until the owner approves it on the page."
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lid-homelab")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -55,6 +98,19 @@ def main(argv=None):
     off.set_defaults(run=machine_command(install.uninstall))
     for command in (add, off):
         command.add_argument("--yes", action="store_true", help="do not ask before starting")
+    asks = commands.add_parser("post", help="post an epic, a draft for the owner to approve")
+    asks.add_argument("file", help="the post, as JSON; - reads it from standard input")
+    asks.set_defaults(run=work_command(post))
+    says = commands.add_parser("walk", help="what an agent's session says about its walk; run in the walk's folder")
+    says.add_argument("verb", choices=("card", "ask", "hand-in", "wait", "refresh", "fail"))
+    says.add_argument("text", nargs="*")
+    says.set_defaults(run=work_command(walk))
+    look = commands.add_parser("attach", help="look at an agent's session, and type in it")
+    look.add_argument("epic")
+    look.add_argument("walk")
+    look.set_defaults(run=work_command(lambda cfg, args: hands.attach(cfg, args.epic, args.walk)))
+    for name, service in (("desk", desk), ("hands", hands)):
+        commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(lambda cfg, args, s=service: s.main(cfg)))
     args = parser.parse_args(argv)
     return args.run(args)
 

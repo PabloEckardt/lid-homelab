@@ -21,14 +21,16 @@ The desk offers a walk to the hands when it is ready (Record), its approval hold
 The hands then:
 
 1. `take` the walk: its card, its epic's request, its mode, and a bundle of the branch it goes into.
-2. Make `<paths.work>/<epic>/<walk>/`, a clone of the bundle with the branch `walk/<walk>` checked out. A folder that is there from an earlier try is moved aside to `<walk>.<n>` and never reused.
+2. Make `<paths.work>/<epic>/<walk>/`, a clone of the bundle with the branch `walk/<walk>` checked out, and beside it `<walk>.json`, which holds what `take` gave and the session's ID. What is there from an earlier try is moved aside to `<walk>.<n>` and never reused.
 3. Mark the folder as trusted in the agent account's `~/.claude.json`, the way Claude Code documents, so that no question about it waits at the start.
-4. Start a tmux session named `<epic>/<walk>` with `/` written as `_`, on a tmux server of the hands' own, running Claude Code in that folder with in permission mode `auto`, with a session ID the hands chose and a prompt that names the skill for walks, the card and the mode.
-5. Report `started` with the session ID and the commit it starts from. The desk refuses a commit that is not on the branch.
+4. Report `started` with the session ID and the commit it starts from. The desk refuses a commit that is not on the branch.
+5. Start a tmux session named `<epic>_<walk>`, on a tmux server of the hands' own whose socket is `<paths.work>/.tmux`, running Claude Code in that folder with in permission mode `auto`, with a session ID the hands chose and a prompt that names the skill for walks, the card and the mode.
+
+A stop of the hands between the last two leaves a walk that is running with no session. It is brought back like any other, and starts from the beginning when Claude Code has no transcript of it.
 
 A `manual` walk starts the same way. Its prompt tells the session to begin by waiting for the owner, who attends.
 
-A session that shows no sign of having begun within 60 seconds is ended, and the walk is `failed` with what its screen showed.
+A session has begun once Claude Code has written a transcript under its ID. One that has not within 60 seconds is ended, and the walk is `failed` with what its screen showed.
 
 ## What the hands are told to do
 
@@ -50,12 +52,14 @@ A session speaks to the desk through one command, `lid-homelab walk`:
 
 | Command | Does |
 |---|---|
+| `card` | Prints the walk's card, its epic's request and its mode |
 | `ask <question>` | Asks the owner, then waits for the answer and prints it |
 | `hand-in` | Bundles the branch's commits, hands them in, then waits for what became of them and prints it |
 | `wait` | Takes up a wait that was cut off |
+| `refresh` | Fetches the branch as it is now, for the session to merge |
 | `fail <reason>` | Gives the walk up |
 
-It finds its walk from the folder it is run in.
+It finds its walk from the folder it is run in. `hand-in` refuses while the folder has changes that are not committed.
 
 **When a session ends before its walk does**, as after a restart of the machine, the hands bring it back with the same session ID, and tell it to run `lid-homelab walk wait` if it was waiting, or to go on. A walk whose session ends 3 times within an hour is `failed`.
 
@@ -67,7 +71,7 @@ It finds its walk from the folder it is run in.
 
 ## Reaching a session
 
-The page gives the owner a command to copy: `lid-homelab attach <epic> <walk>`. It runs `sudo -u <agent> -H tmux … attach` for that session. `sudo` asks for the owner's password before the agent's program starts and gives that program a terminal of its own, so that it cannot type into the owner's. `attach` refuses when sudo's `use_pty` is off.
+The page gives the owner a command to copy: `lid-homelab attach <epic> <walk>`. It runs `sudo -u <agent> -H tmux … attach` for that session. `sudo` asks for the owner's password before the agent's program starts and gives that program a terminal of its own, so that it cannot type into the owner's. The installer sees to that with a setting of sudo's for commands run as the agent account (Install).
 
 Everything shown after that comes from the agent account. The command says so before it attaches, with the reminder never to type a password there.
 
@@ -83,7 +87,7 @@ For a bundle handed in for a walk that is `running`, the desk, in the lab repo a
 
 - there is no commit beyond where the walk started, or the work does not descend from there;
 - a file outside the card's scope is changed;
-- it does not merge into the branch as the branch is now. The session is told to `take` the branch anew and merge it.
+- it does not merge into the branch as the branch is now. The session is told to `refresh` and merge what that brings.
 
 **Held**, because the owner should look:
 
@@ -123,7 +127,7 @@ A lab repo that is not there, or a branch it does not have, keeps a walk from st
 - What may be asked for (`desk` § Who may ask for what), approvals (`approval` § When an approval holds; WORK-APPROVAL-030, WORK-APPROVAL-032).
 - `git merge-tree --write-tree`, in git 2.38 and later (https://git-scm.com/docs/git-merge-tree).
 - Claude Code's `--session-id`, `--resume`, `--permission-mode auto` and `hasTrustDialogAccepted` (https://code.claude.com/docs/en/cli-reference, https://code.claude.com/docs/en/permissions).
-- `sudo` runs a command in a terminal of its own when `use_pty` is on, the default on every supported system.
+- `sudo` gives a command that runs as the agent account a terminal of its own (`install` § What it does; INSTALL-061).
 
 ## References
 
