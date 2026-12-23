@@ -2,6 +2,7 @@
 
 What it looks for is written here in pieces, so that this file passes the scan itself."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ class Repo(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
-        self.repo = self.base / "repo"
+        self.repo = self.base / "re po"
         self.home = self.base / "h"
         self.repo.mkdir()
         self.home.mkdir()
@@ -102,24 +103,25 @@ class Finds(Repo):
     def test_mac(self):
         pairs = ("3c", "22", "fb", "0a", "1b", "2c")
         self.check("mac", [C.join(pairs), "-".join(pairs).upper(), "mac:" + C.join(pairs), C.join(pairs) + ": associated",
-                            "mac-" + "-".join(pairs), C.join(pairs + ("01", "02"))],
+                            "mac-" + "-".join(pairs), C.join(pairs + ("01", "02")),
+                            "MAC=" + C.join(("ff",) * 6 + pairs + ("08", "00")), C.join(("00",) * 6 + pairs + ("01",) * 3)],
                    ["00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "00:00:5e:00:53:01", "00-00-5E-00-53-AF",
-                    C.join(pairs * 3)])
+                    C.join((pairs * 3)[:16])])
 
     # @spec PRIVACY-004
     def test_email(self):
         self.check("email", ["sam" + AT + "gmail.com", "s.k+x" + AT + "mail.sam-k.org", "<sam" + AT + "proton.me>",
-                             "sam" + AT + "müller.de", "sam" + AT + "firma.xn--p1ai", MAIL + "-old"],
+                             "sam" + AT + "müller.de", "sam" + AT + "firma.xn--p1ai", MAIL + "-old", MAIL + ".1", MAIL + ".7z", MAIL.replace(AT, "%40")],
                    ["alex@example.com", "a@mail.example.org", "a@b.example", "a@b.test", "a@b.invalid",
                     "alex@users.noreply.github.com", "git@github.com", "noreply@anthropic.com", "backup@home.service",
-                    "tick@home.timer", "pkg@1.2.3", "actions/checkout@v7.0.1"])
+                    "tick@home.timer", "pkg@1.2.3", "actions/checkout@v7.0.1", "alex%40example.com"])
 
     # @spec PRIVACY-005
     def test_home(self):
         self.check("home", [S + "home/sam", S + "Users/sam/x", "box:" + S + "home/sam.k/x", "C:\\Users" + "\\sam\\x",
                             "'" + S + "home/alexander'", S + "home/alexé/x", S + "home/élodie", S + "home//sam", S + "var/home/sam",
                             S + "mnt/disk/home/sam", "$ROOT" + S + "home/sam", "C:\\Users" + "\\Élodie", "c:\\users" + "\\sam",
-                            "file://" + S + "home/sam"],
+                            "file://" + S + "home/sam", '"' + "\\/home" + '\\/sam\\/x"', "s/" + "\\/home" + "\\/sam//"],
                    ["/home/alex", "/home/alex/lab", "/Users/alex.", "/home/lidagent/x", "/home/<you>", "/home/$USER", "/home",
                     "https://example.com/home/page", "src/pages/home/view.js"])
 
@@ -221,6 +223,29 @@ class NamesAndExceptions(Repo):
         self.assertEqual(self.kinds(LAN + "4"), ["ipv4"])
         self.write(".privacy-allow", f"host: {LAN} -- wrong kind\n")
         self.assertEqual(self.kinds(LAN), ["ipv4"])
+
+    # @spec PRIVACY-022
+    def test_exceptions_for_a_push_are_the_committed_ones(self):
+        self.write("a.txt", LAN)
+        self.commit()
+        old = self.git("rev-parse", "HEAD").stdout.strip()
+        line = f"refs/heads/x {old} refs/heads/x {ZERO}\n"
+        self.write(".privacy-allow", f"ipv4: {LAN} -- the example\n")
+        self.assertEqual(self.scan("--staged").returncode, 0)
+        self.assertEqual(self.scan("--push", stdin=line).returncode, 1)
+        self.assertEqual(self.scan("--history").returncode, 1)
+        self.commit()
+        self.git("switch", "-q", "--orphan", "pages")
+        self.commit()
+        self.assertEqual(self.scan("--push", stdin=line).returncode, 0)
+        self.assertEqual(self.scan("--history").returncode, 0)
+
+    # @spec PRIVACY-022, PRIVACY-035
+    def test_exceptions_that_cannot_be_read(self):
+        self.write(".privacy-allow", f"ipv4: {LAN} -- the example\n")
+        blob = self.git("rev-parse", ":.privacy-allow").stdout.strip()
+        (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.assertEqual(self.scan("--staged").returncode, 2)
 
     # @spec PRIVACY-023
     def test_binary_exception_is_for_one_version(self):
@@ -416,6 +441,7 @@ class Modes(Repo):
         self.names("zorblax\n")
         for line, code in ((f"{ref} {clean} {ref} {ZERO}\n", 0), (f"{ref} {bad} {ref} {ZERO}\n", 1), ("", 0),
                            (f"(delete) {ZERO} {ref} {bad}\n", 0), (f"refs/tags/t {tag} refs/tags/t {ZERO}\n", 1),
+                           (f"{ref} {clean} {ref} {ZERO}\n{ref} {bad} {ref} {ZERO}\n", 1),
                            (f"{ref} {clean} refs/heads/zorblax {ZERO}\n", 1), ("nonsense\n", 2),
                            (f"{ref} {'1' * 40} {ref} {ZERO}\n", 2)):
             with self.subTest(line):
@@ -442,6 +468,8 @@ class Modes(Repo):
         self.commit("two")
         self.git("clone", "-q", "--depth", "1", "file://" + str(self.repo), str(self.base / "shallow"))
         self.assertEqual(self.scan("--history", cwd=self.base / "shallow").returncode, 2)
+        tip = self.git("rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(self.scan("--push", cwd=self.base / "shallow", stdin=f"main {tip} main {ZERO}\n").returncode, 2)
         self.assertEqual(self.scan("--history").returncode, 0)
         grafts = self.repo / ".git/info/grafts"
         grafts.parent.mkdir(exist_ok=True)
@@ -460,6 +488,43 @@ class Modes(Repo):
         self.assertEqual(self.scan("--staged", env={"PATH": "/nonexistent"}).returncode, 2)
         (self.repo / ".git/index").write_bytes(b"not an index")
         self.assertEqual(self.scan("--staged").returncode, 2)
+
+    # @spec PRIVACY-035
+    def test_an_error_of_its_own(self):
+        fake = self.base / "bin" / "git"
+        fake.parent.mkdir()
+        real = shutil.which("git")
+        fake.write_text(f'#!/bin/sh\n[ "$1" = diff-index ] && {{ printf ":bad {LAN}"; exit 0; }}\nexec "{real}" "$@"\n')
+        fake.chmod(0o755)
+        self.write("a.txt", "clean")
+        r = self.scan("--staged", env={"PATH": f"{fake.parent}:{os.environ['PATH']}"})
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn(LAN, r.stdout + r.stderr)
+
+    # @spec PRIVACY-033
+    def test_signatures_and_a_tags_own_name(self):
+        self.names("zorblax\n")
+        self.commit()
+        c = self.git("rev-parse", "HEAD").stdout.strip()
+        t = self.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        who = "Alex <alex@example.com> 1700000000 +0000"
+        begin, end = "-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"
+        heads = f"tree {t}\nparent {c}\nauthor {who}\ncommitter {who}\n"
+        tag = f"object {c}\ntype commit\ntag %s\ntagger {who}\n\nx\n%s"
+        cases = [  # the lone name between slashes and pluses is what a signature's random letters can look like
+            ("commit", f"{heads}gpgsig {begin}\n \n ab/zorblax+cd\n =ab12\n {end}\n\nx\n", 0),
+            ("commit", f"{heads}gpgsig {begin}\n Comment: zorblax\n \n abcd\n {end}\n\nx\n", 1),
+            ("commit", f"{heads}\nx\n{begin}\nzorblax\n", 1),
+            ("commit", f"{heads}\nx\n{begin}\nabcd\n{end}\nzorblax\n", 1),
+            ("tag", tag % ("v1", f"{begin}\n\nab/zorblax+cd\n{end}\n"), 0),
+            ("tag", tag % ("v1", f"{begin}\nVersion: zorblax 1\n\nabcd\n{end}\n"), 1),
+            ("tag", tag % ("zorblax", ""), 1),
+        ]
+        for kind, raw, code in cases:
+            with self.subTest(raw):
+                made = self.git("hash-object", "-t", kind, "-w", "--stdin", input=raw).stdout.strip()
+                self.git("update-ref", "refs/tags/made", made)
+                self.assertEqual(self.scan("--history").returncode, code)
 
     # @spec PRIVACY-033
     def test_history_of_an_empty_repo(self):
@@ -558,6 +623,17 @@ class WhereItRuns(Repo):
         self.git("tag", "-a", "t", "-m", LAN, "HEAD~1")
         self.refused("push", "-q", "origin", "t")
         self.assertEqual(self.git("ls-remote", str(remote)).stdout.count("refs/"), 1)
+
+    # @spec PRIVACY-055
+    def test_the_installed_copy_decides(self):
+        self.assertEqual(self.install().returncode, 0)
+        self.write("a.txt", "clean")
+        self.assertNotIn("install-hooks", self.git("commit", "-qm", "x").stderr)
+        self.write("tools/privacy-scan", "raise SystemExit(0)\n")
+        self.write("a.txt", LAN)
+        r = self.git("commit", "-qm", "x", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("tools/install-hooks", r.stderr)
 
     # @spec PRIVACY-053
     def test_install_again_and_from_a_second_tree(self):

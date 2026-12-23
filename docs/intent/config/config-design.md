@@ -48,7 +48,7 @@ What `load()` returns is worth something only in a process that the owner or roo
 
 ## Command
 
-`lid-homelab config <check|show> [--file <path>]`, where `lid-homelab` is the program `bin/lid-homelab`. It starts Python in isolated mode and loads the package from the folder it lies in itself, so that a file planted in the folder where it is run is never loaded. There is no other way in: the package cannot be run with `python3 -m`.
+`lid-homelab config <check|show> [--file <path>]`, where `lid-homelab` is the program `bin/lid-homelab`. It starts Python in isolated mode and loads the package from the folder it lies in itself, so that a file planted in the folder where it is run is never loaded. It has to be run directly: given to a Python that is not isolated, as in `python3 bin/lid-homelab`, it stops before it loads the package, and no module of the package runs a command under `python3 -m`. It uses `/usr/bin/python3`, the one Python a session cannot swap, and says so when that is older than 3.11.
 
 - `check` prints `ok`, or one problem to a line.
 - `show` prints every key with its value and whether the file set it or it is the default, which answers "why is it using that folder?".

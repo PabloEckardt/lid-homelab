@@ -8,7 +8,7 @@ It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): eve
 
 ## Working on it
 
-You need Python 3.11 or later and git. There is nothing to install.
+You need git and Python 3.11 or later. The `lid-homelab` command itself always uses `/usr/bin/python3`, which is new enough on Debian 12 and later and on Fedora, and too old on a Mac. There is nothing to install.
 
 ```sh
 python3 tools/install-hooks                               # once per clone: scan commits and pushes

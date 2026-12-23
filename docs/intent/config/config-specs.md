@@ -31,6 +31,7 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/cli.py`,
 - [x] **CONFIG-031**: When `config check` or `config show` is run on a file that is refused or cannot be read, the command shall print each problem on its own line to standard error and exit with status 1.
 - [x] **CONFIG-032**: When `config show` is run on a valid file, the command shall print every key with its value and whether the file set it or it is the default.
 - [x] **CONFIG-033**: Where `--file` names a file, the `config` command shall judge that file's contents and size by the same rules as the system file, and shall not judge its owner, its mode or its folder.
-- [x] **CONFIG-035**: When `bin/lid-homelab` is run, it shall load no Python file from the current folder and none that an environment variable points to.
-- [x] **CONFIG-036**: If `lid_homelab` is run as a Python module, then it shall not start.
+- [x] **CONFIG-035**: When `bin/lid-homelab` is run directly, it shall load no Python file from the current folder and none that an environment variable points to.
+- [x] **CONFIG-036**: If a module of `lid_homelab` is run with `python3 -m`, then it shall run no command.
+- [ ] **CONFIG-037**: If `bin/lid-homelab` is started by a Python that is not in isolated mode or is older than 3.11, then it shall load nothing of the package, say what is wrong and exit with status 1.
 - [x] **CONFIG-034**: The example file `config.example.toml` shall be valid and shall hold every key in the design's key table.

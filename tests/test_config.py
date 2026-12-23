@@ -308,11 +308,22 @@ class Command(unittest.TestCase):
 
     # @spec CONFIG-036
     def test_not_run_as_a_module(self):
-        for name in ("lid_homelab", "lid_homelab.cli"):
+        for name in ("lid_homelab", "lid_homelab.cli", "lid_homelab.config"):
             r = subprocess.run([sys.executable, "-m", name, "config", "check", "--file", str(ROOT / "config.example.toml")],
                                cwd=ROOT, capture_output=True, text=True)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertNotIn("ok", r.stdout)
+            self.assertEqual(r.stdout, "")
+
+    # @spec CONFIG-037
+    def test_needs_an_isolated_and_recent_python(self):
+        program = ROOT / "bin" / "lid-homelab"
+        check = ["config", "check", "--file", str(ROOT / "config.example.toml")]
+        r = subprocess.run([sys.executable, str(program), *check], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("directly", r.stderr)
+        old = f"import sys; sys.version_info = (3, 9, 6); sys.argv = ['x']; exec(open({str(program)!r}).read())"
+        r = subprocess.run([sys.executable, "-I", "-c", old], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("3.11", r.stderr)
 
     def test_wrong_use(self):
         self.assertEqual(run("config", "mend")[0], 2)
