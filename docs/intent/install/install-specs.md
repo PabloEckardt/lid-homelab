@@ -67,3 +67,4 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-066**: When the lab folder is not there, or is empty and root's, and every folder above it is there, belongs to root and can be written by root alone, the installer shall make it an empty folder that belongs to the owner; it shall change no other lab folder.
 - [x] **INSTALL-067**: Where `--with-data` is given, `uninstall` shall remove a lab folder that is empty, and no other.
 - [x] **INSTALL-068**: When it finishes and the lab folder holds nothing, the installer shall tell the owner the command that starts the first-run interview.
+- [x] **INSTALL-069**: When it finishes and the root helper has no copy of the owner's key, the installer shall name the command that gives it one.

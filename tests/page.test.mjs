@@ -78,3 +78,15 @@ test("the same change of a branch that moved is no news, another one is", () => 
   for (const other of [{ files: ["b"] }, { count: 2 }, { text: "+y" }, { reasons: [] }]) assert.notEqual(V.effect(one), V.effect({ ...one, ...other }));
   assert.notEqual(V.effect({ ...one, cut: true }), V.effect({ ...one, cut: true, tree: "4" }));
 });
+
+// @spec APPLY-011, APPLY-028, APPLY-048
+test("what stands in the way of applying and undoing is said", () => {
+  const shown = { problem: null, later: null, above: null, package: "p" }, read = new Set(["p"]);
+  assert.equal(V.applyProblem(shown, read), "");
+  assert.match(V.applyProblem(shown, new Set()), /Read all/);
+  assert.match(V.applyProblem({ ...shown, later: "a/b" }, read), /a\/b was merged later/);
+  assert.equal(V.applyProblem({ ...shown, problem: "sudo lid-homelab trust" }, read), "sudo lid-homelab trust");
+  assert.equal(V.undoProblem(shown), "");
+  assert.match(V.undoProblem({ ...shown, above: "a/b" }), /a\/b was applied later/);
+  assert.equal(V.undoProblem({ ...shown, problem: "sudo lid-homelab trust" }), "sudo lid-homelab trust");
+});

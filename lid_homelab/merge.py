@@ -7,6 +7,7 @@ import contextlib
 import os
 import posixpath
 import re
+import select
 import signal
 import stat
 import subprocess
@@ -64,6 +65,23 @@ def keep_end(pipe, kept):
             kept[:] = (kept + got)[-65536:]
 
 
+def read_from(p, most, late):
+    """What git says, up to so many bytes: until it closes its end, or is late. When git itself has ended, what it started may have the pipe still,
+    in a session of its own that nobody can end with it, and is not waited for."""
+    got, still, ready = bytearray(), 0, select.poll()
+    ready.register(p.stdout, select.POLLIN)
+    while len(got) < most and not late.is_set() and still < 5:
+        if ready.poll(200):
+            new = os.read(p.stdout.fileno(), min(1 << 20, most - len(got)))
+            if not new:
+                break
+            got += new
+            still = 0
+        elif p.poll() is not None:
+            still += 1
+    return bytes(got)
+
+
 def feed(p, data):
     with contextlib.suppress(OSError):
         p.stdin.write(data)
@@ -110,7 +128,7 @@ class Lab:
             if out:
                 p.wait()
             else:
-                got = p.stdout.read(MOST_SAID + 1 if most is None else most)
+                got = read_from(p, MOST_SAID + 1 if most is None else most, late)
                 enough = len(got) == (MOST_SAID + 1 if most is None else most)
         finally:
             if enough or sys.exc_info()[0]:

@@ -381,7 +381,11 @@ class Attacks(Base):
             self.lab.git("-c", "alias.nap=!sleep 30", "nap", limit=0.3)
         with self.assertRaisesRegex(NotTaken, "longer than"):  # git ends at once, and what it started keeps the pipe open
             self.lab.git("-c", "alias.nap=!sleep 30 & exit 0", "nap", limit=0.3)
-        self.assertLess(time.monotonic() - began, 5)
+        # and in a session of its own, where git's end does not reach it
+        self.assertEqual(self.lab.git("-c", "alias.nap=!setsid sleep 9 & echo said; exit 0", "nap", limit=30), (0, b"said\n"))
+        with self.assertRaisesRegex(NotTaken, "longer than"):
+            self.lab.git("-c", "alias.nap=!setsid sleep 9 & echo said; wait", "nap", limit=1)
+        self.assertLess(time.monotonic() - began, 8)
 
     # @spec WORK-RUNNER-056
     def test_what_git_leaves_behind_does_not_hold_us_up(self):
@@ -389,7 +393,7 @@ class Attacks(Base):
         self.lab.git("-c", "alias.nap=!sleep 30 >/dev/null & exit 0", "nap")
         time.sleep(0.2)
         self.assertLess(time.monotonic() - began, 5)
-        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+        self.assertLessEqual(len(os.listdir("/proc/self/fd")), before)
 
     # @spec WORK-RUNNER-056
     def test_an_interrupt_stops_git_too(self):

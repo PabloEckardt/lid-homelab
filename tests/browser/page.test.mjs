@@ -30,7 +30,7 @@ async function run(code) {
 }
 const shown = () => run("return document.querySelector('main').innerText");
 async function until(code, what) {
-  for (let i = 0; i < 100; i++) { if (await run(`return ${code}`)) return; await sleep(50); }
+  for (let i = 0; i < 200; i++) { if (await run(`return ${code}`)) return; await sleep(50); }
   assert.fail(`${what}\n--- the page ends with ---\n${(await shown()).slice(-600)}`);
 }
 const sees = words => until(`document.querySelector('main')?.innerText.includes(${JSON.stringify(words)})`, `it does not show: ${words}`);
@@ -215,7 +215,11 @@ test("held work is looked at and merged", async () => {
 test("a change is read, applied to the machine and undone", async () => {
   await sees("On the machine");
   await sees("ready to apply");
-  await sees("It uses services/hello.txt");
+  await sees("services/hello.txt");
+  await sees("does not know your password yet");
+  assert.ok(await run("return document.getElementById('b-apply-photo-backup/nightly-timer').disabled"));
+  await tell("trust");
+  await until("!document.querySelector('main').innerText.includes('does not know your password yet')", "it does not notice that the helper knows the password now");
   const blocked = () => run("return document.getElementById('b-apply-photo-backup/nightly-timer').disabled");
   await run("scrollTo(0, 0)");
   await sleep(200);

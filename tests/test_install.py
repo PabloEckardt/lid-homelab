@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lid_homelab import config, install
+from lid_homelab import config, install, root
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -70,7 +70,7 @@ class Decisions(unittest.TestCase):
     def test_mount_places(self):
         lines = (b"1 2 0:1 / /srv/B\xc3\xbcro/a\\040b\\134 rw - ext4 x rw\n"
                  b"1 2 0:1 / /srv/\xff\x0c\x0c rw - ext4 x rw\n1 2 0:1 / /srv/plain rw - ext4 x rw\n")
-        self.assertEqual(install.mount_places(lines), ["/srv/Büro/a b\\", os.fsdecode(b"/srv/\xff\x0c\x0c"), "/srv/plain"])
+        self.assertEqual(root.mount_places(lines), ["/srv/Büro/a b\\", os.fsdecode(b"/srv/\xff\x0c\x0c"), "/srv/plain"])
 
     # @spec INSTALL-034
     def test_a_command_that_never_ends(self):

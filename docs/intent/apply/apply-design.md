@@ -27,10 +27,13 @@ A walk that changes the machine ships a *change*: the folder `changes/<epic>/<wa
 A change is checked when the work is handed in. Work whose change is not sound is returned, since the session can put it right:
 
 - one of the four files is missing, or `change.toml` has another key or is not TOML;
-- an entry of `touches` is not a plain absolute path of two or more parts, is there twice, or lies inside another;
+- `do` or `check` is blank. An empty `undo` is sound: the saved files are put back in any case;
+- an entry of `touches` is not a plain absolute path of two or more parts, is there twice, lies inside another, or is not in a safe place (below);
 - an entry of `uses` matches nothing, or matches a link or a submodule;
-- a script or a file that it uses is not text, or holds a character that cannot be seen: the owner could not read it. A carriage return is one, a tab is not;
+- a script or a file that it uses is not text, or holds a character that cannot be seen: the owner could not read it. A carriage return is one, and so is a selector that chooses how an emoji looks, which after a digit or a letter shows nothing. A tab is not;
 - all of it together is more than 256 KiB, or more than 200 files.
+
+**A safe place** is one that nobody but root can make lead elsewhere. Every folder on the way to a touched path has to be a real folder, belong to root and be closed to writing by others. Otherwise an account that owns one of them could put a link there while root writes through it, and have a file of root's replaced. A folder that belongs to a service or a person can itself be touched, as a whole, and nothing inside it can. The desk looks at this when work is handed in, so that the session can put it right, and the helper before it saves and again before it puts anything back.
 
 **The package** is the change as one JSON text with sorted keys: the epic, the walk, the merge commit, the three scripts, `touches`, and each file that is used, with its text and whether it is a program. It is made from the merge commit, so that nothing that comes later is in it. Its SHA-256 is what the owner signs.
 
@@ -42,11 +45,11 @@ The owner can set a change aside instead, which needs no password and can be tak
 
 Each apply is one change. Until the risk check is trusted, each needs the owner (`docs/high-level-design.md` § Calibrated before trusted).
 
-**Order.** A change is refused when a walk that was merged later touches one of the same paths and has been applied: this one would put older things in its place.
+**Order.** A change is refused when a walk that was merged later touches one of the same paths and has been applied: this one would put older things in its place. Which was merged later is told by the lab repo's history, and by the time of the merge for two that went into different branches. In the same way, a change is not undone while one that was applied after it, and touches one of the same paths, is applied: what was saved before the first is older than what the second one built on.
 
 ## The root helper
 
-`lid-homelab-root.service` runs `lid-homelab root` as root. It listens on `/run/lid-homelab-root/root.sock`, which belongs to the owner's account and is closed to all others. It knows three requests: begin, tell the state of a run, and tell what a run said.
+`lid-homelab-root.service` runs `lid-homelab root` as root. It listens on `/run/lid-homelab-root/root.sock`, which belongs to the owner's account and is closed to all others. It knows five requests: begin, tell the state of a run, tell what a run said, tell whether it knows a key, and mark a statement as used that is not to be carried out any more.
 
 **It believes a signature and nobody's word.** To begin, it is given a statement, its signature, and for an apply the package. It refuses unless all of these hold:
 
@@ -55,25 +58,27 @@ Each apply is one change. Until the risk check is trusted, each needs the owner 
 - the package has the SHA-256 that was signed, and names the same epic and walk;
 - nothing else is being carried out.
 
-The helper keeps its copy of the public key where only root can write. The first key it is shown becomes that copy. After that another key is refused, with the command that replaces it: `sudo lid-homelab trust`. Whoever can run that could do as root whatever they like already.
+The helper keeps its copy of the public key where only root can write, and never takes one from whoever asks it for something: a program running as the owner could then be first with a key of its own. The owner gives it the key with `sudo lid-homelab trust`, once after setting the password on the page, and again after setting a new one because the old one was lost. The command asks for the password on the page, and takes the key only when that password opens it and nothing less does. So a key that such a program has put in the owner's folder is not taken either. Until then the page says what to run, and asks for no password.
+
+When the desk records that something was not begun, it has the helper mark the statement as used first. Otherwise it could still be handed in for ten minutes.
 
 ### A run
 
-What belongs to a run is kept in `/var/lib/lid-homelab-root/<id>/`, open to root alone. Each step is written down there, and flushed to disk, before it begins.
+What belongs to a run is kept in `/var/lib/lid-homelab-root/<id>/`, open to root alone. Each step is written down there, and flushed to disk, before it begins. Some room for that is set aside at the start, because a change may fill the disk. Where even that is not enough, a change that has begun is taken back all the same, and the helper writes down how it ended as soon as it can.
 
-1. **Saving.** Everything in `touches` is copied, with owner, mode and extended attributes, or noted as not there. A change is not begun when that comes to more than 200 MiB or 20,000 files, or when an entry holds a mounted filesystem, a device or a socket.
+1. **Saving.** Everything in `touches` is copied, with owner, mode and extended attributes, or noted as not there. For a path in a folder that is not there yet, the topmost folder that is missing is noted, since `do` has to make it. A change is not begun when all that comes to more than 200 MiB or 20,000 files, when a filesystem is mounted at an entry or below it, or when an entry holds a device, a socket, or a file that has a second name elsewhere, which would change along with it.
 2. **Doing.** `do` runs.
 3. **Checking.** `check` runs.
-4. **Applied**, when both ended with status 0. What the touched files look like now is noted.
+4. **Applied**, when both ended with status 0. What the touched files look like now is noted: names, kinds, owners, modes, sizes and times, and not contents, since data may have come to lie there.
 
 When `do` or `check` fails or takes too long, the change is taken back:
 
-5. **Undoing.** `undo` runs. In it, the command `put-back` puts the saved files back at the moment it is called, for an undo that has something to do before and after that, such as stopping a service and reloading systemd. When `undo` has ended, however it ended, the helper puts back whatever still differs from what was saved.
-6. **Rolled back**, when `undo` ended with status 0 and every touched file is as it was. Otherwise **broken**: the machine is in a state nobody planned, and the page says so, with the reason.
+5. **Undoing.** `undo` runs. In it, the command `put-back` puts the saved files back at the moment it is called, for an undo that has something to do before and after that, such as stopping a service and reloading systemd. When `undo` has ended, however it ended, the helper puts back whatever still differs from what was saved. It removes and replaces nothing where a filesystem is mounted at that moment: what is on a disk that `do` mounted is not the change's.
+6. **Rolled back**, when `undo` ended with status 0 and every touched file is as it was. Otherwise **broken**: the machine is in a state nobody planned, and the page says so, with the reason. What was saved is then kept, and the reason says where. A touched link is saved as a link. When the file that it leads to has changed too, and is not listed, the run is broken as well, because there is no copy of that file.
 
-**When the machine or the helper stops in between,** the run is taken back when the helper starts again. A run that had not got beyond saving has done nothing, and ends there.
+**When the machine or the helper stops in between,** the run is taken back when the helper starts again. A run that had not got beyond saving has done nothing, and ends there. An `undo` that was cut off twice, because it restarts the machine perhaps, is not run a third time: the files are put back, and the run is broken.
 
-Scripts run with `bash -eu -o pipefail`, in a folder that holds the files they use, under the paths these have in the repo. They get root's plain environment, no input and no terminal. `do` and `undo` have 30 minutes and `check` has 10. Then they are ended with all that they started. What outlives a script has to be started through systemd. The first and the last 128 KiB that a run says are kept.
+Scripts run with `bash -eu -o pipefail`, in a folder that holds the files they use, under the paths these have in the repo. They get root's plain environment, no input and no terminal. `do` and `undo` have 30 minutes and `check` has 10. Then they are ended with all that they started, in whatever session it runs: each script has a control group of its own, and the next one begins when that is empty. What is to outlive a script has to be started through systemd or a container manager. The first and the last 128 KiB that a run says are kept.
 
 ### Undoing later
 
@@ -114,6 +119,9 @@ What scripts say is not put into the record. It may hold a secret, and the recor
 | Files that are not text | Refused | Shown as a size and a checksum | Nobody can judge a checksum. A script can fetch a file and compare it with a checksum the owner sees. |
 | Saved copies | Made by the helper | Left to `undo` | An agent that forgot a file would be found out when it is needed. |
 | Order of undo and putting back | `undo` calls `put-back` when it suits | Always before; always after | A service is stopped before its unit file goes, and systemd is reloaded after. |
+| A touched path in a folder of somebody else's | Refused | Following the path by open folders, so that no link is followed | That would make the helper safe and not `do`, which writes through the same path as root. |
+| The first key | Given by `sudo lid-homelab trust`, with the password | The first one the helper is shown | Whoever comes first need not be the owner. |
+| Undoing in another order than applying | Refused | Allowed, with a warning | The files would be those from before the later change, and the page would call that undone. |
 | A run that was cut off | Taken back | Gone on with; left for the owner | Nobody knows how far `do` got. `undo` has to cope with that already. |
 | How the helper is reached | A service with a socket | `sudo` for one program | A service goes on when the page or the session ends, and starts again after a power cut. |
 
@@ -122,7 +130,8 @@ What scripts say is not put into the record. It may hold a secret, and the recor
 ### Deferred
 1. Changes that can lock the owner out, to the network or ssh, pass a check made on the machine itself. The helper could undo such a change unless the owner confirms in the page within some minutes. Until then they are for the owner to make with a console at hand.
 2. What `do` changes and does not list is not noticed. The helper could compare `/etc` before and after.
-3. A rehearsal of `do` and `undo` in a container, before the owner is asked. It belongs with the risk check, which calls a change without a tested undo risky.
+3. Files inside a folder that a service owns can only be touched with the whole folder. Where that is large, `do` and `undo` have to copy and put back such a file themselves, as the service's account.
+4. A rehearsal of `do` and `undo` in a container, before the owner is asked. It belongs with the risk check, which calls a change without a tested undo risky.
 
 ## Relies on
 

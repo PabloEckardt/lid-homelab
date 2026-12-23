@@ -640,7 +640,7 @@ def write_services(made, owner, agent):
              # What it runs is the owner's, so nothing that root may do is taken from it. A change that a stop cuts short is taken back at the next start,
              # when what it may need is up.
              ROOT: unit_text("the root helper, which carries out what the owner signed", "root", "root",
-                             ("After=network.target docker.service\n", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab-root\nRuntimeDirectoryMode=0755\n"), "")}
+                             ("After=network.target docker.service\n", "Type=notify\nKillMode=mixed\nDelegate=yes\nRuntimeDirectory=lid-homelab-root\nRuntimeDirectoryMode=0755\n"), "")}
     for path, text in units.items():
         made.add(path, "program")
         put(path, text)
@@ -773,6 +773,10 @@ Never type your own password into a session of {agent}'s.""")
     if not os.path.lexists(cfg["paths.lab"]) or is_empty(cfg["paths.lab"]):
         print(f"""Then describe your lab, as {owner.pw_name} and without sudo:
   lid-homelab interview""")
+    # @spec INSTALL-069
+    if not os.path.lexists(root.STATE + "/approval.pub"):
+        print("""Once you have set your password on the page (lid-homelab page), let the root helper know it:
+  sudo lid-homelab trust""")
 
 
 # @spec INSTALL-050, INSTALL-051, INSTALL-052, INSTALL-053, INSTALL-056
@@ -855,12 +859,6 @@ def take_off(made, path):
         made.write()
 
 
-def mount_places(mountinfo):
-    """Where filesystems are mounted, from /proc/self/mountinfo, which writes some characters as octal."""
-    places = [line.split(b" ")[4] for line in mountinfo.split(b"\n") if line]
-    return [os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), place)) for place in places]
-
-
 def check_removal(made, going, hands=False):
     check_nothing_runs()
     problems = []
@@ -875,7 +873,7 @@ def check_removal(made, going, hands=False):
         above = bad_place(path)
         if above:
             problems.append(f"{path} cannot be removed safely: {above} has to be a real folder of root's that not everyone can write")
-    for place in mount_places(Path("/proc/self/mountinfo").read_bytes()):
+    for place in root.mount_places(Path("/proc/self/mountinfo").read_bytes()):
         if any((place + "/").startswith(path + "/") for path in going):
             shown = place.encode(errors="backslashreplace").decode()
             problems.append(f"another filesystem is mounted at {shown}; unmount it first")

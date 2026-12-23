@@ -3,18 +3,19 @@
 It believes a signature and nobody's word. Design: docs/intent/apply/apply-design.md, "The root helper"
 """
 import contextlib
+import getpass
 import hashlib
 import json
 import os
 import pwd
 import re
-import shutil
 import signal
 import socket
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -22,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import wire
-from .approval import Approval
+from .approval import NAMESPACE, Approval, check_password, keygen, must
 from .record import Refused, is_name, now, strict_json
 
 STATE, SOCKET = "/var/lib/lid-homelab-root", "/run/lid-homelab-root/root.sock"
@@ -30,11 +31,18 @@ PROGRAM = ("/usr/bin/python3", "-I", "/usr/local/bin/lid-homelab")
 FRESH = 600
 LIMITS = {"do": 1800, "check": 600, "undo": 1800}
 MOST_BYTES, MOST_FILES = 200 * 1024 * 1024, 20000
+MOST_MARKED = 200000  # files that are looked at to tell whether something has changed since
 KEPT = 128 * 1024
+SPARE = 64 * 1024
+GRACE = 10
+MOST_UNDOS = 2
+TRUSTED = {0}  # whose folders nobody else can make lead elsewhere
+CGROUPS = "/sys/fs/cgroup"
 MOST_ASKED = 4 * 1024 * 1024
 ID = re.compile("[0-9a-f]{32}")
 ENVIRONMENT = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "USER": "root", "LOGNAME": "root",
                "SHELL": "/bin/bash", "LC_ALL": "C.UTF-8", "DEBIAN_FRONTEND": "noninteractive"}
+UNDOES = "LID_HOMELAB_UNDOES"  # tells put-back that an undo script calls it, which the folder may not say when the disk is full
 OVER = ("applied", "rolled-back", "undone", "broken", "not-begun")
 PACKAGE = {"format", "epic", "walk", "commit", "do", "check", "undo", "touches", "files"}
 
@@ -43,15 +51,58 @@ class NotDone(Exception):
     """A step failed; the message says how."""
 
 
+class NoRoom(NotDone):
+    """The disk is full."""
+
+
 # ---- Files, saved and put back ----
+
+def mount_places(mountinfo):
+    """Where filesystems are mounted, from /proc/self/mountinfo, which writes some characters as octal."""
+    places = [line.split(b" ")[4] for line in mountinfo.split(b"\n") if line]
+    return [os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), place)) for place in places]
+
+
+def mounted_in(path):
+    """Where a filesystem is mounted at this path or below it, or None. The same filesystem mounted twice counts, which no device number tells."""
+    return next((place for place in mount_places(Path("/proc/self/mountinfo").read_bytes()) if (place + "/").startswith(path + "/")), None)
+
+
+# @spec APPLY-005
+def place_of(path):
+    """The path that is saved and put back for a touched one: itself, or the topmost folder on its way that is not there yet. NotDone when somebody
+    else than root could make it lead elsewhere."""
+    at, parts = "/", path.split("/")[1:]
+    for n, part in enumerate(parts):
+        info = os.lstat(at)
+        if stat.S_ISLNK(info.st_mode):
+            raise NotDone(f"{path}: {at} is a link; name the path it leads to, {os.path.realpath(path)}")
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotDone(f"{path}: {at} is not a folder")
+        below = os.path.join(at, part)
+        last = n == len(parts) - 1 or not os.path.lexists(below)
+        if info.st_uid not in TRUSTED:
+            raise NotDone(f"{path}: {at} belongs to another account than root, which could put a link there; touch {at} as a whole, or leave this file out")
+        if info.st_mode & 0o002 or info.st_mode & 0o020 and info.st_gid != 0:
+            # In a folder like /tmp others can add names, and not replace those of root's.
+            if last or not info.st_mode & stat.S_ISVTX or os.lstat(below).st_uid not in TRUSTED:
+                raise NotDone(f"{path}: others than root can write in {at}, and could put a link there")
+        if last:
+            return below
+        at = below
+
 
 def looks(path):
     """What a path holds, as one checksum: kinds, names, owners, modes, contents and extended attributes. None: nothing. Times are left out,
-    and SELinux's labels, which are copied where the system lets them be."""
+    and SELinux's labels, which are copied where the system lets them be. More than is ever saved is not read, and equals nothing that was."""
     if not os.path.lexists(path):
         return None
-    total = hashlib.sha256()
+    total, size, files = hashlib.sha256(), 0, 0
     for name, info in every(path):
+        files += 1
+        size += info.st_size if stat.S_ISREG(info.st_mode) else 0
+        if size > MOST_BYTES or files > MOST_FILES:
+            return "more than is saved"
         what = os.readlink(name).encode(errors="surrogateescape") if stat.S_ISLNK(info.st_mode) else b""
         more = [(a, os.getxattr(name, a, follow_symlinks=False).hex()) for a in sorted(os.listxattr(name, follow_symlinks=False)) if a != "security.selinux"]
         total.update(repr((os.path.relpath(name, path), info.st_mode, info.st_uid, info.st_gid, what, more)).encode(errors="surrogateescape"))
@@ -61,44 +112,167 @@ def looks(path):
     return total.hexdigest()
 
 
+def mark(path):
+    """A quick sign of what a path holds, by which to tell later whether something has changed it. It reads no contents and never fails: "" when
+    it cannot be told, which counts as changed."""
+    try:
+        if mounted_in(path):
+            return ""
+        total = hashlib.sha256()
+        if os.path.lexists(path):
+            for n, (name, info) in enumerate(every(path)):
+                if n >= MOST_MARKED:
+                    return ""
+                total.update(repr((os.path.relpath(name, path), info.st_mode, info.st_uid, info.st_gid, info.st_size, info.st_mtime_ns)).encode(errors="surrogateescape"))
+        return total.hexdigest()
+    except OSError:
+        return ""
+
+
 def every(path):
-    """(path, lstat) of a path and all below it, in a fixed order."""
-    info = os.lstat(path)
-    yield path, info
-    if stat.S_ISDIR(info.st_mode):
-        for name in sorted(os.listdir(path)):
-            yield from every(os.path.join(path, name))
+    """(path, lstat) of a path and all below it, in a fixed order, however deep."""
+    left = [path]
+    while left:
+        name = left.pop()
+        info = os.lstat(name)
+        yield name, info
+        if stat.S_ISDIR(info.st_mode):
+            left += [os.path.join(name, n) for n in sorted(os.listdir(name), reverse=True)]
 
 
 # @spec APPLY-031
 def check_size(paths):
     size = files = 0
+    names, elsewhere = {}, {}
     for top in paths:
+        place = mounted_in(top)
+        if place:
+            raise NotDone(f"{place} is a mounted filesystem, which is not saved")
         if not os.path.lexists(top):
             continue
-        device = os.lstat(top).st_dev
         for name, info in every(top):
             files += 1
             size += info.st_size if stat.S_ISREG(info.st_mode) else 0
-            if info.st_dev != device or os.path.ismount(name):
-                raise NotDone(f"{name} is a mounted filesystem, which is not saved")
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)):
                 raise NotDone(f"{name} is a device, a socket or a pipe, which is not saved")
             if size > MOST_BYTES or files > MOST_FILES:
                 raise NotDone(f"what it touches is more than {MOST_BYTES // 2 ** 20} MiB or {MOST_FILES} files; name single files, and leave data out")
+            if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                one = info.st_dev, info.st_ino
+                names[one] = names.get(one, 0) + 1
+                elsewhere[one] = (name, info.st_nlink)
+    for one, (name, all_of_them) in elsewhere.items():
+        if names[one] < all_of_them:
+            raise NotDone(f"{name} is a file with a second name outside what is touched, which would change with it")
 
 
 def copy(one, other):
-    r = subprocess.run(["cp", "-a", "--reflink=auto", "-T", "--", one, other], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+    r = subprocess.run(["cp", "-a", "--reflink=auto", "-T", "--", one, other], env=ENVIRONMENT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
     if r.returncode:
-        raise NotDone(f"{one} could not be copied: {(r.stderr.strip().splitlines() or ['cp failed'])[-1][:300]}")
+        said = (r.stderr.strip().splitlines() or ["cp failed"])[-1][:300]
+        raise (NoRoom if "No space left" in r.stderr or "quota exceeded" in r.stderr else NotDone)(f"{one} could not be copied: {said}")
 
 
+# @spec APPLY-043
 def clear(path):
-    if os.path.isdir(path) and not os.path.islink(path):
-        subprocess.run(["rm", "-rf", "--one-file-system", "--", path], check=False, stdin=subprocess.DEVNULL)
-    with contextlib.suppress(FileNotFoundError, IsADirectoryError):
-        os.unlink(path)
+    """Remove a path, and never what is on a filesystem that is mounted there."""
+    place = mounted_in(path)
+    if place:
+        raise NotDone(f"a filesystem is mounted at {place}, and what is on it is left alone")
+    if os.path.lexists(path):
+        subprocess.run(["rm", "-rf", "--one-file-system", "--preserve-root=all", "--", path], env=ENVIRONMENT, check=False, stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def restore(saved, path, beside):
+    """Put a saved copy in a path's place. It is made in a folder that nobody else can enter, and gets there in one step."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    clear(beside)
+    os.mkdir(beside, 0o700)
+    new = beside + "/new"
+    try:
+        try:
+            copy(saved, new)
+        except NoRoom:  # what stands there now is not wanted, and may be what has filled the disk
+            clear(path)
+            clear(new)
+            copy(saved, new)
+        if os.path.isdir(path) and not os.path.islink(path) or os.path.isdir(new) and not os.path.islink(new):
+            clear(path)  # a folder cannot be replaced in one step
+        os.rename(new, path)
+    finally:
+        clear(beside)
+
+
+# ---- What a script starts ----
+
+def own_cgroup():
+    """The folder of the helper's control group, which systemd lets it divide, or None where there is none."""
+    with contextlib.suppress(OSError, StopIteration):
+        name = next(line for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))[3:]
+        folder = Path(CGROUPS + name)
+        if (folder / "cgroup.kill").exists() and os.access(folder, os.W_OK):
+            return folder
+    return None
+
+
+# @spec APPLY-042
+class Group:
+    """All that a script starts, in whatever session it runs. Without control groups it is the script's own session, and no more."""
+
+    def __init__(self, parent, name):
+        self.folder, self.leader = parent and parent / name, None
+        if self.folder:
+            self.folder.mkdir(exist_ok=True)
+
+    def start(self, command, **more):
+        if self.folder:
+            command = ["/bin/sh", "-c", 'echo $$ > "$0" && exec "$@"', str(self.folder / "cgroup.procs"), *command]
+        self.leader = subprocess.Popen(command, start_new_session=True, **more)
+        return self.leader
+
+    def alive(self):
+        if self.leader.poll() is None:
+            return True
+        if self.folder:
+            return "populated 1" in (self.folder / "cgroup.events").read_text()
+        try:
+            os.killpg(self.leader.pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def signal(self, what):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.leader.pid, what)
+        if self.folder and what == signal.SIGKILL:
+            (self.folder / "cgroup.kill").write_text("1")
+        elif self.folder:
+            for pid in (self.folder / "cgroup.procs").read_text().split():
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(pid), what)
+
+    def end(self):
+        """End what is left, and give it a moment to end by itself first."""
+        for what in (signal.SIGTERM, signal.SIGKILL):
+            until = time.monotonic() + GRACE
+            while self.alive():
+                if what is not None:
+                    self.signal(what)
+                    what = None
+                if time.monotonic() > until:
+                    break
+                time.sleep(0.02)
+        left = self.alive()
+        if self.folder:
+            with contextlib.suppress(OSError):
+                self.folder.rmdir()
+        if left:
+            raise NotDone("something that the script started cannot be ended")
+
+
+def remove(path):
+    """One of the helper's own. rm goes as deep as it has to."""
+    subprocess.run(["rm", "-rf", "--", str(path)], check=False, stdin=subprocess.DEVNULL, capture_output=True)
 
 
 def flush(path):
@@ -116,57 +290,87 @@ class Run:
         self.folder = Path(folder)
         self.id = self.folder.name
         self.about = json.loads((self.folder / "state.json").read_text(encoding="utf-8"))
+        self.writing, self.unwritten = threading.Lock(), False
 
     @classmethod
-    def make(cls, folder, about, package):
+    def make(cls, folder, about, package=None):
         """A run's folder, whole or not at all."""
         new = folder.with_name(".new-" + folder.name)
-        shutil.rmtree(new, ignore_errors=True)
-        new.mkdir(mode=0o700)
-        if package:
-            (new / "package.json").write_text(json.dumps(package), encoding="utf-8")
-        (new / "state.json").write_text(json.dumps(about), encoding="utf-8")
-        for name in os.listdir(new):
-            flush(new / name)
-        flush(new)
-        os.rename(new, folder)
+        try:
+            new.mkdir(mode=0o700, exist_ok=True)
+            if package:
+                (new / "package.json").write_text(json.dumps(package), encoding="utf-8")
+            (new / "spare").write_bytes(os.urandom(SPARE))  # room to write down how it goes; not zeros, which some disks do not store
+            (new / "state.json").write_text(json.dumps(about), encoding="utf-8")
+            for name in os.listdir(new):
+                flush(new / name)
+            flush(new)
+            os.rename(new, folder)
+        except OSError as e:
+            remove(new)
+            raise Refused(f"the root helper cannot write in its folder: {e.strerror}") from None
         flush(folder.parent)
         return cls(folder)
 
     def now(self, state, **more):
-        """Write down where the run stands, before anything is done about it."""
-        self.about |= {"state": state, "changed": now(), **more}
-        new = self.folder / "state.new"
-        new.write_text(json.dumps(self.about), encoding="utf-8")
-        flush(new)
-        os.replace(new, self.folder / "state.json")
-        flush(self.folder)
-        if state in ("not-begun", "rolled-back", "undone"):  # the copies have served
-            for left in ("saved", "tree"):
-                shutil.rmtree(self.folder / left, ignore_errors=True)
+        """Write down where the run stands, before anything is done about it. False when that could not be written."""
+        self.about = {**self.about, "state": state, "changed": now(), **more}
+        written = self.write()
+        if state in ("not-begun", "rolled-back", "undone"):  # the copies have served, and make room when they go
+            self.drop()
+        return written
+
+    # @spec APPLY-044
+    def write(self):
+        with self.writing:
+            for spare in (True, False):
+                try:
+                    new = self.folder / "state.new"
+                    new.write_text(json.dumps(self.about), encoding="utf-8")
+                    flush(new)
+                    os.replace(new, self.folder / "state.json")
+                    flush(self.folder)
+                    self.unwritten = False
+                    return True
+                except OSError as e:
+                    why = e
+                    if spare:
+                        with contextlib.suppress(OSError):
+                            (self.folder / "spare").unlink()
+            print(f"{self.id}: {self.about['state']} cannot be written down: {why}", file=sys.stderr)
+            self.unwritten = True
+            return False
+
+    def drop(self):
+        for left in ("saved", "tree", "spare"):
+            remove(self.folder / left)
 
     @property
     def package(self):
         return json.loads((self.folder / "package.json").read_text(encoding="utf-8"))
 
     def say(self, text):
-        with open(self.folder / "output", "ab") as f:
+        with contextlib.suppress(OSError), open(self.folder / "output", "ab") as f:
             f.write(text.encode(errors="replace"))
 
     # @spec APPLY-030
     def save(self):
-        """Copy what the change touches, and lay out what its scripts read."""
-        touches = self.package["touches"]
-        check_size(touches)
+        """Copy what the change touches, and lay out what its scripts read. Returns {path: what it looks like}, and the same for files that touched
+        links lead to and that nobody listed."""
+        places = list(dict.fromkeys(map(place_of, self.package["touches"])))
+        check_size(places)
         saved = self.folder / "saved"
         saved.mkdir()
-        before = {}
-        for n, path in enumerate(touches):
+        before, linked = {}, {}
+        for n, path in enumerate(places):
             before[path] = looks(path)
             if before[path] is not None:
                 copy(path, str(saved / str(n)))
                 if looks(str(saved / str(n))) != before[path]:
                     raise NotDone(f"{path} changed while it was being saved")
+            real = os.path.realpath(path)
+            if os.path.islink(path) and not os.path.isdir(real) and not any((real + "/").startswith(p + "/") for p in places):
+                linked[real] = looks(real)
         tree = self.folder / "tree"
         tree.mkdir()
         for name, file in self.package["files"].items():
@@ -176,30 +380,41 @@ class Run:
         for name in ("do", "check", "undo"):
             (self.folder / name).write_text(self.package[name], encoding="utf-8", newline="")
         subprocess.run(["sync", "-f", str(saved)], check=False, stdin=subprocess.DEVNULL)
-        return before
+        return before, linked
 
-    # @spec APPLY-035, APPLY-036
+    # @spec APPLY-035, APPLY-036, APPLY-043
     def put_back(self):
         """Bring every touched path that differs back to what was saved. Returns what could not be."""
         problems = []
-        for n, (path, before) in enumerate(self.about["before"].items()):
+        places = list(enumerate(self.about["before"].items()))
+        for n, (path, before) in sorted(places, key=lambda p: p[1][1] is not None):  # what is to go, first: that makes room
             try:
+                place_of(path)
+                place = mounted_in(path)
+                if place:
+                    raise NotDone(f"a filesystem is mounted at {place}, and what is on it is left alone")
                 if looks(path) == before:
                     continue
                 if before is None:
                     clear(path)
                 else:
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    beside = f"{os.path.dirname(path).rstrip('/')}/.lid-homelab-{self.id[:8]}-{n}"
-                    clear(beside)
-                    copy(str(self.folder / "saved" / str(n)), beside)
-                    if os.path.isdir(path) and not os.path.islink(path) or os.path.isdir(beside) and not os.path.islink(beside):
-                        clear(path)  # a folder cannot be replaced in one step
-                    os.rename(beside, path)
+                    restore(str(self.folder / "saved" / str(n)), path, f"{os.path.dirname(path).rstrip('/')}/.lid-homelab-{self.id[:8]}-{n}")
                 if looks(path) != before:
                     problems.append(f"{path} is not as it was")
             except (NotDone, OSError) as e:
-                problems.append(f"{path} could not be put back: {e}")
+                kept = "" if before is None else f"; its copy is {self.folder / 'saved' / str(n)}"
+                problems.append(f"{path} could not be put back: {e}{kept}")
+        return problems
+
+    # @spec APPLY-046
+    def linked(self):
+        """Files that a touched link leads to, that nobody listed, and that are not as they were."""
+        problems = []
+        for path, before in self.about.get("linked", {}).items():
+            with contextlib.suppress(OSError):
+                if looks(path) == before:
+                    continue
+            problems.append(f"{path}, which a touched link leads to, is not as it was, and no copy was made because it was not listed")
         return problems
 
     # @spec APPLY-032, APPLY-034, APPLY-039
@@ -208,8 +423,10 @@ class Run:
         self.say(f"\n== {name}, {now()} ==\n")
         ours = " ".join(f"'{p}'" for p in (*program, "put-back", self.id)) if name == "undo" else "false"
         line = f'put-back() {{ {ours}; }}; source "$1"' if name == "undo" else 'source "$1"'
-        p = subprocess.Popen(["/bin/bash", "-eu", "-o", "pipefail", "-c", line, name, str(self.folder / name)], cwd=self.folder / "tree", env=ENVIRONMENT,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        group = Group(own_cgroup(), f"script-{self.id}")
+        p = group.start(["/bin/bash", "-eu", "-o", "pipefail", "-c", line, name, str(self.folder / name)], cwd=self.folder / "tree",
+                        env=ENVIRONMENT | ({UNDOES: self.id} if name == "undo" else {}),
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         reader = threading.Thread(target=self.listen, args=(p.stdout,), daemon=True)
         reader.start()
         late = False
@@ -217,15 +434,10 @@ class Run:
             p.wait(limit)
         except subprocess.TimeoutExpired:
             late = True
-        # What it left running ends with it, and is given a moment to do so.
-        for what, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, what)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                p.wait(wait)
-            reader.join(wait)
-            if p.returncode is not None and not reader.is_alive():
-                break
+        try:
+            group.end()
+        finally:
+            reader.join(5)
         if late:
             self.say(f"\n== {name} was ended after {limit} seconds ==\n")
             raise NotDone(f"{name} took longer than {limit // 60} minutes")
@@ -234,52 +446,60 @@ class Run:
             raise NotDone(f"{name} ended with status {p.returncode}")
 
     def listen(self, pipe):
-        """Keep the beginning and the end of what a script says."""
+        """Keep the beginning and the end of what a script says. It is read to its end though there may be no room for it."""
         first, last, lost = 0, bytearray(), 0
-        with contextlib.suppress(OSError, ValueError), pipe, open(self.folder / "output", "ab", buffering=0) as f:
+        with contextlib.suppress(OSError, ValueError), pipe:
             while got := pipe.read1(65536):
                 if first < KEPT:
-                    f.write(got[:KEPT - first])
+                    self.keep(got[:KEPT - first])
                     first, got = first + len(got), got[KEPT - first:]
                 last += got
                 if len(last) > 2 * KEPT:
                     lost += len(last) - KEPT
                     del last[:-KEPT]
-            if len(last) > KEPT:
-                lost += len(last) - KEPT
-                del last[:-KEPT]
-            if lost:
-                f.write(f"\n== {lost} bytes left out here ==\n".encode())
-            f.write(last)
+        if len(last) > KEPT:
+            lost += len(last) - KEPT
+            del last[:-KEPT]
+        self.keep((f"\n== {lost} bytes left out here ==\n".encode() if lost else b"") + last)
+
+    def keep(self, said):
+        with contextlib.suppress(OSError), open(self.folder / "output", "ab", buffering=0) as f:
+            f.write(said)
 
     # ---- From start to end ----
 
     # @spec APPLY-033, APPLY-034
     def apply(self):
         try:
-            before = self.save()
+            before, linked = self.save()
         except (NotDone, OSError) as e:
             return self.now("not-begun", reason=str(e))
-        self.now("doing", before=before)
+        if not self.now("doing", before=before, linked=linked):
+            return self.now("not-begun", reason="the disk is full: the root helper cannot write down what it does")
         try:
             self.script("do", LIMITS["do"])
             self.now("checking")
             self.script("check", LIMITS["check"])
-            after = {path: looks(path) for path in before}
         except (NotDone, OSError) as e:
             return self.take_back(str(e))
-        self.now("applied", after=after)
+        if not self.now("applied", after={path: mark(path) for path in before}):
+            self.take_back("the disk is full: the root helper cannot write down that it is applied")
 
-    # @spec APPLY-037
+    # @spec APPLY-037, APPLY-045
     def take_back(self, why=None):
         """Undo it. why: what went wrong, or None when the owner wants it undone."""
-        self.now("undoing", why=why)
+        begun = self.about.get("undos", 0)
+        self.now("undoing", why=why, undos=begun + 1)
         problems = []
-        try:
-            self.script("undo", LIMITS["undo"])
-        except (NotDone, OSError) as e:
-            problems.append(str(e))
+        if begun >= MOST_UNDOS:
+            problems.append(f"undo was cut off {begun} times, by the change itself perhaps, and was not run again")
+        else:
+            try:
+                self.script("undo", LIMITS["undo"])
+            except (NotDone, OSError) as e:
+                problems.append(str(e))
         problems += self.put_back()
+        problems += self.linked()
         if problems:
             said = "; ".join(problems)
             self.now("broken", reason=f"{why}. Then it could not be taken back: {said}" if why else f"It could not be taken back: {said}")
@@ -305,6 +525,7 @@ class Helper:
         self.state, self.owner = Path(state), owner
         self.lock = threading.Lock()
         self.busy = None  # the run being carried out
+        self.live = {}  # runs that this process has at hand, whose folders may be behind when the disk is full
         self.ending = False
 
     def runs(self):
@@ -312,29 +533,43 @@ class Helper:
         for path in self.state.iterdir():
             if ID.fullmatch(path.name):
                 with contextlib.suppress(OSError, ValueError):
-                    found.append(Run(path))
-        return sorted(found, key=lambda r: (r.about["at"], r.id))
+                    found.append(self.live.get(path.name) or Run(path))
+        return sorted(found, key=lambda r: (r.about.get("n", 0), r.about["at"], r.id))
 
     def run(self, number):
         if not isinstance(number, str) or not ID.fullmatch(number) or not (self.state / number).is_dir():
             return None
-        return Run(self.state / number)
+        return self.live.get(number) or Run(self.state / number)
 
     # @spec APPLY-025
     def key(self, given):
-        """The owner's public key as the helper keeps it."""
-        path = self.state / "approval.pub"
-        given = " ".join(given.split()[:2])
-        if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]{20,200}", given):
-            raise Refused("that is not a public key of the kind that approvals are signed with")
+        """The owner's public key as root was told it, when it is the one given."""
         try:
-            kept = path.read_text(encoding="ascii").strip()
+            kept = (self.state / "approval.pub").read_text(encoding="ascii").strip()
         except FileNotFoundError:
-            return given, True
-        if kept != given:
+            raise Refused("the root helper does not know your password yet. Run this once on the machine, and then try again: sudo lid-homelab trust") from None
+        if kept != " ".join(given.split()[:2]):
             raise Refused("the password's key is not the one the root helper knows. If you set a new password after losing the old one, run this and try again: "
                           "sudo lid-homelab trust")
-        return kept, False
+        return kept
+
+    # @spec APPLY-028
+    def knows(self, key):
+        try:
+            self.key(key)
+        except Refused as e:
+            return {"problem": str(e)}
+        return {"problem": None}
+
+    # @spec APPLY-029
+    def void(self, number):
+        """Mark a statement as used, unless it has been. Returns how it stands."""
+        if not ID.fullmatch(number):
+            raise Refused("that is not the id of a statement")
+        with self.lock:
+            if not (self.state / number).exists():
+                Run.make(self.state / number, {"format": 1, "at": now(), "kind": "void", "epic": "", "walk": "", "state": "not-begun", "reason": "it was given up before it began"})
+        return self.state_of(number)
 
     # @spec APPLY-021, APPLY-022, APPLY-023, APPLY-024
     def begin(self, said, signature, key, package):
@@ -344,7 +579,7 @@ class Helper:
                 raise Refused("the root helper is ending; try again shortly")
             if self.busy:
                 raise Refused(f"another change is being carried out, {self.busy.about['epic']}/{self.busy.about['walk']}; wait for it to end")
-            kept, first = self.key(key)
+            kept = self.key(key)
             try:
                 proof = bytes.fromhex(signature)
             except ValueError:
@@ -352,18 +587,18 @@ class Helper:
             if not Approval.ask_keygen(kept.split(), said.encode(errors="replace"), proof):
                 raise Refused("the signature does not hold")
             kind, number, epic, walk, terms = self.read_statement(said)
-            about = {"format": 1, "at": now(), "kind": kind, "epic": epic, "walk": walk, "state": "saving"}
+            about = {"format": 1, "at": now(), "kind": kind, "epic": epic, "walk": walk, "state": "saving", "n": max((r.about.get("n", 0) for r in self.runs()), default=0) + 1}
             if kind == "apply":
-                doc = self.read_package(package, epic, walk, terms)
-                run, act = (about, doc), Run.apply
+                before, run = None, (about, self.read_package(package, epic, walk, terms))
             else:
                 before = self.undoes(epic, walk, terms)
-                run, act = ({**about, "state": "undoing", "of": before.id}, None), None
-            if first:
-                put_key(self.state, kept)
+                run = {**about, "state": "undoing", "of": before.id}, None
             made = Run.make(self.state / number, *run)
-            self.busy = before if kind == "undo" else made
-            threading.Thread(target=self.carry_out, args=(made, before if kind == "undo" else None), daemon=True).start()
+            self.live[made.id] = made
+            if before:
+                self.live[before.id] = before
+            self.busy = made
+            threading.Thread(target=self.carry_out, args=(made, before), daemon=True).start()
         return {}
 
     def read_statement(self, said):
@@ -402,15 +637,27 @@ class Helper:
             raise Refused(f"{epic}/{walk} is not applied")
         if not isinstance(terms["changed"], list) or not set(self.changed(run)) <= set(map(str, terms["changed"])):
             raise Refused("something has changed the same files since your page showed this; look again")
+        above = self.above(run)
+        if above:
+            raise Refused(f"{above} was applied later and touches the same files; undo that one first")
         return run
+
+    # @spec APPLY-048
+    def above(self, run):
+        """An applied change that came after this one and touches the same paths, as epic/walk, or None."""
+        for other in self.runs():
+            if other.about["kind"] == "apply" and other.about["state"] == "applied" and other.about.get("n", 0) > run.about.get("n", 0):
+                if any((a + "/").startswith(b + "/") or (b + "/").startswith(a + "/") for a in run.about["before"] for b in other.about["before"]):
+                    return f"{other.about['epic']}/{other.about['walk']}"
+        return None
 
     # @spec APPLY-041
     @staticmethod
     def changed(run):
         """The touched paths that are not as the change left them."""
-        return [path for path, after in run.about["after"].items() if looks(path) != after]
+        return [path for path, after in run.about["after"].items() if not after or mark(path) != after]
 
-    # @spec APPLY-040
+    # @spec APPLY-040, APPLY-047
     def carry_out(self, run, of=None):
         """of: the applied run, when this is the owner's undo of it."""
         try:
@@ -418,33 +665,59 @@ class Helper:
                 run.apply()
             else:
                 of.take_back()
-                run.now(of.about["state"], **({"reason": of.about["reason"]} if of.about["state"] == "broken" else {}))
-        except Exception as e:  # the disk is full, perhaps, and nothing can be written down
-            traceback.print_exc(file=sys.stderr)
-            with contextlib.suppress(Exception):
-                run.now("broken", reason=f"the root helper failed: {type(e).__name__}; its log says how: journalctl -u lid-homelab-root")
+                self.follow(run, of)
+        except Exception as e:
+            self.give_up(e, run, of)
         finally:
             with self.lock:
                 self.busy = None
+        self.write_down(run, of)
+
+    @staticmethod
+    def follow(run, of):
+        """An undo ends as the run it undoes does."""
+        run.now(of.about["state"], **({"reason": of.about["reason"]} if of.about["state"] == "broken" else {}))
+
+    @staticmethod
+    def give_up(error, *runs):
+        """After an error that nobody foresaw. Nothing of it is taken up again: nobody knows how things stand, and the owner is told so."""
+        traceback.print_exception(error, file=sys.stderr)
+        for run in filter(None, runs):
+            run.now("broken", reason=f"the root helper failed: {type(error).__name__}; its log says how: journalctl -u lid-homelab-root")
+
+    # @spec APPLY-044
+    def write_down(self, *runs):
+        """Try until it is written how they ended, for the disk may have been full."""
+        for run in filter(None, runs):
+            while run.unwritten and not run.write():
+                time.sleep(5)
+            self.live.pop(run.id, None)
 
     def take_up(self):
         """Take back what a stop cut short. The helper answers meanwhile, and begins nothing else."""
+        done = []
         try:
-            for run in self.runs():
-                if run.about["state"] in OVER:
-                    continue
-                if run.about["kind"] == "undo":
-                    of = self.run(run.about["of"])
-                    if of.about["state"] not in OVER or of.about["state"] == "applied":
-                        of.take_back()
-                    run.now(of.about["state"], **({"reason": of.about["reason"]} if of.about["state"] == "broken" else {}))
-                elif not any(r.about.get("of") == run.id and r.about["state"] not in OVER for r in self.runs()):
-                    run.take_up()
+            left = [r for r in self.runs() if r.about["state"] not in OVER]
+            self.live |= {r.id: r for r in left}
+            for run in sorted(left, key=lambda r: r.about["kind"] != "undo"):  # which take the run they undo along
+                of = self.run(run.about["of"]) if run.about["kind"] == "undo" else None
+                try:
+                    if of:
+                        self.live[of.id] = of
+                        if of.about["state"] not in OVER or of.about["state"] == "applied":
+                            of.take_back()
+                        self.follow(run, of)
+                    elif run.about["state"] not in OVER:
+                        run.take_up()
+                except Exception as e:
+                    self.give_up(e, run, of)
+                done += [run, of]
         except Exception:
             traceback.print_exc(file=sys.stderr)
         finally:
             with self.lock:
                 self.busy = None
+        self.write_down(*done)
 
     # ---- Requests ----
 
@@ -454,7 +727,7 @@ class Helper:
         if run is None:
             return {"state": None}
         got = {"state": run.about["state"], "reason": run.about.get("reason")}
-        return got | ({"changed": self.changed(run)} if run.about["state"] == "applied" else {})
+        return got | ({"changed": self.changed(run), "above": self.above(run)} if run.about["state"] == "applied" else {})
 
     # @spec APPLY-039
     def output(self, number):
@@ -465,7 +738,7 @@ class Helper:
         except FileNotFoundError:
             return {"text": ""}
 
-    VERBS = {"begin": ("said", "signature", "key", "package"), "state": ("id",), "output": ("id",)}
+    VERBS = {"begin": ("said", "signature", "key", "package"), "state": ("id",), "output": ("id",), "knows": ("key",), "void": ("id",)}
 
     # @spec APPLY-020
     def serve(self, conn):
@@ -478,7 +751,7 @@ class Helper:
                 verb = doc.pop("verb", None)
                 if not isinstance(verb, str) or verb not in self.VERBS or set(doc) != set(self.VERBS[verb]) or not all(isinstance(v, str) for v in doc.values()):
                     raise Refused("the root helper does not know that request")
-                got = {"begin": self.begin, "state": lambda id: self.state_of(id), "output": lambda id: self.output(id)}[verb](**doc)
+                got = {"begin": self.begin, "state": lambda id: self.state_of(id), "output": lambda id: self.output(id), "knows": self.knows, "void": lambda id: self.void(id)}[verb](**doc)
                 wire.send(conn, {"ok": got}, limit=30)
             except Refused as e:
                 wire.send(conn, {"refused": e.problems}, limit=5)
@@ -526,30 +799,55 @@ def need_root(what):
         raise Refused(f"this needs root: sudo lid-homelab {what}")
 
 
-# @spec APPLY-026
-def trust(config, state=STATE):
-    """Make the owner's present public key the one the helper believes."""
+def ask_password():
+    if sys.stdin.isatty():
+        return getpass.getpass("The password you set on the page: ")
+    return sys.stdin.readline().rstrip("\n")
+
+
+# @spec APPLY-026, APPLY-027
+def trust(config, state=STATE, ask=ask_password):
+    """Make the owner's present public key the one the helper believes. The files are in the owner's folder, where any program of the owner's can
+    put others. So the key has to be one that the owner's password opens, and that does not open without it."""
     need_root("trust")
     if not os.path.isdir(state):
         raise Refused("the root helper is not installed here")
+    kept = {}
     try:
-        with open(Path(config["paths.state"]) / "key" / "approval.pub", encoding="ascii", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)) as f:
-            key = " ".join(f.read(1000).split()[:2])
-    except (OSError, ValueError):
+        for name in ("approval", "approval.pub"):
+            with open(Path(config["paths.state"]) / "key" / name, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+                kept[name] = f.read(10000)
+        public = " ".join(kept["approval.pub"].decode("ascii").split()[:2])
+    except FileNotFoundError:
         raise Refused("no password is set on the page yet") from None
-    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]{20,200}", key):
+    except (OSError, ValueError):
+        raise Refused("the owner's key cannot be read") from None
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]{20,200}", public):
         raise Refused("the owner's public key is not in the right form")
-    put_key(state, key)
-    return "The root helper now carries out what is signed with your present password."
+    password = ask()
+    check_password(password)
+    with tempfile.TemporaryDirectory(prefix=".trust-", dir=state) as tmp:
+        key = Path(tmp) / "approval"
+        key.touch(0o600)
+        key.write_bytes(kept["approval"])
+        if keygen("-y", "-P", "", "-f", key)[0] == 0:
+            raise Refused("the key in the owner's folder opens without a password, so it is not the one the page made. Something has put it there")
+        said = os.urandom(32).hex().encode()
+        signature = must(keygen("-Y", "sign", "-n", NAMESPACE, "-f", key, passwords=(password,), data=said), "sign with the owner's key")
+    if not Approval.ask_keygen(public.split(), said, signature):
+        raise Refused("the owner's public key is not that of the key which the password opens. Something has changed it")
+    put_key(state, public)
+    return "The root helper now carries out what you sign with this password."
 
 
 # @spec APPLY-036
 def put_back(number, state=STATE):
     """What an undo script calls. It works for a run that is being undone, and for no other."""
     need_root("put-back")
+    os.umask(0o022)
     path = Path(state) / number if ID.fullmatch(number) else None
     run = Run(path) if path and path.is_dir() else None
-    if run is None or run.about["state"] != "undoing":
+    if run is None or os.environ.get(UNDOES) != number:
         raise Refused("put-back is for an undo script, while it runs")
     problems = run.put_back()
     if problems:
@@ -572,6 +870,8 @@ def main(config, state=STATE, path=SOCKET):
     need_root("root")
     from .desk import tell_systemd
     os.umask(0o022)  # for what scripts make; the helper's own folder is closed to others
+    if own_cgroup() is None:
+        print("there is no control group to divide, so what a script leaves running in a session of its own is not ended", file=sys.stderr)
     helper = Helper(state, pwd.getpwnam(config["owner.account"]).pw_uid)
     helper.busy = next((r for r in helper.runs() if r.about["state"] not in OVER), None)
     helper.listen(path)

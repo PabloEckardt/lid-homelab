@@ -30,6 +30,9 @@ class Base(test_runner.Base):
         super().setUp()
         self.etc = self.top / "etc"
         self.etc.mkdir()
+        trusted = mock.patch.object(root, "TRUSTED", {0, 65534, os.getuid()})  # in a namespace, / belongs to nobody
+        trusted.start()
+        self.addCleanup(trusted.stop)
         (self.etc / "old").write_text("before\n")
         self.helper = None
         self.start_helper()
@@ -49,7 +52,9 @@ class Base(test_runner.Base):
     def start_helper(self):
         if self.helper:
             self.stop_helper()
-        (self.top / "root").mkdir(exist_ok=True)
+        if not (self.top / "root").exists():
+            (self.top / "root").mkdir()
+            root.put_key(self.top / "root", " ".join(self.runner.approval.public_key().split()[:2]))
         self.helper = root.Helper(self.top / "root", os.getuid())
         self.helper.listen(self.top / "root.sock")
         self.serving = threading.Thread(target=self.helper.serve_all, daemon=True)
@@ -68,7 +73,7 @@ class Base(test_runner.Base):
         while self.helper.busy and time.monotonic() < end:
             time.sleep(0.02)
 
-    def change(self, do="", check="true", undo="", touches=("old",), uses=(), at=HERE, **files):
+    def change(self, do="true", check="true", undo="", touches=("old",), uses=(), at=HERE, **files):
         listed = f"touches = {json.dumps([str(self.etc / t) for t in touches])}\nuses = {json.dumps(list(uses))}\n"
         return {f"{at}/do": do + "\n", f"{at}/check": check + "\n", f"{at}/undo": undo + "\n", f"{at}/change.toml": listed, **files}
 
@@ -139,7 +144,9 @@ class Changes(Base):
         def without(name):
             return {k: v for k, v in good.items() if k != f"{HERE}/{name}"}
         long = "x" * 200000
-        for files, said in ((without("do"), ["lacks do"]), ({**without("undo"), f"{HERE}/README": "x"}, ["lacks undo", "README, which is no part"]), ({**good, toml: "touches = ["}, ["not TOML"]),
+        for files, said in ((without("do"), ["lacks do"]), ({**good, f"{HERE}/check": " \n"}, ["check is blank"]), ({**good, f"{HERE}/do": "echo 0\ufe0e\n"}, ["do holds a character that cannot be seen (U+FE0E)"]),
+                            ({**good, toml: 'touches = ["/etc/a\u00a0b"]\nuses = []\n'}, ["touches has '/etc/a"]), ({**good, toml: 'touches = ["/etc/a\ufe0f"]\nuses = []\n'}, ["change.toml holds a character that cannot be seen (U+FE0F)"]),
+                            (self.change(uses=["services/a\u00a0b"], **{"services/a\u00a0b": "x"}), ["name that cannot be shown"]), ({**without("undo"), f"{HERE}/README": "x"}, ["lacks undo", "README, which is no part"]), ({**good, toml: "touches = ["}, ["not TOML"]),
                             ({**good, toml: "touches = []\nmore = 1\n"}, ["lacks uses", "not known: more"]), ({**good, toml: 'touches = "x"\nuses = "y"\n'}, ["touches is a list", "uses is a list"]),
                             ({**good, toml: 'touches = ["etc/x", "/etc", "/etc/../x", "/etc/x/", 1, "/etc/a", "/etc/a", "/etc/a/b"]\nuses = []\n'},
                              ["'etc/x', which", "'/etc', which", "'/etc/../x', which", "'/etc/x/', which", "'1', which", "/etc/a twice", "/etc/a/b, which lies in /etc/a"]),
@@ -160,6 +167,17 @@ class Changes(Base):
         self.merged(without("do"))
         self.assertEqual((self.last()["kind"], self.state_of()), ("returned", "running"))
         self.hand(good)  # put right, by the same session
+        self.assertEqual((self.state_of(), self.on()), ("merged", "to-apply"))
+
+
+    # @spec APPLY-005
+    def test_a_change_in_a_place_that_is_not_safe(self):
+        (self.etc / "open").mkdir()
+        (self.etc / "open").chmod(0o777)
+        self.merged(self.change(touches=("open/x",)))
+        self.assertEqual((self.last()["kind"], self.state_of()), ("returned", "running"))
+        self.assertIn("others than root can write in", self.last()["reason"])
+        self.hand(self.change(touches=("open",)))
         self.assertEqual((self.state_of(), self.on()), ("merged", "to-apply"))
 
 
@@ -234,7 +252,12 @@ class Applying(Base):
         # @spec APPLY-014
         self.apply("two", "other")
         self.settled()
-        self.applier.undo(PASSWORD, "photos", "one", [])
+        with self.assertRaisesRegex(Refused, "other/two was applied later"):  # @spec APPLY-048
+            self.applier.undo(PASSWORD, "photos", "one", [])
+        for epic, walk in (("other", "two"), ("photos", "one")):
+            self.applier.undo(PASSWORD, epic, walk, [])
+            self.settled()
+        self.apply("two", "other")
         self.settled()
         self.assertEqual(self.look()["later"], "other/two")
         with self.assertRaisesRegex(Refused, "other/two was merged later"):
@@ -262,11 +285,63 @@ class Applying(Base):
 
     # @spec APPLY-025
     def test_another_key(self):
-        root.put_key(self.top / "root", "ssh-ed25519 " + "A" * 68)
+        """Said on the page, and before anything is signed."""
         self.merged(self.change())
-        with self.assertRaisesRegex(Refused, "sudo lid-homelab trust"):
+        events = len(self.record.epic("photos").events)
+        for make in (lambda: root.put_key(self.top / "root", "ssh-ed25519 " + "A" * 68), (self.top / "root/approval.pub").unlink):  # @spec APPLY-028
+            make()
+            self.assertIn("sudo lid-homelab trust", self.look()["problem"])
+            with self.assertRaisesRegex(Refused, "sudo lid-homelab trust"):
+                self.apply()
+        self.assertEqual((self.on(), len(self.record.epic("photos").events)), ("to-apply", events))
+
+    # @spec APPLY-029
+    def test_what_was_refused_is_not_begun_later(self):
+        self.merged(self.change(f"echo x > '{self.etc}/old'"))
+        sent, real = [], apply.wire.ask
+
+        def ask(verb, **more):
+            if verb == "begin":
+                sent.append(more)
+                raise apply.wire.Refusal(["no"])
+            return real(verb, **more)
+        with mock.patch.object(apply.wire, "ask", ask), self.assertRaises(Refused):
             self.apply()
-        self.assertEqual((self.on(), self.last()["kind"]), ("to-apply", "not-applied"))
+        self.assertEqual(self.last()["kind"], "not-applied")
+        with self.assertRaisesRegex(apply.wire.Refusal, "has been used"):  # by a program that kept what was signed
+            real("begin", **sent[0])
+        self.assertEqual((self.etc / "old").read_text(), "before\n")
+
+    # @spec APPLY-014
+    def test_walks_into_two_branches(self):
+        """Neither is on the other's branch, so the time of the merge tells which was later."""
+        self.merged(self.change("true"))
+        first = self.look()
+        self.git(self.repo, "branch", "side", self.base)
+        self.git(self.work, "reset", "-q", "--hard", self.base)
+        commit = self.commit(self.work, self.change(at="changes/other/two"))
+        self.git(self.repo, "fetch", "-q", self.work, commit)
+        self.epic("other", card("two", scope=["services/**"], merge_into="side"))
+        self.started("two", "other")
+        self.record.add("other", {"kind": "handed-in", "by": "agent", "walk": "two", "commit": commit})
+        time.sleep(1.1)  # the record tells seconds apart
+        self.record.add("other", {"kind": "merged", "by": "desk", "walk": "two", "commit": commit, "change": True})
+        self.apply("two", "other")
+        self.settled()
+        self.assertEqual((first["later"], self.look()["later"]), (None, "other/two"))
+        self.applier.undo(PASSWORD, "other", "two", [])
+        self.settled()
+        self.apply()
+        self.settled()
+        # @spec APPLY-048
+        self.assertIsNone(self.look("two", "other")["later"])
+        self.apply("two", "other")
+        self.settled()
+        self.assertEqual(self.look()["above"], "other/two")
+        events = len(self.record.epic("photos").events)
+        with self.assertRaisesRegex(Refused, "other/two was applied later"):
+            self.applier.undo(PASSWORD, "photos", "one", [])
+        self.assertEqual(len(self.record.epic("photos").events), events)
 
     # @spec APPLY-050, APPLY-051
     def test_restarts(self):
@@ -277,13 +352,14 @@ class Applying(Base):
         self.assertEqual(self.on(), "applied")
         self.applier.undo(PASSWORD, "photos", "one", [])
         self.settled()
-        with mock.patch.object(apply.wire, "ask", side_effect=[{"state": None}, apply.wire.Broken("cut off")]):  # the desk ends before it was handed over
+        with mock.patch.object(apply.wire, "ask", side_effect=[{"problem": None}, apply.wire.Broken("cut off")]):  # the desk ends before it was handed over
             self.applier.apply(PASSWORD, "photos", "one", json.loads('"%s"' % hashlib.sha256(self.applier.package(self.runner.lab, "photos", self.record.epic("photos").walks["one"]).encode()).hexdigest()))
         self.assertEqual(self.on(), "applying")
         self.restart()
         self.settled()
         self.assertEqual((self.on(), self.last()["kind"]), ("to-apply", "not-applied"))
         self.assertIn("not begun", self.last()["reason"])
+        self.assertEqual(self.helper.void(self.applier.last(self.record.epic("photos").walks["one"], "applying"))["state"], "not-begun")
 
     # @spec APPLY-015
     def test_set_aside(self):

@@ -245,6 +245,7 @@ class Story(OnAMachine):
         self.assertTrue(os.path.exists(I.DESK) and os.path.exists(I.HANDS))
         self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
         self.assertRegex(r.stdout, r"as alex and without sudo:\n  lid-homelab interview")  # @spec INSTALL-068
+        self.assertIn("sudo lid-homelab trust", r.stdout)  # @spec INSTALL-069
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
         self.assertEqual(sh(PROGRAM, "config", "check").stdout, "ok\n")
         for program in ("/usr/bin/ssh-keygen", I.APP + "/bin/askpass"):
@@ -449,7 +450,7 @@ POST = {"name": "photos", "request": "Back up my photos.", "done": "A copy exist
 CHANGE = {
     "hello.service": "[Unit]\nDescription=Hello\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
     "change.toml": 'touches = ["/etc/systemd/system/hello.service", "/etc/lh-old"]\nuses = ["services/hello.service"]\n',
-    "do": "echo after > /etc/lh-old\nsleep 3\ninstall -m 644 services/hello.service /etc/systemd/system/hello.service\nsystemctl daemon-reload\nsystemctl enable --now hello\n",
+    "do": "setsid sh -c 'trap \"\" TERM; sleep 987' &\necho after > /etc/lh-old\nsleep 3\ninstall -m 644 services/hello.service /etc/systemd/system/hello.service\nsystemctl daemon-reload\nsystemctl enable --now hello\n",
     "check": "systemctl is-active hello\n",
     "undo": "systemctl disable --now hello || true\nput-back\ngrep before /etc/lh-old\nsystemctl daemon-reload\n"}
 APPROVE = """
@@ -639,13 +640,24 @@ class Services(OnAMachine):
             self.assertNotEqual(agent(command).returncode, 0, command)
         about = {"epic": "photos", "walk": "one"}
         shown = self.page("/api/machine?epic=photos&walk=one")["ok"]
+        # @spec APPLY-025, APPLY-026, APPLY-028
+        self.assertIn("sudo lid-homelab trust", shown["problem"])
+        self.assertIn("sudo lid-homelab trust", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"})["refused"][0])
+        for said, code in (("not the password", 1), ("a good password", 0)):
+            r = subprocess.run([PROGRAM, "trust"], input=said + "\n", capture_output=True, text=True)
+            self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        shown = self.page("/api/machine?epic=photos&walk=one")["ok"]
         self.assertEqual((shown["problem"], [f["path"] for f in shown["files"]]), (None, ["services/hello.service"]))
+        with self.assertRaisesRegex(R.NotDone, "/home/lidagent belongs to another account"):  # @spec APPLY-005
+            R.place_of("/home/lidagent/site/profile")
         self.assertIn("ok", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"}))
         for command in ("install", "uninstall"):
             r = sh(PROGRAM, command, "--yes")
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("the change of photos/one is being carried out", r.stderr)
         self.on_the_machine("applied")
+        self.assertEqual(sh("pgrep", "-x", "sleep", "-a").stdout.count("987"), 0)  # @spec APPLY-042
+        self.assertEqual(self.ok(sh("systemctl", "show", "-p", "Delegate", "--value", "lid-homelab-root")).strip(), "yes")
         self.assertEqual((sh("systemctl", "is-active", "hello").stdout, mode("/etc/systemd/system/hello.service"), old.read_text()), ("active\n", ("0o644", "root"), "after\n"))
         self.assertIn("ok", self.page("/api/undo", {**about, "changed": [], "password": "a good password"}))
         self.on_the_machine("undone")

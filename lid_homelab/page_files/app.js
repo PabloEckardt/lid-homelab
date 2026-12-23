@@ -290,7 +290,10 @@ function output(epic, walk) {
 
 /** What a merged walk does to the machine, and what the owner can do about it. */
 function machine(epic, walk, about) {
-  const key = `${epic.name}/${walk.name}`, got = ask("machine", epic, walk, S.mark), shown = got && got.ok, state = walk.machine;
+  const key = `${epic.name}/${walk.name}`, got = ask("machine", epic, walk, `${S.mark}${machine.again ? Math.floor(Date.now() / 5000) : ""}`), shown = got && got.ok, state = walk.machine;
+  // What stands in the way is put right outside the page, so it is asked for again and again.
+  clearTimeout(machine.again);
+  machine.again = shown && shown.problem ? setTimeout(drawSoon, 5000) : null;
   const reason = [...walk.events].reverse().find(e => e.kind !== "noted").reason, out = [el("div", { className: "row" }, el("h2", { textContent: "On the machine" }), el("span", { className: `tag ${V.MACHINE[state][1]}`, textContent: V.MACHINE[state][0] }))];
   if (reason) out.push(el("section", { className: "card yours" }, text(reason), state === "broken" ? el("p", { textContent: "The machine is in a state that nobody planned. Look at what the scripts said, and put it right by hand." }) : null));
   if (got && !shown) return [...out, el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
@@ -298,7 +301,7 @@ function machine(epic, walk, about) {
   const { cutUp, done } = toRead(shown.package), block = (words, value) => [el("h3", { textContent: words }), el("div", { className: "script" }, cutUp(value, true))];
   const open = ["to-apply", "rolled-back", "undone", "set-aside"].includes(state);
   const all = [el("p", { textContent: "These scripts run as root, on this machine." }), ...block("What it touches", shown.touches.join("\n") || "It lists nothing that it touches, so nothing is saved first."),
-    ...block("do", shown.do), ...block("check: is the result healthy?", shown.check), ...block("undo", shown.undo), ...shown.files.flatMap(f => block(`It uses ${f.path}${f.program ? ", a program" : ""}`, f.text || "(empty)"))];
+    ...block("do", shown.do), ...block("check: is the result healthy?", shown.check), ...block("undo", shown.undo.trim() ? shown.undo : "(empty: the saved files are put back, and nothing else is done)"), ...shown.files.flatMap(f => [...block("It uses", `${f.path}${f.program ? "\n(a program)" : ""}`), el("div", { className: "script" }, cutUp(f.text || "(empty)", true))])];
   done();
   out.push(fold(`package-${key}`, "The change", all, open), output(epic, walk));
   const aside = ["to-apply", "rolled-back", "broken"].includes(state) ? form(`aside-${key}`, { words: state === "broken" ? "I have dealt with it" : "Set it aside", action: "set-aside", make: () => about, done: "Set aside." }) : null;
@@ -306,7 +309,7 @@ function machine(epic, walk, about) {
     blocked: V.applyProblem(shown, read), make: () => ({ epic: epic.name, walk: walk.name, package: shown.package, password: given(`apply-${key}-password`) }), done: "It is being applied." }), aside));
   else if (state === "applied") out.push(fold(`undo-${key}`, "Undo it", [
     shown.changed.length ? el("div", { className: "card yours" }, el("p", { textContent: "These are not as the change left them. To undo it puts back what was there before, and takes out whatever changed them since:" }), el("p", { className: "text mono", textContent: shown.changed.join("\n") })) : null,
-    form(`undo-${key}`, { words: "Undo it on the machine", fields: [pass(`undo-${key}`)], action: "undo", blocked: shown.problem || "", make: () => ({ epic: epic.name, walk: walk.name, changed: shown.changed, password: given(`undo-${key}-password`) }), done: "It is being undone." })].filter(Boolean)));
+    form(`undo-${key}`, { words: "Undo it on the machine", fields: [pass(`undo-${key}`)], action: "undo", blocked: V.undoProblem(shown), make: () => ({ epic: epic.name, walk: walk.name, changed: shown.changed, password: given(`undo-${key}-password`) }), done: "It is being undone." })].filter(Boolean)));
   else if (aside) out.push(aside);
   return out;
 }

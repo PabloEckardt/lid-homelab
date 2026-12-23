@@ -24,6 +24,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from lid_homelab import root
 root.need_root = lambda what: None
+root.TRUSTED = {0, 65534}
 root.put_back(sys.argv[-1], sys.argv[2])
 """
 
@@ -50,11 +51,14 @@ class Base(unittest.TestCase):
         (self.etc / "old").chmod(0o640)
         self.put_back = self.top / "put_back.py"
         self.put_back.write_text(PUT_BACK)
-        program = (sys.executable, "-I", str(self.put_back), str(ROOT), str(self.state))
         real = root.Run.script
-        patch = mock.patch.object(root.Run, "script", lambda run, name, limit: real(run, name, limit, program))
+        patch = mock.patch.object(root.Run, "script", lambda run, name, limit: real(run, name, limit, (sys.executable, "-I", str(self.put_back), str(ROOT), str(self.state))))
         patch.start()
         self.addCleanup(patch.stop)
+        trusted = mock.patch.object(root, "TRUSTED", {0, 65534})  # in a namespace, / belongs to nobody
+        trusted.start()
+        self.addCleanup(trusted.stop)
+        root.put_key(self.state, " ".join((self.keys / "key.pub").read_text().split()[:2]))
         self.count = 0
         self.helper = root.Helper(self.state, os.getuid())
 
@@ -101,7 +105,7 @@ class Applying(Base):
         do = f"cp services/new '{self.etc}/new'\n./services/program > '{self.etc}/old'\ncat\numask; env; pwd\nps -o tty= -p $$ 2>/dev/null || true\necho done"
         with mock.patch.dict(os.environ, {"SECRET": "of the helper's"}):
             number, got = self.apply(do, f"test -s '{self.etc}/new'", files={"services/new": {"text": "a\r\n\tb", "program": False}, "services/program": {"text": "#!/bin/sh\necho ran\n", "program": True}})
-        self.assertEqual(got, {"state": "applied", "reason": None, "changed": []}, self.output(number))
+        self.assertEqual(got, {"state": "applied", "reason": None, "changed": [], "above": None}, self.output(number))
         self.assertEqual(self.files(), {"new": "a\n\tb", "old": "ran\n"})
         self.assertEqual((self.etc / "new").read_bytes(), b"a\r\n\tb")
         said = self.output(number)
@@ -154,6 +158,13 @@ class Applying(Base):
         number, got = self.apply(f"put-back; echo x > '{self.etc}/old'")  # only an undo has it
         self.assertEqual((got["state"], self.files()["old"]), ("rolled-back", "before\n"))
 
+    # @spec APPLY-036, APPLY-044
+    def test_put_back_while_nothing_can_be_written(self):
+        real = root.Run.write
+        with mock.patch.object(root.Run, "write", lambda run: run.about["state"] != "undoing" and real(run)):
+            number, got = self.apply(f"echo after > '{self.etc}/old'; false", undo=f"put-back; grep before '{self.etc}/old'")
+        self.assertEqual(got["state"], "rolled-back", self.output(number))
+
     # @spec APPLY-037
     def test_an_undo_that_fails(self):
         number, got = self.apply(f"echo after > '{self.etc}/old'; false", undo="exit 7")
@@ -204,12 +215,173 @@ class Applying(Base):
                 number, got = self.apply("touch " + str(self.etc / "ran"), touches=(name,))
             self.assertEqual(got["state"], "not-begun")
             self.assertIn(why, got["reason"])
-        (self.etc / "mount").mkdir()
-        if not os.getuid() and not subprocess.run(["mount", "-t", "tmpfs", "none", self.etc / "mount"], capture_output=True).returncode:
-            self.addCleanup(subprocess.run, ["umount", self.etc / "mount"])
-            number, got = self.apply("touch " + str(self.etc / "ran"), touches=("mount",))
-            self.assertIn("mounted filesystem", got["reason"])
+        os.link(self.etc / "many/1", self.etc / "second")
+        number, got = self.apply("touch " + str(self.etc / "ran"), touches=("many",))
+        self.assertIn("second name", got["reason"])
+        self.assertEqual(self.apply(touches=("many", "second"))[1]["state"], "applied")
+        # @spec APPLY-043
+        for how in (("-t", "tmpfs", "none"), ("--bind", self.etc / "many")):  # the second is the same filesystem once more
+            (self.etc / "data/deep").mkdir(parents=True, exist_ok=True)
+            self.mount(*how, self.etc / "data/deep")
+            for path in ("data", "data/deep"):
+                number, got = self.apply("touch " + str(self.etc / "ran"), touches=(path,))
+                self.assertEqual(got["state"], "not-begun")
+                self.assertIn("mounted filesystem", got["reason"])
         self.assertFalse((self.etc / "ran").exists())
+
+    def mount(self, *args):
+        subprocess.run(["mount", *map(str, args)], check=True, capture_output=True)
+        self.addCleanup(subprocess.run, ["umount", "-l", args[-1]], capture_output=True)
+
+    # @spec APPLY-043
+    def test_a_disk_that_the_change_mounted(self):
+        """What is on it stays, whoever puts back and whenever."""
+        disk = self.top / "disk"
+        disk.mkdir()
+        (disk / "photo").write_text("the only copy")
+        (self.etc / "there").mkdir()
+        self.addCleanup(subprocess.run, ["umount", "-l", self.etc / "there"], capture_output=True)
+        self.addCleanup(subprocess.run, ["umount", "-l", self.etc / "media"], capture_output=True)
+        for name in ("media", "there"):
+            for undo in ("", "put-back", f"put-back || true; umount '{self.etc}/{name}'; put-back"):
+                number, got = self.apply(f"mkdir -p '{self.etc}/{name}'; mount --bind '{disk}' '{self.etc}/{name}'", "false", undo, touches=(name,))
+                self.assertEqual((disk / "photo").read_text(), "the only copy", self.output(number))
+                self.assertEqual(got["state"], "rolled-back" if "umount" in undo else "broken", self.output(number))
+                self.assertIn("" if "umount" in undo else f"mounted at {self.etc}/{name}", got["reason"])
+                subprocess.run(["umount", self.etc / name], capture_output=True)
+            number, got = self.apply(f"mkdir -p '{self.etc}/{name}'; mount --bind '{disk}' '{self.etc}/{name}'", touches=(name,))
+            self.assertEqual(got, {"state": "applied", "reason": None, "changed": [str(self.etc / name)], "above": None})
+            self.helper.begin(*self.statement(kind="undo", walks={"one": {"apply": number, "changed": [str(self.etc / name)]}}), "")
+            self.assertEqual(self.ended(f"{self.count:032x}")["state"], "broken")
+            self.assertEqual((disk / "photo").read_text(), "the only copy")
+            subprocess.run(["umount", self.etc / name], capture_output=True)
+
+    # @spec APPLY-043
+    def test_a_mount_that_shows_the_same(self):
+        (self.etc / "there").mkdir()
+        self.addCleanup(subprocess.run, ["umount", "-l", self.etc / "there"], capture_output=True)
+        number, got = self.apply(f"mount --bind '{self.etc}/there' '{self.etc}/there'; false", touches=("there",))
+        self.assertEqual(got["state"], "broken")
+        self.assertIn(f"mounted at {self.etc}/there", got["reason"])
+
+    # @spec APPLY-005
+    def test_a_path_that_others_could_lead_elsewhere(self):
+        (self.etc / "real/in").mkdir(parents=True)
+        (self.etc / "link").symlink_to("real")
+        (self.etc / "open").mkdir()
+        (self.etc / "open").chmod(0o777)
+        (self.etc / "sticky/roots").mkdir(parents=True)
+        (self.etc / "sticky").chmod(0o1777)
+        for path, why in (("link/in/x", f"{self.etc}/link is a link; name the path it leads to, {self.etc}/real/in/x"), ("open/x", "others than root can write in"), ("open/x/y", "others than root can write in"),
+                          ("sticky/x", "others than root can write in"), ("sticky/new/x", "others than root can write in"), ("old/x", "is not a folder")):
+            number, got = self.apply("touch " + str(self.etc / "ran"), touches=(path,))
+            self.assertEqual(got["state"], "not-begun")
+            self.assertIn(why, got["reason"])
+        with mock.patch.object(root, "TRUSTED", {65534}):
+            number, got = self.apply("touch " + str(self.etc / "ran"), touches=("real/x",))
+            self.assertIn("belongs to another account than root", got["reason"])
+        self.assertFalse((self.etc / "ran").exists())
+        for path in ("open", "link", "real/in/x", "sticky/roots/x"):
+            self.assertEqual(self.apply(touches=(path,))[1]["state"], "applied", path)
+        # and when the way was opened while the change ran
+        (self.etc / "real/conf").write_text("before")
+        (self.etc / "aside").mkdir()
+        (self.etc / "aside/conf").write_text("not to be touched")
+        number, got = self.apply(f"cd '{self.etc}'; echo x > real/conf; mv real was; ln -s aside real; false", touches=("real/conf",))
+        self.assertEqual(got["state"], "broken")
+        self.assertIn("real is a link", got["reason"])
+        self.assertIn(f"its copy is {self.state}/{number}/saved/0", got["reason"])
+        self.assertEqual(((self.etc / "aside/conf").read_text(), (self.state / number / "saved/0").read_text()), ("not to be touched", "before"))
+
+    # @spec APPLY-030, APPLY-035
+    def test_folders_that_do_makes(self):
+        before = self.files()
+        number, got = self.apply(f"mkdir -p '{self.etc}/a/b'; echo x > '{self.etc}/a/b/c'; echo y > '{self.etc}/a/d'; false", touches=("a/b/c", "a/d"))
+        self.assertEqual((got["state"], self.files()), ("rolled-back", before), got)
+
+    # @spec APPLY-046
+    def test_what_a_touched_link_leads_to(self):
+        (self.etc / "link").symlink_to("old")
+        for do, touches, state in ((f"echo x > '{self.etc}/link'; false", ("link",), "broken"), (f"echo x > '{self.etc}/link'; false", ("link", "old"), "rolled-back"),
+                                   (f"ln -sfn other '{self.etc}/link'; false", ("link",), "rolled-back")):
+            number, got = self.apply(do, touches=touches)
+            self.assertEqual(got["state"], state, got)
+            self.assertIn(f"{self.etc}/old, which a touched link leads to" if state == "broken" else "", got["reason"])
+            self.assertEqual(os.readlink(self.etc / "link"), "old")
+            (self.etc / "old").write_text("before\n")
+
+    # @spec APPLY-047
+    def test_a_folder_of_any_depth(self):
+        deep = f"cd '{self.etc}'; mkdir -p new; cd new; mkdir -p $(printf 'd/%.0s' $(seq 1500)); "
+        number, got = self.apply(deep, touches=("new",))
+        self.assertEqual(got["state"], "applied", got)
+        number, got = self.apply(deep + "false", touches=("new",))
+        self.assertEqual(got["state"], "rolled-back", got)
+        subprocess.run(["rm", "-rf", self.etc / "new"], check=True)
+
+    # @spec APPLY-044
+    def test_a_full_disk(self):
+        """A small disk of its own, that the change fills to the last byte."""
+        fill = "dd if=/dev/zero of='{}' bs=4k 2>/dev/null; "
+        for where in ("helper", "both"):
+            with self.subTest(where):
+                disk = self.top / where
+                disk.mkdir()
+                self.mount("-t", "tmpfs", "-o", "size=1m", "none", disk)
+                state, etc = disk / "state", disk / "etc" if where == "both" else self.etc
+                state.mkdir()
+                etc.mkdir(exist_ok=True)
+                (etc / "old").write_text("before\n" * 20000)
+                root.put_key(state, " ".join((self.keys / "key.pub").read_text().split()[:2]))
+                self.helper, self.state = root.Helper(state, os.getuid()), state
+                waste = f"{disk}/waste"
+                for do, undo, end, why in ((f"echo after > '{etc}/old'; ({fill.format(waste)}) || true; false", f"rm '{waste}'; put-back", "rolled-back", "do ended with status 1"),
+                                           (f"({fill.format(waste)}) || true; echo said", f"rm '{waste}'", "applied", ""),
+                                           (f"({fill.format(etc / 'old')}) || true; false" if where == "both" else "false", "", "rolled-back", "do ended with status 1"),
+                                           (f"echo after > '{etc}/old'; ({fill.format(waste)}) || true; false", "", "broken" if where == "both" else "rolled-back", None)):
+                    package = json.dumps({**json.loads(self.package(do, undo=undo)), "touches": [str(etc / "old")]}, sort_keys=True)
+                    number = self.begin(package)
+                    got = self.ended(number)
+                    self.assertEqual(got["state"], end, (got, self.output(number)))
+                    self.assertIn(why or "", got["reason"] or "")
+                    if end == "rolled-back":
+                        self.assertEqual((etc / "old").read_text(), "before\n" * 20000)
+                    self.assertEqual([p.name for p in etc.iterdir() if p.name.startswith(".lid")], [])
+                    (disk / "waste").unlink(missing_ok=True)
+                    (etc / "old").write_text("before\n" * 20000)
+                # so full that not even a run can be made
+                (disk / "waste").unlink(missing_ok=True)
+                subprocess.run(["dd", "if=/dev/zero", f"of={waste}", "bs=1k"], capture_output=True)
+                with self.assertRaisesRegex(Refused, "No space left"):
+                    self.begin(self.package())
+                self.assertEqual([p for p in os.listdir(state) if p.startswith(".new")], [])
+                self.assertIsNone(self.helper.busy)
+                (disk / "waste").unlink()
+                end = time.monotonic() + 15
+                while root.under_way(state) and time.monotonic() < end:
+                    time.sleep(0.1)
+                self.assertIsNone(root.under_way(state))
+
+    # @spec APPLY-044
+    def test_what_cannot_be_written_down_is_told(self):
+        real = root.Run.write
+        full = [True]
+
+        def write(run):
+            if full[0] and run.about["state"] in ("undoing", "rolled-back"):
+                run.unwritten = True
+                return False
+            return real(run)
+        with mock.patch.object(root.Run, "write", write), mock.patch.object(root.time, "sleep", lambda s, real=time.sleep: real(min(s, 0.1))):
+            number, got = self.apply(f"echo after > '{self.etc}/old'; false")
+            self.assertEqual((got["state"], self.files()), ("rolled-back", {"old": "before\n"}))
+            self.assertEqual(json.loads((self.state / number / "state.json").read_text())["state"], "doing")
+            full[0] = False
+            end = time.monotonic() + 5
+            while root.under_way(self.state) and time.monotonic() < end:
+                time.sleep(0.02)
+        self.assertEqual(json.loads((self.state / number / "state.json").read_text())["state"], "rolled-back")
+        self.assertEqual(self.helper.live, {})
 
 
 class Undoing(Base):
@@ -241,6 +413,78 @@ class Undoing(Base):
         self.assertEqual(self.undo(number, [str(self.etc / "old")])["state"], "undone")
         self.assertEqual(self.files()["old"], "before\n")
 
+    # @spec APPLY-048
+    def test_the_later_one_first(self):
+        first, _ = self.apply(f"echo first > '{self.etc}/old'", touches=("old",))
+        other, _ = self.apply(touches=("new",))
+        second = self.begin(json.dumps({**json.loads(self.package(f"echo second > '{self.etc}/old'", touches=("old",))), "epic": "later"}, sort_keys=True), epic="later")
+        self.ended(second)
+        self.assertEqual([self.helper.state_of(n)["above"] for n in (first, other, second)], ["later/one", None, None])
+        with self.assertRaisesRegex(Refused, "later/one was applied later"):
+            self.undo(first, [str(self.etc / "old")])
+        self.helper.begin(*self.statement(epic="later", kind="undo", walks={"one": {"apply": second, "changed": []}}), "")
+        self.assertEqual(self.ended(f"{self.count:032x}")["state"], "undone")
+        self.assertEqual((self.files()["old"], self.helper.state_of(first)["above"]), ("first\n", None))
+        self.assertEqual(self.undo(first, [str(self.etc / "old")])["state"], "undone")
+        self.assertEqual(self.files()["old"], "before\n")
+
+    # @spec APPLY-041
+    def test_large_and_busy_folders(self):
+        (self.etc / "data").mkdir()
+        number, got = self.apply(f"truncate -s 40G '{self.etc}/data/image'; touch '{self.etc}/data/quick'", touches=("data",))
+        began = time.monotonic()
+        self.assertEqual(self.helper.state_of(number)["changed"], [])
+        with mock.patch.object(root, "MOST_MARKED", 1):  # too many to tell counts as changed
+            self.assertEqual(self.helper.state_of(number)["changed"], [str(self.etc / "data")])
+        self.assertEqual(self.undo(number)["state"], "undone")
+        self.assertLess(time.monotonic() - began, 5)
+        real = os.lstat
+        with mock.patch.object(root.os, "lstat", lambda p, **k: (_ for _ in ()).throw(FileNotFoundError(2, "gone")) if str(p).endswith("/quick") and threading.current_thread() is not threading.main_thread() else real(p, **k)):
+            number, got = self.apply(f"touch '{self.etc}/data/quick'", touches=("data",))
+        self.assertEqual((got["state"], got["changed"]), ("applied", [str(self.etc / "data")]))
+
+    # @spec APPLY-045
+    def test_an_undo_that_ends_the_helper(self):
+        class Stopped(BaseException):
+            pass
+        ran, real = [], root.Run.script
+
+        def script(run, name, limit):
+            ran.append(name)
+            if name == "undo":
+                raise Stopped
+            real(run, name, limit)
+        for how in ("fails", "undone by the owner"):
+            ran.clear()
+            with mock.patch.object(root.Run, "script", script), mock.patch.object(threading, "excepthook", lambda *_: None):
+                number = self.begin(self.package(f"echo after > '{self.etc}/old'{'; false' if how == 'fails' else ''}"))
+                while self.helper.busy:
+                    time.sleep(0.02)
+                if how != "fails":
+                    self.helper.begin(*self.statement(kind="undo", walks={"one": {"apply": number, "changed": []}}), "")
+                    while self.helper.busy:
+                        time.sleep(0.02)
+                for start in range(3):
+                    self.helper = root.Helper(self.state, os.getuid())
+                    with contextlib.suppress(Stopped):
+                        self.helper.take_up()
+            got = self.helper.state_of(number)
+            self.assertEqual((ran.count("undo"), got["state"], self.files()["old"]), (2, "broken", "before\n"))
+            self.assertIn("undo was cut off 2 times", got["reason"])
+            self.assertIsNone(root.under_way(self.state))
+
+    # @spec APPLY-047
+    def test_an_error_nobody_foresaw(self):
+        number, _ = self.apply(f"echo after > '{self.etc}/old'")
+        with mock.patch.object(root.Run, "put_back", side_effect=RecursionError), mock.patch.object(root.traceback, "print_exception"):
+            got = self.undo(number)
+        self.assertEqual([self.helper.state_of(n)["state"] for n in (number, f"{self.count:032x}")], ["broken", "broken"])
+        self.assertIn("RecursionError", got["reason"])
+        (self.etc / "old").write_text("the owner has put it right\n")
+        self.helper = root.Helper(self.state, os.getuid())
+        self.helper.take_up()
+        self.assertEqual(self.files()["old"], "the owner has put it right\n")
+
     # @spec APPLY-037
     def test_an_undo_that_fails(self):
         number, _ = self.apply(undo="exit 1")
@@ -259,11 +503,12 @@ class Undoing(Base):
                 pass
 
             def now(run, to, **more):
-                real(run, to, **more)
+                written = real(run, to, **more)
                 if to == step:
                     if to == "checking":
                         (self.etc / "old").write_text("half\n")
                     raise Stopped
+                return written
             hook = mock.patch.object(threading, "excepthook", lambda *_: None)
             stop = mock.patch.object(root.Run, "save", side_effect=Stopped) if step == "saving" else mock.patch.object(root.Run, "now", now)
             with hook, stop:
@@ -307,7 +552,7 @@ class Believing(Base):
         self.refused("does not hold", said, "00" * 100, key, good)
         self.refused("right form", said, "zz", key, good)
         self.refused("not the one that was signed", said, signature, key, good + " ")
-        self.refused("public key", said, signature, "ssh-rsa AAAA", good)
+        self.refused("sudo lid-homelab trust", said, signature, "ssh-rsa AAAA", good)
         for more, why in (({"kind": "approve"}, "not an apply"), ({"kind": "accept"}, "not an apply"), ({"kind": "accept", "walks": {"one": {"apply": "0" * 32, "changed": []}}}, "not an apply"), ({"format": 2}, "not an apply"), ({"walks": {}}, "not an apply"),
                           ({"walks": {"one": {"package": "x"}, "two": {"package": "x"}}}, "not an apply"), ({"id": "../../x"}, "not an apply"), ({"more": 1}, "not an apply"),
                           ({"epic": "other"}, "another walk"), ({"kind": "undo", "walks": {"one": {"apply": "0" * 32, "changed": []}}}, "not applied"),
@@ -316,7 +561,12 @@ class Believing(Base):
         for files, touches in (({"../out": {"text": "x", "program": False}}, ("old",)), ({}, ("../../x/../y",))):
             bad = self.package(files=files, touches=touches)
             self.refused("plain path", *self.statement(bad), bad)
-        self.assertFalse((self.state / "approval.pub").exists())  # nothing that is refused leaves a key behind
+        self.assertFalse((self.etc / "ran").exists())
+        # @spec APPLY-025
+        (self.state / "approval.pub").unlink()  # nobody has told the helper a key, and it takes none from who asks
+        self.refused("does not know your password yet.*sudo lid-homelab trust", *self.statement(good), good)
+        self.assertFalse((self.state / "approval.pub").exists())
+        self.assertIn("trust", self.helper.knows(key)["problem"])
         self.assertFalse((self.etc / "ran").exists())
 
     # @spec APPLY-022, APPLY-024, APPLY-025
@@ -331,20 +581,62 @@ class Believing(Base):
             self.helper.begin(*first, package)
         with self.assertRaisesRegex(Refused, "sudo lid-homelab trust"):
             self.begin(package, key="other")
-        # @spec APPLY-026
-        (self.top / "owner/key").mkdir(parents=True)
-        (self.top / "owner/key/approval.pub").write_text((self.keys / "other.pub").read_text())
-        with mock.patch.object(root, "need_root"):
-            root.trust({"paths.state": str(self.top / "owner")}, self.state)
-        self.ended(self.begin(package, key="other"))
-        with self.assertRaisesRegex(Refused, "sudo lid-homelab trust"):
-            self.begin(package)
+        self.assertEqual([self.helper.knows((self.keys / f"{k}.pub").read_text())["problem"] is None for k in ("key", "other")], [True, False])
+
+    # @spec APPLY-026, APPLY-027
+    def test_trust(self):
+        folder = self.top / "owner/key"
+
+        def put(password, public=None):
+            subprocess.run(["rm", "-rf", folder], check=True)
+            folder.mkdir(parents=True)
+            subprocess.run([approval.KEYGEN, "-q", "-t", "ed25519", "-a", "1", "-N", password, "-C", "", "-f", folder / "approval"], check=True)
+            if public:
+                (folder / "approval.pub").write_text(public)
+
+        def trust(password="the owner's own"):
+            with mock.patch.object(root, "need_root"):
+                return root.trust({"paths.state": str(self.top / "owner")}, self.state, lambda: password)
+        before = (self.state / "approval.pub").read_text()
+        with self.assertRaisesRegex(Refused, "no password is set"):
+            trust()
+        for args, why in ((("somebody else's",), "not the password"), (("",), "opens without a password"), (("the owner's own", (self.keys / "other.pub").read_text()), "not that of the key"),
+                          (("the owner's own", "ssh-rsa AAAA"), "right form")):
+            put(*args)
+            with self.assertRaisesRegex(Refused, why):
+                trust()
+        put("the owner's own")
+        for wrong in ("", "wrong", "not the password"):
+            with self.assertRaisesRegex(Refused, "not the password"):
+                trust(wrong)
+        (folder / "approval").rename(folder / "elsewhere")
+        (folder / "approval").symlink_to("elsewhere")
+        with self.assertRaisesRegex(Refused, "cannot be read"):
+            trust()
+        self.assertEqual((self.state / "approval.pub").read_text(), before)
+        put("the owner's own")
+        trust()
+        self.assertEqual((self.state / "approval.pub").read_text().split(), (folder / "approval.pub").read_text().split()[:2])
+        self.assertEqual([p for p in os.listdir(self.state) if p != "approval.pub"], [])
+
+    # @spec APPLY-029
+    def test_what_is_given_up(self):
+        package = self.package("touch " + str(self.etc / "ran"))
+        statement = self.statement(package)
+        self.assertEqual(self.helper.void(f"{1:032x}")["state"], "not-begun")
+        with self.assertRaisesRegex(Refused, "has been used"):
+            self.helper.begin(*statement, package)
+        number, _ = self.apply()
+        self.assertEqual(self.helper.void(number)["state"], "applied")  # too late
+        with self.assertRaises(Refused):
+            self.helper.void("../x")
 
     # @spec APPLY-020
     def test_who_may_ask(self):
         path = self.top / "root.sock"
         self.helper.listen(path)
         self.addCleanup(self.helper.listener.close)
+        self.addCleanup(setattr, self.helper, "ending", True)
         threading.Thread(target=self.helper.serve_all, daemon=True).start()
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         self.assertEqual(wire.ask("state", id="0" * 32, path=str(path)), {"state": None})
@@ -362,7 +654,7 @@ class Process(Base):
     # @spec APPLY-038
     def test_the_real_program_is_killed(self):
         """A helper of its own process is killed in the middle of `do`, and the next one takes the change back."""
-        code = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nfrom lid_homelab import root\nimport pwd\nroot.need_root = lambda what: None\n"
+        code = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nfrom lid_homelab import root\nimport pwd\nroot.need_root = lambda what: None\nroot.TRUSTED = {0, 65534}\n"
                 "root.main({'owner.account': pwd.getpwuid(os.getuid()).pw_name}, sys.argv[2], sys.argv[3])")
         path = str(self.top / "s")
 

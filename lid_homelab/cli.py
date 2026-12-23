@@ -111,7 +111,7 @@ def main(argv=None):
     look.add_argument("walk")
     look.set_defaults(run=work_command(lambda cfg, args: hands.attach(cfg, args.epic, args.walk)))
     commands.add_parser("page", help="how to reach the page from your computer").set_defaults(run=work_command(lambda cfg, args: page.how_to_reach(cfg)))
-    commands.add_parser("trust", help="have the root helper believe your present password's key; needs root").set_defaults(run=work_command(lambda cfg, args: root.trust(cfg)))
+    commands.add_parser("trust", help="let the root helper know the password you set on the page; needs root").set_defaults(run=work_command(lambda cfg, args: root.trust(cfg)))
     back = commands.add_parser("put-back", help="what an undo script calls to have its files put back")
     back.add_argument("id")
     back.set_defaults(run=work_command(lambda cfg, args: root.put_back(args.id)))

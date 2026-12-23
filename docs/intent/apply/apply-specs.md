@@ -8,6 +8,7 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-002**: If handed-in work has that folder and the change in it is not sound, then the desk shall return the work with every reason at once.
 - [x] **APPLY-003**: The package shall hold the scripts, the touched paths and every used file as they are in the merge commit, and nothing else of the repo.
 - [x] **APPLY-004**: When work with a change is merged, the desk shall record that the walk has one.
+- [x] **APPLY-005**: If a folder on the way to a touched path is a link, does not belong to root, or can be written by others than root, then the desk shall return the work and the helper shall run nothing, each naming that folder.
 
 ## Reading and signing
 
@@ -15,7 +16,7 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-011**: While any part of the package has not been on the screen, the page's button to apply shall not work and shall say so.
 - [x] **APPLY-012**: When the owner applies a change with the right password, the desk shall sign a statement that names the epic, the walk and the package's SHA-256, record `applying`, and hand statement, signature and package to the helper.
 - [x] **APPLY-013**: If the package is not the one the page showed, the password is wrong, the helper cannot be reached, or a run is under way, then the desk shall sign and record nothing and say why.
-- [x] **APPLY-014**: If a walk that was merged later touches a path of the change, a path above it or one below it, and is applied, then the desk shall refuse to apply the change and name that walk.
+- [x] **APPLY-014**: If a walk that was merged later, by the lab repo's history or, on another branch, by the time of its merge, touches a path of the change, a path above it or one below it, and is applied, then the desk shall refuse to apply the change and name that walk.
 - [x] **APPLY-015**: When the owner sets a change aside, the desk shall record it, and shall let the owner apply the change later.
 
 ## The helper
@@ -25,26 +26,36 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-022**: If a statement's id has been used or it was signed more than ten minutes ago, then the helper shall refuse.
 - [x] **APPLY-023**: If the package does not have the signed SHA-256, or names another epic or walk than the statement, then the helper shall refuse.
 - [x] **APPLY-024**: While a run is under way, the helper shall refuse to begin another.
-- [x] **APPLY-025**: When the helper has no copy of a key, it shall keep the first one it is given; when it has one, it shall refuse any other and name `sudo lid-homelab trust`.
-- [x] **APPLY-026**: When root runs `lid-homelab trust`, the owner's present public key shall take the place of the helper's copy.
+- [x] **APPLY-025**: If the helper has no copy of the owner's key, or the key it is given is another one, then it shall refuse, keep its copy as it is and name `sudo lid-homelab trust`.
+- [x] **APPLY-026**: When root runs `lid-homelab trust` and gives the password that opens the owner's present key, its public key shall take the place of the helper's copy.
+- [x] **APPLY-027**: If the password given to `trust` is wrong, the key opens without one, or it does not belong to the owner's public key, then `trust` shall change nothing and say so.
+- [x] **APPLY-028**: While the helper does not know the owner's key, the page shall name the command to run in place of a button that applies or undoes.
+- [x] **APPLY-029**: When the desk records that a statement was not begun, the helper shall refuse that statement from then on.
 
 ## A run
 
 - [x] **APPLY-030**: When a run begins, the helper shall save every touched path, with contents, owner, mode, times and extended attributes, or that it is not there, before it runs `do`.
-- [x] **APPLY-031**: If the touched paths come to more than 200 MiB or 20,000 files, or hold a mounted filesystem, a device or a socket, then the helper shall run nothing and say so.
+- [x] **APPLY-031**: If the touched paths come to more than 200 MiB or 20,000 files, or a filesystem is mounted at one or below it, or one holds a device, a socket or a file with another name outside them, then the helper shall run nothing and say so.
 - [x] **APPLY-032**: The helper shall run the scripts as root with `bash -eu -o pipefail`, in a folder that holds the used files under their paths in the repo, with no input and an environment of its own.
 - [x] **APPLY-033**: When `do` and `check` end with status 0, the run shall be `applied`.
-- [x] **APPLY-034**: If `do` or `check` ends with another status, or `do` takes longer than 30 minutes or `check` longer than 10, then the helper shall end it with all that it started, and take the change back.
+- [x] **APPLY-034**: If `do` or `check` ends with another status, or `do` takes longer than 30 minutes or `check` longer than 10, then the helper shall end it and take the change back.
 - [x] **APPLY-035**: When a change is taken back, the helper shall run `undo` and then put back every touched path that differs from what was saved, whatever status `undo` ended with.
 - [x] **APPLY-036**: When `undo` calls `put-back`, the saved files shall be back in their places before it goes on.
 - [x] **APPLY-037**: When a change has been taken back, the run shall be `rolled-back` or `undone` only if `undo` ended with status 0 and every touched path is as it was saved, and otherwise `broken` with the reason.
 - [x] **APPLY-038**: When the helper starts and finds a run that had begun `do`, `check` or `undo` and not ended, it shall take the change back; one that was still saving it shall end as not begun.
 - [x] **APPLY-039**: The helper shall keep what the scripts say, at most the first and the last 128 KiB, for the owner's account alone, and none of it shall be in the record.
+- [x] **APPLY-042**: When a script has ended or is ended, the helper shall end everything that it started and that runs in no unit of its own, before anything else is run or put back.
+- [x] **APPLY-043**: While a filesystem is mounted at a touched path or below it, the helper shall neither remove nor replace that path, and the run shall end `broken`, naming the place.
+- [x] **APPLY-044**: If the disk is full, then a change that has begun shall still be taken back, one that has not shall end as not begun, and the desk shall be told how the run ended.
+- [x] **APPLY-045**: If `undo` has been cut off twice in a run, then the helper shall not run it again, shall put the files back and end the run as `broken`.
+- [x] **APPLY-046**: If a file that a touched link leads to is not listed and differs after a change was taken back, then the run shall be `broken` and name it.
+- [x] **APPLY-047**: When the helper meets an error it does not foresee, every run it was carrying out shall end as `broken`, and shall not be taken up at a later start.
 
 ## Undoing later
 
 - [x] **APPLY-040**: When the owner undoes an applied change with the right password, the helper shall take it back with what was saved when it was applied.
 - [x] **APPLY-041**: If a touched path is not as the change left it, then the page shall name it, and the helper shall refuse an undo whose statement does not name it.
+- [x] **APPLY-048**: While a change that was applied later and touches a path of this one, above or below it, is applied, the page and the helper shall refuse to undo this one and name the later one.
 
 ## The record
 

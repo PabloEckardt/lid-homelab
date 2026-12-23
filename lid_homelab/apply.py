@@ -2,13 +2,15 @@
 
 Design: docs/intent/apply/apply-design.md
 """
+import contextlib
 import hashlib
 import json
 import posixpath
 import tomllib
+import unicodedata
 
 from . import root, wire
-from .merge import LINK, SUBMODULE, Lab, names, overlaps, plain
+from .merge import LINK, SUBMODULE, Lab, names, plain
 from .record import Refused, text_problem
 
 SCRIPTS = ("do", "check", "undo")
@@ -20,21 +22,38 @@ def folder_of(epic, walk):
     return f"changes/{epic}/{walk}"
 
 
+def unseen(text, more=""):
+    """Why the owner could not read this as it is, or None. A selector that chooses how an emoji looks shows nothing after a digit or a letter."""
+    for c in sorted(set(text)):
+        if c in "\ufe0e\ufe0f":
+            return f"holds a character that cannot be seen (U+{ord(c):04X})"
+        if c not in more and (why := text_problem(f".{c}.")):
+            return "holds a carriage return" if c == "\r" else why
+    return None
+
+
 def read_text(lab, blob):
     """(text, why the owner could not read it)"""
     try:
         text = lab.git("cat-file", "blob", blob)[1].decode()
     except UnicodeDecodeError:
         return "", "is not text"
-    for c in sorted(set(text)):
-        if c not in "\n\t" and (why := text_problem(f".{c}.")):
-            return "", "holds a carriage return" if c == "\r" else why
-    return text, None
+    why = unseen(text, "\n\t")
+    return ("", why) if why else (text, None)
+
+
+def is_shown(path):
+    """Whether a path is seen as what it is."""
+    return not any(c in "\n\t" or c != " " and unicodedata.category(c) == "Zs" for c in path) and unseen(path) is None and text_problem(path) is None
 
 
 def is_place(path):
-    return (isinstance(path, str) and path.startswith("/") and path == posixpath.normpath(path) and not path.startswith("//") and path.count("/") > 1
-            and "\n" not in path and "\t" not in path and text_problem(path) is None)
+    return isinstance(path, str) and path.startswith("/") and path == posixpath.normpath(path) and not path.startswith("//") and path.count("/") > 1 and is_shown(path)
+
+
+def both(one, others):
+    """Whether two lists of paths on the machine have one in common, or one that lies in another."""
+    return any((a + "/").startswith(b + "/") or (b + "/").startswith(a + "/") for a in one for b in others)
 
 
 # @spec APPLY-002, APPLY-003
@@ -62,6 +81,7 @@ def change_of(lab, tree, epic, walk):
     for name in ours:
         texts[name], why = read_text(lab, ours[name][1])
         problems += [f"{folder}/{name} {why}"] if why else []
+    problems += [f"{folder}/{name} is blank" for name in ("do", "check") if not problems and not texts[name].strip()]
     if problems:
         return {}, problems
     try:
@@ -99,10 +119,23 @@ def change_of(lab, tree, epic, walk):
     files = {}
     for path, (mode, blob, _) in used.items():
         text, why = read_text(lab, blob)
-        if why or text_problem(path):
+        if why or not is_shown(path):
             problems.append(f"it uses {plain(path)}, which {why or 'has a name that cannot be shown'}")
         files[path] = {"text": text, "program": mode == "100755"}
     return {**texts, "touches": good, "files": files}, problems
+
+
+# @spec APPLY-002, APPLY-005
+def problems_of(lab, tree, epic, walk):
+    """What is wrong with the change that handed-in work ships: with the change itself, and with where on this machine it would write."""
+    change, problems = change_of(lab, tree, epic, walk)
+    for path in change["touches"] if change and not problems else ():
+        with contextlib.suppress(OSError):  # what the owner's account cannot look at, the helper will
+            try:
+                root.place_of(path)
+            except root.NotDone as e:
+                problems.append(f"{folder_of(epic, walk)}/change.toml: touches has {plain(str(e), 600)}")
+    return problems
 
 
 class Applier:
@@ -136,13 +169,19 @@ class Applier:
     def later(self, lab, epic, name, package):
         """Which walk that was merged later is applied and touches the same paths, or None."""
         mine = json.loads(package)
+
+        def merged(epic, walk):
+            return next(e["at"] for e in self.record.epic(epic).walks[walk].events if e["kind"] == "merged")
+
+        def before(one, other):
+            return lab.git("merge-base", "--is-ancestor", one, other, ok=(0, 1))[0] == 0
         for other in self.record.epics():
             for walk in other.walks.values() if not other.damaged else ():
                 if walk.machine != "applied" or (other.name, walk.name) == (epic, name):
                     continue
                 theirs = json.loads(self.package(lab, other.name, walk))
-                if (lab.git("merge-base", "--is-ancestor", mine["commit"], theirs["commit"], ok=(0, 1))[0] == 0
-                        and any(overlaps([a.lstrip("/"), a.lstrip("/") + "/**"], [b.lstrip("/"), b.lstrip("/") + "/**"]) for a in mine["touches"] for b in theirs["touches"])):
+                if both(mine["touches"], theirs["touches"]) and (before(mine["commit"], theirs["commit"]) or not before(theirs["commit"], mine["commit"])
+                                                                 and merged(other.name, walk.name) >= merged(epic, name)):
                     return f"{other.name}/{walk.name}"
         return None
 
@@ -155,10 +194,12 @@ class Applier:
             package = self.package(later_lab, epic, walk)
             later = self.later(later_lab, epic, name, package) if walk.machine in NEEDS else None
             applied = self.last(walk, "applying") if walk.machine == "applied" else None
-        got = {**json.loads(package), "package": hashlib.sha256(package.encode()).hexdigest(), "later": later, "changed": [], "problem": None}
+        got = {**json.loads(package), "package": hashlib.sha256(package.encode()).hexdigest(), "later": later, "changed": [], "above": None, "problem": None}
         try:
-            stands = self.ask("state", id=applied or "0" * 32)
-            got["changed"] = stands.get("changed", [])
+            got["problem"] = self.ask("knows", key=self.approval.public_key())["problem"] if self.approval.has_key() else "No password is set yet."
+            if applied:
+                stands = self.ask("state", id=applied)
+                got |= {"changed": stands.get("changed", []), "above": stands.get("above")}
         except wire.Broken as e:
             got["problem"] = str(e)
         return got
@@ -178,10 +219,13 @@ class Applier:
         busy = [f"{e.name}/{w.name}" for e in self.record.epics() for w in e.walks.values() if w.machine in ("applying", "undoing")]
         if busy:
             raise Refused(f"{busy[0]} is being carried out on the machine; wait for it to end")
+        self.approval.need_key()
         try:
-            self.ask("state", id="0" * 32)
+            problem = self.ask("knows", key=self.approval.public_key())["problem"]
         except wire.Broken as e:
-            raise Refused(str(e)) from None
+            problem = str(e)
+        if problem:
+            raise Refused(problem)
 
     # @spec APPLY-012, APPLY-013
     def apply(self, password, epic, name, package):
@@ -204,7 +248,10 @@ class Applier:
         walk = self.runner.walk(epic, name)[1]
         self.may(epic, name, "undoing")
         number = self.last(walk, "applying")
-        if not set(self.ask("state", id=number).get("changed", [])) <= set(changed):
+        stands = self.ask("state", id=number)
+        if stands.get("above"):
+            raise Refused(f"{stands['above']} was applied later and touches the same files; undo that one first")
+        if not set(stands.get("changed", [])) <= set(changed):
             raise Refused("something has changed the same files since your page showed this; look again")
         self.hand_over(password, epic, name, "undo", {"apply": number, "changed": changed}, "", {"kind": "undoing"}, "not-undone")
 
@@ -214,6 +261,8 @@ class Applier:
         try:
             self.ask("begin", said=said.decode(), signature=signature.hex(), key=self.approval.public_key(), package=package)
         except Refused as e:
+            with contextlib.suppress(Refused, wire.Broken):  # @spec APPLY-029
+                self.ask("void", id=number)
             self.runner.add(epic, name, otherwise, reason=plain("; ".join(e.problems), 2000))
             raise
         except wire.Broken:
@@ -231,7 +280,8 @@ class Applier:
             state = got["state"]
             reason = plain(got.get("reason") or "the root helper gave no reason", 2000)
             if state is None:
-                self.runner.add(epic, walk.name, otherwise, reason="The root helper knows nothing of it, so it was not begun.")
+                if self.ask("void", id=self.last(walk, walk.machine))["state"] == "not-begun":
+                    self.runner.add(epic, walk.name, otherwise, reason="The root helper knew nothing of it, so it was not begun.")
             elif state == "not-begun":
                 self.runner.add(epic, walk.name, otherwise, reason=reason)
             elif state in ("rolled-back", "broken"):

@@ -115,6 +115,9 @@ class Lab:
         git(LAB, "commit", "-q", "-m", "moved")
         self.event(epic, walk, "noted", text="Now it does." if to else "Nothing to do with it.")
 
+    def trust(self):
+        root.put_key(TOP / "root", " ".join(self.desk.approval.public_key().split()[:2]))
+
     def hand_in(self, epic, walk, files):
         subprocess.run(["rm", "-rf", WORK], check=True)
         git(TOP, "clone", "-q", "lab", "work")
@@ -133,6 +136,7 @@ class Lab:
 STATE.mkdir()
 (TOP / "root").mkdir()
 (TOP / "etc").mkdir()
+root.TRUSTED = {0, 65534, os.getuid()}
 helper = root.Helper(TOP / "root", os.getuid())
 helper.listen(TOP / "root.sock")
 threading.Thread(target=helper.serve_all, daemon=True).start()

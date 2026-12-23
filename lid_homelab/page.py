@@ -122,6 +122,8 @@ def visible(text):
             return f"⟨{len(c)} blanks⟩"
         return f"⟨U+{ord(c):04X}⟩" if c == "\r" or unicodedata.category(c) == "Zs" or text_problem(f".{c}") else c
     text = re.sub(r"[ \t]{41,}|\r(?!\n)|[^\n\r\t -~]", show, text)
+    # What chooses how an emoji looks shows nothing after anything else.
+    text = re.sub("[\ufe0e\ufe0f]", lambda m: m[0] if m.start() and unicodedata.category(m.string[m.start() - 1]) == "So" else f"⟨U+{ord(m[0]):04X}⟩", text)
     if text.isascii():
         return text
     out, over = [], 0
@@ -147,7 +149,8 @@ def machine(desk, epic, walk):
     """All of a walk's package, as it can be seen."""
     got = desk.applier.look(epic, walk, lambda: desk.changed)
     return got | {name: visible(got[name]) for name in ("do", "check", "undo")} | {
-        "files": [{"path": path, "text": visible(file["text"]), "program": file["program"]} for path, file in sorted(got["files"].items())]}
+        "touches": [visible(path) for path in got["touches"]],
+        "files": [{"path": visible(path), "text": visible(file["text"]), "program": file["program"]} for path, file in sorted(got["files"].items())]}
 
 
 # ---- HTTP ----

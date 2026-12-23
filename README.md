@@ -44,7 +44,7 @@ A walk that has to install or configure something ships three scripts, `do`, `ch
 
 You can undo a change later in the same way. Taking lid-homelab off leaves everything you have applied as it is. The [design](docs/intent/apply/apply-design.md) has the details.
 
-If you lose your password and set a new one, run `sudo lid-homelab trust` once, so that the program accepts what the new one signs.
+Once you have set your password on the page, run `sudo lid-homelab trust` on the machine. It asks for that password, and from then on the program accepts what it signs. After setting a new password because the old one is lost, run it again.
 
 ## Working on it
 

@@ -85,6 +85,11 @@ export function applyProblem(shown, read) {
   return read.has(shown.package) ? "" : "Read all of it first: the scripts, what they touch and every file they use.";
 }
 
+/** Why an applied change cannot be undone now, or "". */
+export function undoProblem(shown) {
+  return shown.problem || (shown.above ? `${shown.above} was applied later and touches the same files. Undo that one first.` : "");
+}
+
 /** Text cut at its lines, and long lines into pieces, so that each is small on the screen. Joined, they are the text. */
 export function pieces(text) {
   return text.match(/[^\n]{1,160}\n?|\n/gu) || [];

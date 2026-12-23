@@ -6,7 +6,7 @@ Design: docs/intent/work/runner/runner-design.md
 import contextlib
 import shlex
 
-from .apply import change_of, folder_of
+from .apply import change_of, folder_of, problems_of
 from .approval import handed_in
 from .merge import Lab, Moved, NotTaken, overlaps
 from .record import Refused
@@ -143,7 +143,7 @@ class Runner:
         terms = self.terms(walk)[0]
         verdict = lab.judge(commit, **{**terms, "scope": [*terms["scope"], f"{folder_of(epic, walk.name)}/**"]})
         if verdict.tree:
-            verdict.returned += change_of(lab, verdict.tree, epic, walk.name)[1]
+            verdict.returned += problems_of(lab, verdict.tree, epic, walk.name)
         return verdict
 
     # @spec WORK-RUNNER-040, WORK-RUNNER-041, WORK-RUNNER-051
