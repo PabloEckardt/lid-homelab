@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Find real people's details in what this repo is about to publish.
 
-  tools/privacy-scan --staged            what the next commit adds (the pre-commit hook)
-  tools/privacy-scan --message <file>    a commit message (the commit-msg hook)
-  tools/privacy-scan --history           everything ever committed (CI, and before first publishing)
+  tools/privacy-scan --staged            what the next commit adds
+  tools/privacy-scan --message <file>    a commit message
+  tools/privacy-scan --push              what a push sends, as git tells a pre-push hook on standard input
+  tools/privacy-scan --history           everything on every ref
 
 --require-names makes a missing private names list a failure. Design: docs/intent/privacy/privacy-design.md
 """
@@ -13,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 NAMES_FILE = Path("~/.config/lid-homelab/private-names")
@@ -20,71 +22,132 @@ ALLOW_FILE = ".privacy-allow"
 KINDS = ("ipv4", "ipv6", "mac", "email", "home", "host", "secret", "name", "binary")
 NEVER_ALLOWED = ("name", "secret")
 MADE_UP_ACCOUNTS = ("alex", "lidagent")
-SCISSORS = re.compile(r"^# -+ >8 -+$")
+SCISSORS = re.compile(r"\S+ -{24} >8 -{24}")
 
 
 class CannotScan(Exception):
     pass
 
 
-# ---- What is found. Each pattern starts only where a run of its characters starts, so a long line stays quick. ----
+# ---- What is found. Each finder yields (position, text). ----
+# Its patterns start only where a run of their characters starts, or look a bounded way ahead, so a long line stays quick.
 
 def nets(*texts):
     return [ipaddress.ip_network(t) for t in texts]
 
 
+IPV4 = re.compile(r"(?<![0-9])(?=([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?![0-9]))")
 IPV4_FINE = nets("127.0.0.0/8", "224.0.0.0/4", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "255.0.0.0/8",
                  "0.0.0.0/32", "10.0.0.0/32", "172.16.0.0/32", "192.168.0.0/32", "100.64.0.0/32", "169.254.0.0/32")
-IPV6_FOUND = nets("2000::/3", "fc00::/7", "fe80::/10")
+IPV6_START = re.compile(r"(?<![0-9A-Fa-f])(?:[23][0-9A-Fa-f]{3}|[Ff][CcDd][0-9A-Fa-f]{2}|[Ff][Ee][89ABab][0-9A-Fa-f]):")
+IPV6_RUN = re.compile(r"[0-9A-Fa-f:]{1,40}")
 IPV6_FINE = nets("2001:db8::/32", "3fff::/20", "2000::/128", "fc00::/128", "fd00::/128", "fe80::/128")
+PAIR = "[0-9A-Fa-f]{2}"
+MAC = re.compile(rf"(?<![0-9A-Fa-f]){PAIR}([:-]){PAIR}(?:\1{PAIR}){{4,}}(?![0-9A-Fa-f])")
 MAC_FINE = re.compile(r"0{12}|f{12}|00005e0053..")
-EMAIL_FINE = re.compile(r"(?:.*@(?:.+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)"
+EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL_FINE = re.compile(r".*@(?:.+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)"
                         r"|.*@users\.noreply\.github\.com|noreply@github\.com|git@github\.com|noreply@anthropic\.com"
-                        r"|.*\.(?:service|timer|socket|target|mount|automount|path|slice|scope))")
+                        r"|.*\.(?:service|timer|socket|target|mount|automount|path|slice|scope)")
+HOME = re.compile(r"/(?:home|Users)/+(\w[\w.-]*)")
+HOME_WINDOWS = re.compile(r"(?<![^\W_])[a-z]:\\{1,2}users\\{1,2}(\w[\w.-]*)", re.I)
+BEFORE_HOME = re.compile(r"[\w./+%@:$={}-]*")
+HOST = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
+SECRET = re.compile(r"-{4,5} ?BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY|PuTTY-User-Key-File-[0-9]"
+                    r"|(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
+                    r"|sk-[A-Za-z0-9_-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:xox[a-z]|xapp)-[A-Za-z0-9-]{20,}"
+                    r"|tskey-[A-Za-z0-9-]{16,}|AGE-SECRET-KEY-[A-Z0-9-]{40,})")
 
 
-def fine_ipv4(text):
-    try:
-        ip = ipaddress.IPv4Address(text)
-    except ValueError:
-        return True
-    return any(ip in net for net in IPV4_FINE)
+# @spec PRIVACY-001
+def ipv4(line):
+    after = 0
+    for m in IPV4.finditer(line):
+        numbers = [int(n) for n in m[1].split(".")]
+        if m.start() >= after and max(numbers) <= 255:
+            ip = ipaddress.IPv4Address(bytes(numbers))
+            if not any(ip in net for net in IPV4_FINE):
+                yield m.start(), m[1]
+                after = m.end(1)
 
 
-def fine_ipv6(text):
-    try:
-        ip = ipaddress.IPv6Address(text)
-    except ValueError:
-        return True
-    return not any(ip in net for net in IPV6_FOUND) or any(ip in net for net in IPV6_FINE)
+# @spec PRIVACY-002
+def ipv6(line):
+    after = 0
+    for m in IPV6_START.finditer(line):
+        if m.start() < after:
+            continue
+        run = IPV6_RUN.match(line, m.start())[0]
+        for end in range(len(run), 5, -1):  # the longest beginning of the run that is an address
+            if run[end - 1] != ":" and re.match("[0-9A-Fa-f]", line[m.start() + end:m.start() + end + 1]):
+                continue
+            try:
+                ip = ipaddress.IPv6Address(run[:end])
+            except ValueError:
+                continue
+            after = m.start() + end
+            if not any(ip in net for net in IPV6_FINE):
+                yield m.start(), run[:end]
+            break
 
 
-# @spec PRIVACY-001, PRIVACY-002, PRIVACY-003, PRIVACY-004, PRIVACY-005, PRIVACY-006, PRIVACY-007
-PATTERNS = [
-    ("ipv4", re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9]|\.[0-9])"), fine_ipv4),
-    ("ipv6", re.compile(r"(?<![0-9A-Fa-f:])[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![0-9A-Fa-f:])"), fine_ipv6),
-    ("mac", re.compile(r"(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"),
-     lambda t: MAC_FINE.fullmatch(re.sub("[:-]", "", t).lower())),
-    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9-])"),
-     lambda t: EMAIL_FINE.fullmatch(t.lower())),
-    ("home", re.compile(r"(?:(?<![A-Za-z0-9._-])/(?:home|Users)/|(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9_][A-Za-z0-9._-]*)"),
-     lambda t: re.split(r"[/\\]", t)[-1].rstrip(".") in MADE_UP_ACCOUNTS),
-    ("host", re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+"),
-     lambda t: not t.lower().endswith((".lan", ".ts.net"))),
-    ("secret", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
-                          r"|(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
-                          r"|sk-[A-Za-z0-9_-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[abeoprs]-[A-Za-z0-9-]{20,}"
-                          r"|tskey-[A-Za-z0-9-]{16,}|AGE-SECRET-KEY-1[A-Z0-9]{40,})"), lambda t: False),
-]
+# @spec PRIVACY-003
+def mac(line):
+    for m in MAC.finditer(line):
+        digits = re.sub("[:-]", "", m[0]).lower()
+        if len(digits) <= 30 and not (MAC_FINE.fullmatch(digits[:12]) or MAC_FINE.fullmatch(digits[-12:])):
+            yield m.start(), m[0]
+
+
+# @spec PRIVACY-004
+def email(line):
+    for m in EMAIL.finditer(line):
+        last = m[0].rpartition(".")[2]
+        if len(last) > 1 and last[0].isalpha() and not EMAIL_FINE.fullmatch(m[0].lower()):
+            yield m.start(), m[0]
+
+
+# @spec PRIVACY-005
+def home(line):
+    for m in HOME.finditer(line):
+        before = BEFORE_HOME.match(line[max(0, m.start() - 200):m.start()][::-1])[0][::-1]
+        root = re.split("[:=]", before)[-1]
+        absolute = not root or root[0] in "/$-"  # "-" for an option with its value joined on, as in -I/home/...
+        if absolute and not re.search("https?://", before) and m[1].rstrip(".") not in MADE_UP_ACCOUNTS:
+            yield m.start(), m[0]
+    for m in HOME_WINDOWS.finditer(line):
+        if m[1].rstrip(".") not in MADE_UP_ACCOUNTS:
+            yield m.start(), m[0]
+
+
+# @spec PRIVACY-006
+def host(line):
+    for m in HOST.finditer(line):
+        labels = m[0].lower().split(".")[1:]
+        if "lan" in labels or ("ts", "net") in zip(labels, labels[1:]):
+            yield m.start(), m[0]
+
+
+# @spec PRIVACY-007
+def secret(line):
+    for m in SECRET.finditer(line):
+        yield m.start(), m[0]
+
+
+# @spec PRIVACY-008
+def names_finder(names):
+    composed = sorted({unicodedata.normalize("NFC", n) for n in names}, key=len, reverse=True)
+    pattern = re.compile(r"(?<![^\W_])(?:%s)(?![^\W_])" % "|".join(map(re.escape, composed)), re.I)
+
+    def name(line):
+        for m in pattern.finditer(line if line.isascii() else unicodedata.normalize("NFC", line)):
+            yield m.start(), m[0]
+    return name
 
 
 class Scanner:
     def __init__(self, names, allowed):
-        self.patterns = list(PATTERNS)
-        if names:
-            longest_first = sorted(names, key=len, reverse=True)
-            self.patterns.append(("name", re.compile(
-                r"(?<![^\W_])(?:%s)(?![^\W_])" % "|".join(map(re.escape, longest_first)), re.I), lambda t: False))
+        self.finders = [ipv4, ipv6, mac, email, home, host, secret] + ([names_finder(names)] if names else [])
         self.allowed = allowed
         self.count = 0
 
@@ -94,50 +157,54 @@ class Scanner:
 
     def text(self, text):
         """[(line, column, kind)] for one text."""
-        found = []
-        for number, line in enumerate(text.split("\n"), 1):
-            for kind, pattern, fine in self.patterns:
-                for m in pattern.finditer(line):
-                    if not fine(m.group()) and (kind, m.group().lower()) not in self.allowed:
-                        found.append((number, m.start() + 1, kind))
-        return sorted(found)
+        return sorted((number, at + 1, finder.__name__)
+                      for number, line in enumerate(text.split("\n"), 1) for finder in self.finders
+                      for at, found in finder(line) if (finder.__name__, found.lower()) not in self.allowed)
 
     def scan_text(self, place, text):
         for line, column, kind in self.text(text):
             self.report(f"{place}:{line}:{column}", kind)
 
     def scan_label(self, place, text):
-        """A path or a person: reported by its kinds, without a position in it."""
+        """A path, a person or a ref's name: reported by its kinds, without a position in it."""
         kinds = sorted({kind for _, _, kind in self.text(text)})
         for kind in kinds:
             self.report(place, kind)
         return not kinds
 
+    # @spec PRIVACY-009
+    def scan_bytes(self, place, data, scan):
+        """A message or a person, which git stores in whatever encoding it was given."""
+        try:
+            scan(place, data.decode("utf-8"))
+        except UnicodeDecodeError:
+            self.report(place, "binary")
+
     # @spec PRIVACY-009, PRIVACY-023
-    def scan_file(self, path, blob, data, commit="", contents=True):
-        """One version of one file. A path that holds a finding is not printed."""
+    def scan_file(self, path, blob, data, commit=""):
+        """One version of one file; data is None for a submodule, which has a path and no contents here.
+        A path that holds a finding is not printed."""
         where = f"commit {commit} " if commit else ""
         name = os.fsdecode(path)
-        shown = name if name.isprintable() and " " not in name else ascii(name)
+        shown = name if name.isascii() and name.isprintable() and " " not in name else ascii(name)
         if not self.scan_label(f"{where}(a file's path)", name):
             shown = f"(the file with blob {blob[:12]})"
-        if not contents:
+        if data is None:
             return
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
-            text = None
-        if text is None or "\0" in text:
-            if ("binary", f"{name}@{blob}".lower()) not in self.allowed:
-                self.report(f"{where}{shown}:0:0", "binary")
-        else:
+            text = "\0"
+        if "\0" not in text:
             self.scan_text(f"{where}{shown}", text)
+        elif ("binary", f"{name}@{blob}".lower()) not in self.allowed:
+            self.report(f"{where}{shown}:0:0", "binary")
 
 
 # ---- git ----
 
 def git(*args, data=None, fails_ok=False):
-    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+    env = {k: v for k, v in os.environ.items() if k != "GIT_GRAFT_FILE"} | {"GIT_NO_REPLACE_OBJECTS": "1"}
     try:
         r = subprocess.run(["git", *args], input=data, capture_output=True, env=env)
     except OSError as e:
@@ -170,7 +237,7 @@ def changes(raw):
     tokens, commit = iter(raw.split(b"\0")), ""
     for token in tokens:
         if not token.startswith(b":"):
-            commit = token.decode().strip()[:64].split(" ")[0]
+            commit = token.decode().strip().split(" ")[0]
             continue
         _, mode, _, blob, status = token.decode().split(" ")
         path = next(tokens)
@@ -178,103 +245,143 @@ def changes(raw):
             yield commit, mode, blob, path
 
 
-GITLINK = "160000"
+def scan_files(scanner, files):
+    """files: (commit or "", mode, blob, path)"""
+    files = [(commit, blob, path, mode == "160000") for commit, mode, blob, path in files]
+    contents = objects(blob for _, blob, _, submodule in files if not submodule)
+    for commit, blob, path, submodule in files:
+        scanner.scan_file(path, blob, None if submodule else contents[blob][1], commit[:12])
 
 
 # @spec PRIVACY-030, PRIVACY-031
 def staged(scanner):
-    files = list(changes(git("diff-index", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", base())))
-    contents = objects(blob for _, mode, blob, _ in files if mode != GITLINK)
-    for _, mode, blob, path in files:
-        scanner.scan_file(path, blob, contents.get(blob, ("", b""))[1], contents=mode != GITLINK)
+    scan_files(scanner, changes(git("diff-index", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", base())))
     for who in ("AUTHOR", "COMMITTER"):
-        scanner.scan_label(f"(the {who.lower()} git would record)", person(git("var", f"GIT_{who}_IDENT")))
+        scanner.scan_bytes(f"(the {who.lower()} git would record)", person(git("var", f"GIT_{who}_IDENT")), scanner.scan_label)
+
+
+def head():
+    return git("rev-parse", "--verify", "--quiet", "HEAD", fails_ok=True)
 
 
 def base():
     """The commit the next one is compared with; the empty tree before the first."""
-    head = git("rev-parse", "--verify", "--quiet", "HEAD", fails_ok=True)
-    return (head or git("hash-object", "-t", "tree", "--stdin", data=b"")).decode().strip()
+    return (head() or git("hash-object", "-t", "tree", "--stdin", data=b"")).decode().strip()
 
 
 def person(line):
-    """'Name <email> time zone' without the time."""
-    return line.decode("utf-8", "replace").rpartition(">")[0]
+    """'Name <email>' from 'Name <email> time zone'."""
+    return line.rpartition(b">")[0]
 
 
 # @spec PRIVACY-032
 def message(scanner, file):
     try:
-        text = Path(file).read_bytes().decode("utf-8", "replace")
+        data = Path(file).read_bytes()
     except OSError as e:
         raise CannotScan(f"the message file cannot be read: {e.strerror}") from None
     kept = []
-    for line in text.split("\n"):
-        if SCISSORS.match(line):
+    for line in data.split(b"\n"):
+        if SCISSORS.fullmatch(line.decode("utf-8", "replace").rstrip()):
             break
-        kept.append("" if line.startswith("#") else line)
-    scanner.scan_text("(the commit message)", "\n".join(kept))
+        kept.append(line)
+    scanner.scan_bytes("(the commit message)", b"\n".join(kept), scanner.scan_text)
 
 
-# @spec PRIVACY-033, PRIVACY-034
+# @spec PRIVACY-033
 def history(scanner):
+    refs = git("for-each-ref", "--format=%(objectname) %(refname)").decode("utf-8", "surrogateescape")
+    tips = [line.split(" ", 1) for line in refs.split("\n") if line]
+    for _, ref in tips:
+        scanner.scan_label("(a branch's or tag's name)", ref)
+    reachable(scanner, [oid for oid, _ in tips] + ([head().decode().strip()] if head() else []))
+
+
+# @spec PRIVACY-036
+def push(scanner, lines):
+    tips = []
+    for line in lines.decode("utf-8", "surrogateescape").split("\n"):
+        if not line:
+            continue
+        fields = line.rsplit(" ", 3)
+        if len(fields) != 4 or not re.fullmatch("[0-9a-f]{40,64}", fields[1]):
+            raise CannotScan("standard input is not what git gives a pre-push hook")
+        _, oid, ref, _ = fields
+        if oid.strip("0"):  # all zeros: the push deletes the ref
+            tips.append(oid)
+            scanner.scan_label("(the name a branch or tag will have)", ref)
+    reachable(scanner, tips)
+
+
+# @spec PRIVACY-033, PRIVACY-034, PRIVACY-040
+def reachable(scanner, tips):
     if git("rev-parse", "--is-shallow-repository").strip() != b"false":
         raise CannotScan("this is a shallow clone, so its history is incomplete; run git fetch --unshallow first")
-    head = ["HEAD"] if git("rev-parse", "--verify", "--quiet", "HEAD", fails_ok=True) else []
-    # Oldest first, so that a finding is reported against the commit that brought it in.
-    commits = git("rev-list", "--topo-order", "--reverse", "--all", *head).decode().split()
+    if os.path.lexists(os.fsdecode(git("rev-parse", "--git-path", "info/grafts").rstrip(b"\n"))):
+        raise CannotScan("this repo has a grafts file (.git/info/grafts), which hides part of its history")
+    if not tips:
+        return
+    people_and_messages(scanner, tags(tips))
+    # Parents first, so that a finding in a file is reported against the earliest commit that held that version.
+    commits = git("rev-list", "--topo-order", "--reverse", "--stdin", data="".join(t + "\n" for t in tips).encode()).decode().split()
     raw = git("diff-tree", "--stdin", "-r", "-m", "--root", "--raw", "--no-renames", "--no-abbrev", "-z",
               data="".join(c + "\n" for c in commits).encode())
-    files = {}
+    first = {}
     for commit, mode, blob, path in changes(raw):
-        files.setdefault((blob, path), (commit, mode))
-    contents = objects(blob for (blob, _), (_, mode) in files.items() if mode != GITLINK)
-    for (blob, path), (commit, mode) in files.items():
-        scanner.scan_file(path, blob, contents.get(blob, ("", b""))[1], commit[:12], contents=mode != GITLINK)
-
-    refs = git("for-each-ref", "--format=%(objecttype) %(objectname) %(refname)").decode("utf-8", "surrogateescape")
-    tags = []
-    for line in refs.splitlines():
-        kind, oid, ref = line.split(" ", 2)
-        scanner.scan_label("(a branch's or tag's name)", ref)
-        if kind == "tag":
-            tags.append(oid)
-        elif kind != "commit":
-            raise CannotScan(f"a ref points at a {kind}, which this scan does not read")
+        first.setdefault((blob, path), (commit, mode, blob, path))
+    scan_files(scanner, first.values())
     people_and_messages(scanner, objects(commits))
-    while tags:  # a tag may point at another tag
-        found = objects(tags)
-        people_and_messages(scanner, found)
-        targets = [re.match(rb"object (\S+)\ntype (\S+)\n", data).groups() for _, data in found.values()]
-        if any(kind not in (b"commit", b"tag") for _, kind in targets):
-            raise CannotScan("a tag points at something other than a commit, which this scan does not read")
-        tags = [oid.decode() for oid, kind in targets if kind == b"tag"]
+
+
+def tags(tips):
+    """The tag objects among the tips, and those they point at in turn."""
+    all_tags, look = {}, tips
+    while look:
+        found = objects(look)
+        if any(kind not in ("commit", "tag") for kind, _ in found.values()):
+            raise CannotScan("a ref or tag points at something other than a commit, which this scan does not read")
+        new = {oid: got for oid, got in found.items() if got[0] == "tag"}
+        all_tags |= new
+        look = [data.split(b"\n", 1)[0].removeprefix(b"object ").decode() for _, data in new.values()]
+    return all_tags
+
+
+UNREAD_HEADERS = (b"tree", b"parent", b"object", b"type", b"encoding", b"gpgsig", b"gpgsig-sha256")
+SIGNATURE = re.compile(rb"(?m)^( ?-----BEGIN [A-Z]+ SIGNATURE-----)\n(?: ?[A-Za-z0-9+/=]*\n)*")
 
 
 def people_and_messages(scanner, found):
     for oid, (kind, data) in found.items():
-        head, _, body = data.partition(b"\n\n")
-        for line in head.split(b"\n"):
-            field, _, value = line.partition(b" ")
+        headers, _, body = data.partition(b"\n\n")
+        place = f"{kind} {oid[:12]}"
+        for header in headers.replace(b"\n ", b"\0").split(b"\n"):
+            field, _, value = header.partition(b" ")
             if field in (b"author", b"committer", b"tagger"):
-                scanner.scan_label(f"{kind} {oid[:12]} (its {field.decode()})", person(value))
-        scanner.scan_text(f"{kind} {oid[:12]} (its message)", body.decode("utf-8", "replace"))
+                scanner.scan_bytes(f"{place} (its {field.decode()})", person(value), scanner.scan_label)
+            elif field not in UNREAD_HEADERS:  # a tag's own name, and a merged tag kept whole in mergetag
+                scanner.scan_bytes(f"{place} (its headers)", unsigned(value.replace(b"\0", b"\n")), scanner.scan_text)
+        scanner.scan_bytes(f"{place} (its message)", unsigned(body), scanner.scan_text)
+
+
+def unsigned(data):
+    """Without the random letters of a signature, which hold a short name now and then."""
+    return SIGNATURE.sub(rb"\1\n", data)
 
 
 # ---- The names list and the exceptions ----
 
-# @spec PRIVACY-020, PRIVACY-021
+# @spec PRIVACY-020, PRIVACY-021, PRIVACY-025
 def private_names(required):
     try:
-        text = NAMES_FILE.expanduser().read_text(encoding="utf-8")
+        text = NAMES_FILE.expanduser().read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         text = ""
     except (OSError, UnicodeDecodeError):
         raise CannotScan(f"{NAMES_FILE} cannot be read") from None
     names = []
-    for number, line in enumerate(text.splitlines(), 1):
-        name = line.strip()
-        if name and not name.startswith("#"):
+    for number, line in enumerate(text.split("\n"), 1):
+        name = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].strip()
+        if name:
             if len(name) < 3:
                 raise CannotScan(f"{NAMES_FILE} line {number}: a name needs at least three characters")
             names.append(name)
@@ -288,9 +395,10 @@ def private_names(required):
 
 # @spec PRIVACY-022, PRIVACY-024
 def exceptions():
-    data = git("cat-file", "blob", f":{ALLOW_FILE}", fails_ok=True)
+    listed = git("ls-files", "--cached", "--", f":(top){ALLOW_FILE}")
+    data = git("cat-file", "blob", f":{ALLOW_FILE}") if listed else b""
     allowed = set()
-    for number, line in enumerate((data or b"").decode("utf-8", "replace").splitlines(), 1):
+    for number, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         entry, dash, reason = line.partition(" -- ")
@@ -304,11 +412,13 @@ def exceptions():
     return allowed
 
 
+# @spec PRIVACY-035, PRIVACY-041
 def main():
     parser = argparse.ArgumentParser(prog="privacy-scan", description="Find real people's details before they are published.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--staged", action="store_true")
     mode.add_argument("--message", metavar="FILE")
+    mode.add_argument("--push", action="store_true")
     mode.add_argument("--history", action="store_true")
     parser.add_argument("--require-names", action="store_true")
     args = parser.parse_args()
@@ -320,10 +430,18 @@ def main():
             staged(scanner)
         elif args.history:
             history(scanner)
+        elif args.push:
+            push(scanner, sys.stdin.buffer.read())
         else:
             message(scanner, args.message)
     except CannotScan as e:
         print(f"privacy-scan: could not scan: {e}", file=sys.stderr)
+        return 2
+    except Exception as e:  # a traceback could show what was being read, and its exit status would say "found"
+        at = e.__traceback__
+        while at.tb_next:
+            at = at.tb_next
+        print(f"privacy-scan: could not scan: {type(e).__name__} at line {at.tb_lineno} of the scan", file=sys.stderr)
         return 2
     if scanner.count:
         print(f"{scanner.count} found. Take each out, or, when it is fine to publish, add it to {ALLOW_FILE} with the reason.")

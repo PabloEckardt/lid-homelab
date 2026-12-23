@@ -17,7 +17,7 @@ Design: `privacy-design.md`. Code: `tools/privacy-scan`, `tools/install-hooks`, 
 ## Names list and exceptions
 
 - [x] **PRIVACY-020**: If the private names list is missing or holds no name, then the privacy scan shall say that it checked only the general kinds, and where `--require-names` is given it shall exit with status 2.
-- [ ] **PRIVACY-025**: The privacy scan shall read the private names list without a leading byte-order mark and without comments, which begin at a `#` that starts a line or follows a space.
+- [x] **PRIVACY-025**: The privacy scan shall read the private names list without a leading byte-order mark and without comments, which begin at a `#` that starts a line or follows a space.
 - [x] **PRIVACY-021**: If the private names list holds a name shorter than three characters, then the privacy scan shall exit with status 2 and give the line's number.
 - [x] **PRIVACY-022**: When the whole text of a finding is listed under its kind in `.privacy-allow` as git's index holds it, the privacy scan shall not report that finding.
 - [x] **PRIVACY-023**: When `.privacy-allow` lists a binary file's path with the blob id of the scanned contents, the privacy scan shall not report that file as `binary`; an entry with another blob id shall not count.
@@ -29,7 +29,7 @@ Design: `privacy-design.md`. Code: `tools/privacy-scan`, `tools/install-hooks`, 
 - [x] **PRIVACY-031**: When run with `--staged`, the privacy scan shall scan the names and email addresses of the author and committer that git would record on the next commit.
 - [x] **PRIVACY-032**: When run with `--message`, the privacy scan shall scan the named file down to git's scissors line, lines that start with `#` included.
 - [x] **PRIVACY-033**: When run with `--history`, the privacy scan shall scan every version of every file, every path, and the people and message of every commit and annotated tag, reachable from any ref or from `HEAD`, and every ref's name, including what later commits removed, what a merge commit alone introduced and a tag held in a merge commit's headers.
-- [ ] **PRIVACY-036**: When run with `--push`, the privacy scan shall scan what `--history` scans (PRIVACY-033) for the commits and tags named on standard input in the form git gives a `pre-push` hook, and the names their refs will have on the remote, and nothing reachable only from other refs.
+- [x] **PRIVACY-036**: When run with `--push`, the privacy scan shall scan what `--history` scans (PRIVACY-033) for the commits and tags named on standard input in the form git gives a `pre-push` hook, and the names their refs will have on the remote, and nothing reachable only from other refs.
 - [x] **PRIVACY-034**: If the repo is a shallow clone or has a grafts file, or a ref or tag to be scanned points at something other than a commit or a tag, then the privacy scan run with `--history` or `--push` shall exit with status 2.
 - [x] **PRIVACY-035**: If git fails, an object or a file cannot be read, or the scan itself fails, then the privacy scan shall exit with status 2.
 
@@ -40,8 +40,8 @@ Design: `privacy-design.md`. Code: `tools/privacy-scan`, `tools/install-hooks`, 
 
 ## Where it runs
 
-- [ ] **PRIVACY-050**: While the hooks are installed, git shall refuse a commit or a merge commit whose staged files, people or message hold a finding, on a branch that does not hold the scan too.
-- [ ] **PRIVACY-052**: While the hooks are installed, git shall refuse a push that would send a finding, however the commit holding it was made.
-- [ ] **PRIVACY-053**: When `tools/install-hooks` is run, it shall install the hooks for every working tree of the repo, replacing hooks it installed earlier.
-- [ ] **PRIVACY-054**: If a hook that `tools/install-hooks` did not write is in the way, or git is set to use another hooks folder, then `tools/install-hooks` shall change nothing, say which, and exit with status 1.
+- [x] **PRIVACY-050**: While the hooks are installed, git shall refuse a commit or a merge commit whose staged files, people or message hold a finding, on a branch that does not hold the scan too.
+- [x] **PRIVACY-052**: While the hooks are installed, git shall refuse a push that would send a finding, however the commit holding it was made.
+- [x] **PRIVACY-053**: When `tools/install-hooks` is run, it shall install the hooks for every working tree of the repo, replacing hooks it installed earlier.
+- [x] **PRIVACY-054**: If a hook that `tools/install-hooks` did not write is in the way, or git is set to use another hooks folder, then `tools/install-hooks` shall change nothing, say which, and exit with status 1.
 - [x] **PRIVACY-051**: The CI workflow shall run the tests and `--history` on every push and pull request, on a full clone.

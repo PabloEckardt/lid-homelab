@@ -1,4 +1,4 @@
-"""python3 -m lid_homelab config <check|show> [--file <path>]"""
+"""lid-homelab config <check|show> [--file <path>], started by bin/lid-homelab"""
 import argparse
 import json
 import sys
@@ -35,4 +35,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit("run bin/lid-homelab, which does not load files from the current folder")

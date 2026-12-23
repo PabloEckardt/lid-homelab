@@ -8,7 +8,8 @@ import stat
 import tomllib
 import unicodedata
 
-SYSTEM_PATH = "/etc/lid-homelab/config.toml"
+FOLDER = "/etc/lid-homelab"
+SYSTEM_PATH = FOLDER + "/config.toml"
 ROOT_UID = 0
 MAX_BYTES = 64 * 1024
 EXAMPLE = "config.example.toml"
@@ -103,7 +104,7 @@ def parse(data):
         doc = tomllib.loads(data.decode("utf-8"))
     except UnicodeDecodeError:
         raise Invalid("the file is not valid UTF-8") from None
-    except (tomllib.TOMLDecodeError, RecursionError) as e:
+    except (ValueError, RecursionError) as e:  # ValueError: TOML's own error, and a number too long to read
         raise Invalid(f"the file is not valid TOML: {e}") from None
 
     if "format" in doc and not (type(doc["format"]) is int and doc["format"] == 1):
@@ -116,8 +117,10 @@ def parse(data):
                 given.update({f"{name}.{key}": v for key, v in value.items()})
             else:
                 problems.append(f"{name} must be a table, written [{name}]")
-        else:
+        elif name in KEYS and "." not in name:
             given[name] = value
+        else:
+            problems.append(f"{_shown(name)} is not a key this version knows")
     problems += [f"{_shown(key)} is not a key this version knows" for key in given if key not in KEYS]
     problems += [f"{key} is missing" for key, default in KEYS.items() if default is REQUIRED and key not in given]
     values = {key: given.get(key, default) for key, default in KEYS.items()}
@@ -143,10 +146,10 @@ def _judge(values):
     sound = [key for key in PATHS if _plain_path(values[key])]
     problems += [f"{key} must be a plain absolute path at least two folders deep, such as {KEYS[key]}"
                  for key in PATHS if key not in sound]
-    for i, one in enumerate(sound):
-        for two in sound[i + 1:]:
-            a, b = values[one] + "/", values[two] + "/"
-            if a.startswith(b) or b.startswith(a):
+    places = [(f"the config file's own folder, {FOLDER},", FOLDER)] + [(key, values[key]) for key in sound]
+    for i, (one, a) in enumerate(places):
+        for two, b in places[i + 1:]:
+            if (a + "/").startswith(b + "/") or (b + "/").startswith(a + "/"):
                 problems.append(f"{one} and {two} overlap; each needs a folder of its own")
 
     port = values["page.port"]

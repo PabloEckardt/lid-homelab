@@ -1,0 +1,11 @@
+#!/bin/sh
+# lid-homelab privacy hook. Installed by tools/install-hooks under the name of each git hook it serves.
+scan=$(git rev-parse --show-toplevel)/tools/privacy-scan
+[ -f "$scan" ] || scan=$(dirname "$0")/privacy-scan
+case ${0##*/} in
+pre-commit | pre-merge-commit) set -- --staged ;;
+commit-msg) set -- --message "$1" ;;
+pre-push) set -- --push ;;
+*) echo "privacy-hook: not the name of a hook it serves" >&2; exit 2 ;;
+esac
+exec python3 "$scan" "$@"

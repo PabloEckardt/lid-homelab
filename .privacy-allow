@@ -1,3 +1,5 @@
 # What a person has judged fine to publish. See docs/intent/privacy/privacy-design.md, "Exceptions".
 # <kind>: <the whole text that was found> -- <reason>
 ipv4: 9.9.9.9 -- a public DNS resolver, the example in the privacy design
+host: x.lan.y -- an example of a setting's name in the privacy design
+host: box.ts.net.crt -- an example of a file's name in the privacy design

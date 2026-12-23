@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Install the privacy hooks into this repo's .git, for all its working trees.
+
+Design: docs/intent/privacy/privacy-design.md, "Hooks"
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+HOOKS = ("pre-commit", "pre-merge-commit", "commit-msg", "pre-push")
+# What marks an installed file as this tool's own: the start of its second line.
+OURS = {"privacy-hook": b"# lid-homelab privacy hook.", "privacy-scan": b'"""Find real people\'s details'}
+
+
+def git_path(*args):
+    out = subprocess.run(["git", "rev-parse", *args], cwd=TOOLS, capture_output=True, check=True).stdout
+    return Path(os.path.realpath(TOOLS / os.fsdecode(out.rstrip(b"\n"))))
+
+
+# @spec PRIVACY-053, PRIVACY-054
+def main():
+    try:
+        folder = git_path("--git-common-dir") / "hooks"
+        used = git_path("--git-path", "hooks")
+    except (OSError, subprocess.CalledProcessError):
+        return fail("this is not a git repo")
+    if used != Path(os.path.realpath(folder)):
+        return fail("git is set to look for hooks elsewhere (core.hooksPath); unset that first")
+
+    wanted = {folder / name: "privacy-hook" for name in HOOKS} | {folder / "privacy-scan": "privacy-scan"}
+    in_the_way = [path.name for path, source in wanted.items() if os.path.lexists(path) and not is_ours(path, source)]
+    if in_the_way:
+        return fail(f"another hook is in the way in {folder}: {', '.join(in_the_way)}")
+
+    folder.mkdir(exist_ok=True)
+    for path, source in wanted.items():
+        new = path.with_name(path.name + ".new")
+        new.write_bytes((TOOLS / source).read_bytes())
+        new.chmod(0o755)
+        os.replace(new, path)
+    print(f"installed: {', '.join(HOOKS)}")
+    return 0
+
+
+def is_ours(path, source):
+    try:
+        lines = path.read_bytes().split(b"\n", 2)
+    except OSError:
+        return False
+    return len(lines) > 1 and lines[1].startswith(OURS[source])
+
+
+def fail(why):
+    print(f"install-hooks: {why}. Nothing was changed.", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
