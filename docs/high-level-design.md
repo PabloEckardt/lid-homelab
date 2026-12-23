@@ -1,0 +1,155 @@
+# High-Level Design: lid-homelab
+
+## Problem
+
+People run homelabs from memory. A service is installed one evening, a port is opened to make it work, and a year later nobody can say why the port is open, what depends on it, or what breaks if it closes. The lab grows until its owner is afraid to touch it.
+
+Coding agents make growth cheap and make this worse. An agent will install, configure and expose things faster than its owner can follow, it does not say when it is out of its depth, and it leaves behind a result without the reasons for it.
+
+Linked-Intent Development (LID) answers the first half: every change goes from design to requirements to tests to code, and the reasons are kept. Used by hand it asks for its user at every step, which is too slow for a hobby and spends the same attention on a typo as on a firewall. And LID ends at code. It says nothing of the step that matters most in a lab, which is changing a running machine.
+
+## Approach
+
+lid-homelab is a package that sets up one Linux machine as a homelab run this way, and gives its owner a repo of their own that describes the lab. The owner says what they want. An agent designs and builds it under LID. The package decides how much of the owner's attention each change needs, carries the change out on the machine only when it is allowed to, and records why.
+
+### The unit of work is a walk
+
+A *walk* is one change taken through LID, from design to code, by one agent session. An *epic* is something the owner asked for, in their words, with the walks that deliver it. Nothing runs that does not belong to an epic the owner approved, or to a policy they signed (*Approval*, below).
+
+### Risk decides who drives
+
+Every walk gets a *verdict*: `auto`, where an agent carries it through, or `manual`, where the package recommends that the owner drives it and inspects each step. A verdict comes with its reason in a sentence. It is a recommendation: the owner may override it either way, and the override is signed and recorded with the verdict it replaced.
+
+A verdict is reached three times, each on firmer evidence: on the walk's card when it is posted, on the actual diff before it merges, and on the exact commands before they are applied. A walk whose risk rises on the way stops and waits for the owner.
+
+Fixed rules come first. A walk is `manual` when it deletes data, or touches storage, the network or remote access, secrets or logins, public exposure, backups, firmware or power, or money; when it has no tested undo; or when it changes the rules themselves. A model then reads what the rules passed, and it can only raise the risk. When it is unsure, fails or cannot be reached, the verdict is `manual`.
+
+### Applying is a step of its own
+
+A merged walk has changed a repo, not the machine. *Applying* it is a separate step with its own verdict. A walk that changes the machine ships the commands to run, a check that says whether the result is healthy, and an undo. A small helper that runs as root carries out exactly the commands that were approved, runs the check, and runs the undo when the check fails.
+
+### Agents run as someone else
+
+Agents work under their own account, with no root access and no way to write what decides about them. Judging risk only matters if an agent cannot step around the judgement, and an agent sharing its owner's account always can.
+
+## Target Users
+
+- **The new owner.** Has a spare machine or a VM, can follow a README and use a terminal, and has not used LID. Wants a working lab without first learning a method, and wants to understand what they end up with.
+- **The established owner.** Has services already running and is losing track of them. Wants to describe what exists, then grow without breaking it.
+- **The agent.** Starts each session knowing nothing. Needs the lab's design, its rules and its limits readable in a few minutes.
+
+## Goals
+
+- A person who has never seen the project gets from a blank VM to a running service with only the README.
+- For any service or file the package put on the machine, one command shows the request, the design, the verdict and the approval that led to it.
+- No change the rules call risky is applied without the owner's own decision on that change.
+- The owner can say what they do not know about their lab, because the package asked and wrote the gaps down.
+- Low-risk work costs the owner one approval per epic, and costs fewer tokens than risky work.
+- Taking the package off the machine leaves the services and the owner's repo working.
+
+## Non-Goals
+
+- **Not a configuration management system.** It does not model every package and file on a machine the way Ansible or NixOS does. A lab may use those, and a walk may write for them.
+- **Not a sandbox for hostile code.** It keeps a well-meaning agent that is wrong from doing damage. It does not promise to hold a determined attacker who controls the agent.
+- **Not a dashboard or a monitoring suite.**
+- **Not a replacement for LID.** It pins a released version and does not fork it.
+- **Not for several owners.** A lab has one person who approves.
+
+## Tenets
+
+Listed in priority order: when two conflict, the higher one wins.
+
+1. **Unsure means manual.** A wrong `manual` costs minutes and a wrong `auto` can cost the lab. The opposite would be to let work through unless something is clearly wrong.
+2. **The owner decides, and the record says why.** The package recommends, and every decision is kept with its reason. The opposite would be a package that enforces its own judgement.
+3. **Attention and tokens go where the risk is.** Small safe changes get a light process on purpose. The opposite would be the same care for everything.
+4. **Plain parts.** Python's standard library, text files, systemd and ssh before any service or dependency, so an owner can read and repair all of it. The opposite would be to adopt a stronger tool wherever one exists.
+
+## System Design
+
+```mermaid
+graph TD
+  O[Owner] -- request, approval --> P[Page]
+  P --> R[(Record)]
+  A[Agent session, own account] -- posts, reports --> R
+  R --> K{Risk}
+  K -- auto, approved --> RUN[Runner]
+  K -- manual --> O
+  RUN --> A
+  A -- merged walk --> K
+  R -- approved commands --> H[Apply helper, root]
+  H --> M[The machine]
+  W[why] -. reads .-> R
+```
+
+### Two repos
+
+- **This one**, the package: the programs, their design, and the skills the agents load. It is public and holds nothing about any real lab.
+- **The owner's lab repo**, made by the first-run interview: a LID project whose design tree describes the owner's machine, services, rules and open questions. It is private to them. Updating the package never edits it.
+
+### Design tree
+
+| Node | What it covers | State |
+|---|---|---|
+| Config | `docs/intent/config/`: the one file that holds everything that differs between labs, and the checks on it. Owns `CONFIG`. | Designed |
+| Privacy | `docs/intent/privacy/`: the scan that keeps real people's details out of this public repo. Owns `PRIVACY`. | Designed |
+| Install | One command that sets up a fresh Debian or Fedora VM, and its removal | To design |
+| Work | The record of epics and walks, approval, the runner that starts sessions, and the owner's page | To design |
+| Onboarding | The first-run interview and the lab repo it writes | To design |
+| Apply | The approved commands, health check and undo, and the root helper | To design |
+| Risk | The rules, the model's reading, the verdicts and their calibration | To design |
+| Why | The trail from a service or file back to the request behind it | To design |
+
+They are built in that order.
+
+### Accounts
+
+| Account | Runs | May write |
+|---|---|---|
+| The owner | The page, the runner, and the risk check | The record, approvals, their lab repo |
+| The agent account | Agent sessions | Its walks' working trees |
+| root | The apply helper and the installer | The machine, the config file |
+
+## Key Design Decisions
+
+### Nothing that decides is writable by the agent account
+
+The config file, the record, the approvals, the risk rules and the trusted key are owned by the owner or by root, and the agent account cannot write them. An agent reaches the record only by asking the package's own programs. This binds every node that holds something a decision rests on: Config, Work, Apply and Risk.
+
+The alternative is one account for owner and agents, with a hook in the agent's tool that refuses certain calls. It is easier to install, and it catches drift, but a hook that reads a command's text misses what it does not recognise.
+
+### Everything that differs between labs is in one checked file
+
+No program names a user, a path or a port of its own. Each reads them from the config file through one loader that refuses a file it does not fully understand. This binds every node that has a program. The alternatives were environment variables, which any session can change for the programs it starts, and settings beside each program, which drift apart.
+
+### A package beside the lab, not a template to fork
+
+The owner's repo is generated once and is theirs. A template repo that owners fork is simpler to publish, but each update of the package would then arrive as a merge into documents the owner has rewritten.
+
+### Approval is per epic, with an optional policy
+
+The owner approves an epic once and its `auto` walks run. An owner may also sign a *policy*: for named repos and until a stated date, walks with an `auto` verdict start without asking. It is off until signed and can be revoked at any moment. A `manual` verdict is never covered by it. Approving every walk was rejected because approvals given by habit stop being decisions.
+
+### Calibrated before trusted
+
+Until the risk check has been measured against labelled walks, a held-out set of dangerous ones among them, and has missed none of the dangerous ones, every apply is `manual` and no policy can be signed. The share of safe walks it wrongly calls risky is published with each release.
+
+### Claude Code first, on one machine
+
+The first release supports one agent tool on one Linux VM. Each agent tool differs in how it starts, how it is trusted and how it is stopped, and each has to be tested. Several machines and other agent tools come after the first release is proven.
+
+### Design follows building order
+
+A node is designed when it is about to be built, and the tree above names the rest. Designing all eight first would fix decisions about later parts before the earlier ones had tested them.
+
+## Success Metrics
+
+- Someone other than the author completes the release test: blank VM, running service, a risky change caught, a successful undo, using only the README.
+- **Falsification signals.** The package is not working if any of these hold:
+  - a change on the fixed list was applied without the owner's decision on it;
+  - an owner cannot find out why something is on their machine;
+  - owners sign a policy and stop reading verdicts because too many safe walks are called risky.
+
+## References
+
+- LID: https://github.com/jszmajda/lid, version 1.5.0.
+- The discussion this project started from: https://forum.level1techs.com/t/ai-driven-homelab-using-lid/261601

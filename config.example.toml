@@ -1,0 +1,19 @@
+# A complete lid-homelab config. Installed at /etc/lid-homelab/config.toml, owned by root.
+# Check a copy before installing it: python3 -m lid_homelab config check --file <path>
+
+format = 1
+
+[owner]
+name = "Alex"        # what the page and the agents call you
+account = "alex"     # your login account
+
+[agent]
+account = "lidagent" # the account agent sessions run as; never yours
+
+[paths]
+lab = "/srv/lid-homelab/lab"      # your lab repo
+work = "/srv/lid-homelab/work"    # where agents work
+state = "/var/lib/lid-homelab"    # the record, approvals and verdicts
+
+[page]
+port = 8765          # on this machine only; reach it over ssh

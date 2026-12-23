@@ -1,0 +1,75 @@
+---
+parent: high-level-design
+prefix: CONFIG
+---
+
+# Config
+
+## Context and Design Philosophy
+
+The config file holds what differs between one lab and another and is read by the package's programs: accounts, folders and a port. It is a small file on purpose. What the owner's lab is made of, and why, belongs in their lab repo, where people and agents read it.
+
+The file decides which account agents run as and where the record lives, so whoever can write it can move the ground under every approval. It belongs to root, and the loader refuses it otherwise.
+
+A program that cannot be sure what the file means does not start. A misspelt key that is silently ignored leaves a default in force that the owner believes they changed.
+
+## The file
+
+`/etc/lid-homelab/config.toml`, in TOML, read with Python's `tomllib`. `config.example.toml` at the root of this repo is a complete, valid example.
+
+| Key | Meaning | Default |
+|---|---|---|
+| `format` | The version of this file's layout. `1` is the only one. | required |
+| `owner.name` | What the page and the agents call the owner | required |
+| `owner.account` | The owner's login account | required |
+| `agent.account` | The account agent sessions run as | `lidagent` |
+| `paths.lab` | The owner's lab repo | `/srv/lid-homelab/lab` |
+| `paths.work` | Where walks' working trees are made, the one folder of the three that the agent account writes | `/srv/lid-homelab/work` |
+| `paths.state` | The record, approvals and verdicts | `/var/lib/lid-homelab` |
+| `page.port` | The page's port on the loopback address | `8765` |
+
+## What makes a value valid
+
+- **Accounts** are Linux account names: a lower-case letter or underscore, then up to 31 lower-case letters, digits, underscores or hyphens. Neither may be `root`, and the two must differ, because an agent sharing the owner's account can approve its own work.
+- **Paths** are absolute, at least two folders deep, and written plainly: no `.` or `..`, no doubled or trailing slash, no control characters. None of the three is the same as another or lies inside it, so that a folder the agent account may write never holds the record or the lab repo. This is judged on the text. Whether a path passes through a link on the real machine is for the program that creates the folders.
+- **The name** is 1 to 100 characters with no control characters and is not blank.
+- **The port** is a whole number from 1024 to 65535.
+- **No other key** is accepted, at any level.
+
+Every problem in the file is reported at once, each naming its key, so that an owner fixes the file in one pass. The exception is a `format` other than `1`: the rest of such a file cannot be judged, so that is the only problem reported.
+
+## Loading
+
+Programs call `load()` and get a value with every key filled in, or an error holding the list of problems. `load()` reads the system path and no other. No environment variable or option of a program moves it, since an agent session controls both for whatever it starts.
+
+Before reading, `load()` checks that the file and the folder it sits in belong to root and that neither its group nor others can write them, that the file is a regular file and not a link, and that it is no larger than 64 KiB. The checks are made on the opened file, so that it cannot be swapped between the check and the read.
+
+## Command
+
+`python3 -m lid_homelab config <check|show> [--file <path>]`
+
+- `check` prints `ok`, or one problem to a line.
+- `show` prints every key with its value and whether the file set it or it is the default, which answers "why is it using that folder?".
+- `--file` names another file, for checking one before installing it. Its contents are judged by the same rules, and who owns it is not.
+
+The exit status is 0 when the file is valid, 1 when it has problems or cannot be read, and 2 when the command was used wrongly.
+
+## Decisions & Alternatives
+
+| Decision | Chosen | Alternatives Considered | Rationale |
+|---|---|---|---|
+| Format | TOML | YAML; JSON; CUE | Python reads TOML with no dependency, and people can write it with comments. CUE checks values in the file's own language, and would add a binary to install for eight keys. |
+| Unknown keys | Refused | Ignored; warned about | A warning from a background program is read by nobody. |
+| Moving the file | Not possible for a running program | An environment variable; an option on each program | Either would let an agent session start one of the package's programs against a config of its own. |
+| Machines and services | Not in this file | A full inventory here | No program reads them in the first release. They are described in the lab repo, and a second copy here would drift from it. |
+| Do the accounts exist? | Not checked here | Look them up while loading | The installer checks the file before it creates the agent account. |
+
+## Open Questions & Future Decisions
+
+### Deferred
+1. How a second machine is described. It arrives with the release that supports several machines, as a new `format`.
+
+## References
+
+- `docs/high-level-design.md` § Everything that differs between labs is in one checked file
+- `docs/high-level-design.md` § Nothing that decides is writable by the agent account
