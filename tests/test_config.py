@@ -1,0 +1,262 @@
+import contextlib
+import io
+import os
+import re
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lid_homelab import config
+from lid_homelab.__main__ import main
+
+ROOT = Path(__file__).resolve().parent.parent
+MINIMAL = 'format = 1\n[owner]\nname = "Alex"\naccount = "alex"\n'
+
+
+def problems(text):
+    try:
+        config.parse(text.encode() if isinstance(text, str) else text)
+    except config.Invalid as e:
+        return e.problems
+    return []
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(list(argv))
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def design_keys():
+    """{key: default or None} from the design's key table, the authority for both."""
+    text = (ROOT / "docs/intent/config/config-design.md").read_text()
+    rows = re.findall(r"^\| `([a-z.]+)` \| .* \| (.+) \|$", text, re.M)
+    return {k: None if d == "required" else d.strip("`") for k, d in rows}
+
+
+class Contents(unittest.TestCase):
+    # @spec CONFIG-001
+    def test_defaults_are_the_design_tables(self):
+        got = config.parse(MINIMAL.encode()).values
+        table = design_keys()
+        self.assertEqual(set(got), set(table))
+        for key, default in table.items():
+            if default is not None:
+                self.assertEqual(str(got[key]), default, key)
+        self.assertEqual((got["owner.name"], got["owner.account"]), ("Alex", "alex"))
+
+    # @spec CONFIG-001
+    def test_values_in_the_file_win(self):
+        got = config.parse((MINIMAL + '[agent]\naccount = "helper"\n[paths]\nwork = "/data/walks"\n'
+                            '[page]\nport = 9000\n').encode()).values
+        self.assertEqual((got["agent.account"], got["paths.work"], got["page.port"]), ("helper", "/data/walks", 9000))
+
+    # @spec CONFIG-002
+    def test_missing_required_keys_are_each_named(self):
+        got = "\n".join(problems("[page]\nport = 9000\n"))
+        for key in ("format", "owner.name", "owner.account"):
+            self.assertIn(key, got)
+
+    # @spec CONFIG-003
+    def test_unknown_keys_at_any_level(self):
+        for extra, name in (("\n[owners]\nx = 1\n", "owners"), ("\n[page]\nprot = 9000\n", "page.prot"),
+                            ("\n[paths.lab]\nx = 1\n", "paths.lab")):
+            with self.subTest(name):
+                self.assertTrue(any(name in p for p in problems(MINIMAL + extra)))
+        self.assertTrue(any("colour" in p for p in problems("colour = 1\n" + MINIMAL)))
+
+    # @spec CONFIG-003
+    def test_a_value_where_a_table_belongs(self):
+        self.assertTrue(any("page" in p for p in problems(MINIMAL.replace("format = 1", "format = 1\npage = 3"))))
+
+    # @spec CONFIG-004
+    def test_other_formats_are_the_only_problem(self):
+        for value in ("2", "true", '"1"', "1.0"):
+            with self.subTest(value):
+                got = problems(f"format = {value}\nnew_key = 1\n[owner]\naccount = 'root'\n")
+                self.assertEqual(len(got), 1)
+                self.assertIn("format", got[0])
+
+    # @spec CONFIG-005
+    def test_bad_accounts(self):
+        for bad in ('"root"', '"Alex"', '"9lives"', '""', '"a b"', '"' + "a" * 33 + '"', "7", '"alex\\n"'):
+            with self.subTest(bad):
+                self.assertTrue(any("owner.account" in p for p in problems(MINIMAL.replace('"alex"', bad))))
+                self.assertTrue(any("agent.account" in p for p in problems(MINIMAL + f"[agent]\naccount = {bad}\n")))
+        self.assertEqual(problems(MINIMAL.replace('"alex"', '"_' + "a" * 31 + '"')), [])
+
+    # @spec CONFIG-006
+    def test_owner_and_agent_must_differ(self):
+        self.assertTrue(problems(MINIMAL + '[agent]\naccount = "alex"\n'))
+        self.assertTrue(problems(MINIMAL.replace('"alex"', '"lidagent"')))
+
+    # @spec CONFIG-007
+    def test_bad_paths(self):
+        for bad in ('"lab"', '"/"', '"/srv"', '"/srv/../etc"', '"/srv/./lab"', '"/srv//lab"', '"/srv/lab/"',
+                    '"//srv/lab"', '"/srv/l\\u0000ab"', '"/srv/lab\\n"', '""', "5"):
+            for key in ("lab", "work", "state"):
+                with self.subTest(bad=bad, key=key):
+                    self.assertTrue(any(f"paths.{key}" in p for p in problems(MINIMAL + f"[paths]\n{key} = {bad}\n")))
+
+    # @spec CONFIG-008
+    def test_paths_may_not_overlap(self):
+        for lab, work in (("/data/x", "/data/x"), ("/data/x", "/data/x/work"), ("/data/x/lab", "/data/x")):
+            with self.subTest(lab=lab, work=work):
+                got = problems(MINIMAL + f'[paths]\nlab = "{lab}"\nwork = "{work}"\n')
+                self.assertTrue(any("paths.lab" in p and "paths.work" in p for p in got))
+        # against a default, and a shared beginning that is not a shared folder
+        self.assertTrue(problems(MINIMAL + '[paths]\nwork = "/var/lib/lid-homelab/work"\n'))
+        self.assertEqual(problems(MINIMAL + '[paths]\nlab = "/data/x"\nwork = "/data/xy"\n'), [])
+
+    # @spec CONFIG-009
+    def test_port(self):
+        for bad in ("1023", "65536", "true", '"8765"', "8765.0", "-1"):
+            with self.subTest(bad):
+                self.assertTrue(any("page.port" in p for p in problems(MINIMAL + f"[page]\nport = {bad}\n")))
+        for good in ("1024", "65535"):
+            self.assertEqual(problems(MINIMAL + f"[page]\nport = {good}\n"), [])
+
+    # @spec CONFIG-010
+    def test_name(self):
+        for bad in ('""', '"   "', '"a\\u001bb"', '"a\\u0085b"', '"' + "a" * 101 + '"', "1"):
+            with self.subTest(bad):
+                self.assertTrue(any("owner.name" in p for p in problems(MINIMAL.replace('"Alex"', bad))))
+        self.assertEqual(problems(MINIMAL.replace('"Alex"', '"Zoë 王"')), [])
+
+    # @spec CONFIG-011
+    def test_all_problems_at_once(self):
+        got = "\n".join(problems('format = 1\nx = 1\n[owner]\nname = ""\naccount = "root"\n[page]\nport = 1\n'
+                                 '[paths]\nlab = "lab"\n'))
+        for key in ("x", "owner.name", "owner.account", "page.port", "paths.lab"):
+            self.assertIn(key, got)
+
+    # @spec CONFIG-012
+    def test_not_text_or_not_toml(self):
+        self.assertIn("UTF-8", problems(b"\xff\xfe")[0])
+        self.assertIn("TOML", problems("format = = 1")[0])
+
+
+class SystemFile(unittest.TestCase):
+    """The system file's checks, on a folder that stands in for /etc/lid-homelab and an owner that stands in for root."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name) / "lid-homelab"
+        self.dir.mkdir(mode=0o755)
+        self.file = self.dir / "config.toml"
+        self.file.write_text(MINIMAL)
+        self.file.chmod(0o644)
+        self.dir.chmod(0o755)
+
+    def load(self, uid=None):
+        with mock.patch.object(config, "SYSTEM_PATH", str(self.file)), \
+             mock.patch.object(config, "ROOT_UID", os.getuid() if uid is None else uid):
+            return config.load()
+
+    def refused(self, **kw):
+        with self.assertRaises(config.Invalid) as e:
+            self.load(**kw)
+        return "\n".join(e.exception.problems)
+
+    # @spec CONFIG-020
+    def test_the_path_is_fixed(self):
+        self.assertEqual((config.SYSTEM_PATH, config.ROOT_UID), ("/etc/lid-homelab/config.toml", 0))
+        elsewhere = {k: "/nonexistent" for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "LID_HOMELAB_CONFIG", "PWD")}
+        with mock.patch.dict(os.environ, elsewhere):
+            self.assertEqual(self.load().values["owner.account"], "alex")
+
+    # @spec CONFIG-021
+    def test_owner_and_mode_of_file_and_folder(self):
+        self.assertIn("root", self.refused(uid=os.getuid() + 1))
+        for path, modes in ((self.file, (0o664, 0o646)), (self.dir, (0o775, 0o757))):
+            keep = path.stat().st_mode & 0o777
+            for mode in modes:
+                with self.subTest(path=path.name, mode=oct(mode)):
+                    path.chmod(mode)
+                    got = self.refused()
+                    self.assertIn(str(path), got)
+                    if path == self.dir:
+                        self.assertNotIn(str(self.file), got)
+            path.chmod(keep)
+
+    # @spec CONFIG-022
+    def test_links_and_other_kinds_of_file(self):
+        real = self.dir / "real.toml"
+        self.file.rename(real)
+        self.file.symlink_to(real)
+        self.assertIn("link", self.refused())
+        self.file.unlink()
+        os.mkfifo(self.file, 0o644)
+        self.assertIn("regular file", self.refused())  # and does not hang
+        self.file.unlink()
+        self.file.mkdir()
+        self.assertIn("regular file", self.refused())
+
+    # @spec CONFIG-023
+    def test_missing_file(self):
+        self.file.unlink()
+        got = self.refused()
+        self.assertIn(str(self.file), got)
+        self.assertIn("config.example.toml", got)
+
+    # @spec CONFIG-024
+    def test_too_large(self):
+        self.file.write_text(MINIMAL + "#" * 65536)
+        self.assertIn("64 KiB", self.refused())
+
+
+class Command(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "c.toml"
+
+    def config(self, verb, text):
+        self.file.write_text(text)
+        return run("config", verb, "--file", str(self.file))
+
+    # @spec CONFIG-030, CONFIG-033
+    def test_check_ok_whoever_owns_it(self):
+        self.file.write_text(MINIMAL)
+        self.file.chmod(0o666)
+        self.assertEqual(run("config", "check", "--file", str(self.file)), (0, "ok\n", ""))
+
+    # @spec CONFIG-031, CONFIG-033
+    def test_problems_one_to_a_line(self):
+        for verb in ("check", "show"):
+            code, out, err = self.config(verb, MINIMAL + "[page]\nport = 1\nx = 2\n")
+            self.assertEqual((code, out, len(err.splitlines())), (1, "", 2))
+            self.assertIn("64 KiB", self.config(verb, MINIMAL + "#" * 65536)[2])
+            self.assertEqual(run("config", verb, "--file", str(self.file) + ".gone")[0], 1)
+
+    # @spec CONFIG-032
+    def test_show_says_where_each_value_comes_from(self):
+        code, out, _ = self.config("show", MINIMAL + "[page]\nport = 9000\n")
+        self.assertEqual(code, 0)
+        lines = {line.split(" = ")[0]: line for line in out.splitlines()}
+        self.assertEqual(set(lines), set(design_keys()))
+        self.assertRegex(lines["page.port"], r"9000 .*set in the file")
+        self.assertRegex(lines["paths.state"], r"/var/lib/lid-homelab.*default")
+
+    # @spec CONFIG-034
+    def test_the_example(self):
+        example = ROOT / "config.example.toml"
+        self.assertEqual(run("config", "check", "--file", str(example))[0], 0)
+        doc = tomllib.loads(example.read_text())
+        keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) for k in v} | {"format"}
+        self.assertEqual(keys, set(design_keys()))
+
+    def test_wrong_use(self):
+        self.assertEqual(run("config", "mend")[0], 2)
+        self.assertEqual(run()[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

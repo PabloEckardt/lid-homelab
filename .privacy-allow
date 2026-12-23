@@ -1,0 +1,3 @@
+# What a person has judged fine to publish. See docs/intent/privacy/privacy-design.md, "Exceptions".
+# <kind>: <the whole text that was found> -- <reason>
+ipv4: 9.9.9.9 -- a public DNS resolver, the example in the privacy design
