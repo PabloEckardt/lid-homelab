@@ -90,8 +90,8 @@ graph TD
 
 | Node | What it covers | State |
 |---|---|---|
-| Config | `docs/intent/config/`: the one file that holds everything that differs between labs, and the checks on it. Owns `CONFIG`. | Designed |
-| Privacy | `docs/intent/privacy/`: the scan that keeps real people's details out of this public repo. Owns `PRIVACY`. | Designed |
+| Config | `docs/intent/config/`: the one file that holds everything that differs between labs, and the checks on it. Owns `CONFIG`. | Built |
+| Privacy | `docs/intent/privacy/`: the scan that keeps real people's details out of this public repo. Owns `PRIVACY`. | Built |
 | Install | One command that sets up a fresh Debian or Fedora VM, and its removal | To design |
 | Work | The record of epics and walks, approval, the runner that starts sessions, and the owner's page | To design |
 | Onboarding | The first-run interview and the lab repo it writes | To design |

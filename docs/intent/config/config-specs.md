@@ -4,31 +4,31 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/__main__
 
 ## Contents
 
-- [ ] **CONFIG-001**: When a config file is valid, the config loader shall return the value of every key in the design's key table, using the table's default for each optional key the file leaves out.
-- [ ] **CONFIG-002**: If a config file lacks `format`, `owner.name` or `owner.account`, then the config loader shall refuse the file and name each missing key.
-- [ ] **CONFIG-003**: If a config file holds a key or table that is not in the design's key table, at any level, then the config loader shall refuse the file and name it.
-- [ ] **CONFIG-004**: If a config file's `format` is present and is not the whole number 1, then the config loader shall refuse the file and report that as the only problem.
-- [ ] **CONFIG-005**: If `owner.account` or `agent.account` is not a string made of a lower-case letter or underscore followed by at most 31 lower-case letters, digits, underscores or hyphens, or is `root`, then the config loader shall refuse the file and name the key.
-- [ ] **CONFIG-006**: If the owner's account and the agent account, defaults included, are the same, then the config loader shall refuse the file.
-- [ ] **CONFIG-007**: If a value under `paths` is not a string holding an absolute path at least two folders deep with no `.` or `..` segment, doubled slash, trailing slash or control character, then the config loader shall refuse the file and name the key.
-- [ ] **CONFIG-008**: If any of the lab, work and state paths, defaults included, equals another or lies inside another, then the config loader shall refuse the file and name both keys.
-- [ ] **CONFIG-009**: If `page.port` is not a whole number from 1024 to 65535, then the config loader shall refuse the file and name the key.
-- [ ] **CONFIG-010**: If `owner.name` is not a string of 1 to 100 characters, is blank, or holds a control character, then the config loader shall refuse the file and name the key.
-- [ ] **CONFIG-011**: When a config file with `format` 1 has several problems, the config loader shall report all of them together.
-- [ ] **CONFIG-012**: If a config file is not valid UTF-8 or not valid TOML, then the config loader shall refuse the file and say so.
+- [x] **CONFIG-001**: When a config file is valid, the config loader shall return the value of every key in the design's key table, using the table's default for each optional key the file leaves out.
+- [x] **CONFIG-002**: If a config file lacks `format`, `owner.name` or `owner.account`, then the config loader shall refuse the file and name each missing key.
+- [x] **CONFIG-003**: If a config file holds a key or table that is not in the design's key table, at any level, then the config loader shall refuse the file and name it.
+- [x] **CONFIG-004**: If a config file's `format` is present and is not the whole number 1, then the config loader shall refuse the file and report that as the only problem.
+- [x] **CONFIG-005**: If `owner.account` or `agent.account` is not a string made of a lower-case letter or underscore followed by at most 31 lower-case letters, digits, underscores or hyphens, or is `root`, then the config loader shall refuse the file and name the key.
+- [x] **CONFIG-006**: If the owner's account and the agent account, defaults included, are the same, then the config loader shall refuse the file.
+- [x] **CONFIG-007**: If a value under `paths` is not a string holding an absolute path at least two folders deep with no `.` or `..` segment, doubled slash, trailing slash or control character, then the config loader shall refuse the file and name the key.
+- [x] **CONFIG-008**: If any of the lab, work and state paths, defaults included, equals another or lies inside another, then the config loader shall refuse the file and name both keys.
+- [x] **CONFIG-009**: If `page.port` is not a whole number from 1024 to 65535, then the config loader shall refuse the file and name the key.
+- [x] **CONFIG-010**: If `owner.name` is not a string of 1 to 100 characters, is blank, or holds a control character, then the config loader shall refuse the file and name the key.
+- [x] **CONFIG-011**: When a config file with `format` 1 has several problems, the config loader shall report all of them together.
+- [x] **CONFIG-012**: If a config file is not valid UTF-8 or not valid TOML, then the config loader shall refuse the file and say so.
 
 ## Loading the system file
 
-- [ ] **CONFIG-020**: When a program of the package loads its config, the config loader shall read `/etc/lid-homelab/config.toml`, whatever the program's environment variables hold.
-- [ ] **CONFIG-021**: If the system config file or the folder holding it does not belong to root, or can be written by its group or by others, then the config loader shall refuse the file and say which of the two is wrong.
-- [ ] **CONFIG-022**: If the system config file is a symbolic link or is not a regular file, then the config loader shall refuse it.
-- [ ] **CONFIG-023**: If the system config file does not exist, then the config loader shall say which path it looked for and name the example file.
-- [ ] **CONFIG-024**: If a config file is larger than 64 KiB, then the config loader shall refuse it.
+- [x] **CONFIG-020**: When a program of the package loads its config, the config loader shall read `/etc/lid-homelab/config.toml`, whatever the program's environment variables hold.
+- [x] **CONFIG-021**: If the system config file or the folder holding it does not belong to root, or can be written by its group or by others, then the config loader shall refuse the file and say which of the two is wrong.
+- [x] **CONFIG-022**: If the system config file is a symbolic link or is not a regular file, then the config loader shall refuse it.
+- [x] **CONFIG-023**: If the system config file does not exist, then the config loader shall say which path it looked for and name the example file.
+- [x] **CONFIG-024**: If a config file is larger than 64 KiB, then the config loader shall refuse it.
 
 ## Command
 
-- [ ] **CONFIG-030**: When `config check` is run on a valid file, the command shall print `ok` and exit with status 0.
-- [ ] **CONFIG-031**: When `config check` or `config show` is run on a file that is refused or cannot be read, the command shall print each problem on its own line to standard error and exit with status 1.
-- [ ] **CONFIG-032**: When `config show` is run on a valid file, the command shall print every key with its value and whether the file set it or it is the default.
-- [ ] **CONFIG-033**: Where `--file` names a file, the `config` command shall judge that file's contents and size by the same rules as the system file, and shall not judge its owner, its mode or its folder.
-- [ ] **CONFIG-034**: The example file `config.example.toml` shall be valid and shall hold every key in the design's key table.
+- [x] **CONFIG-030**: When `config check` is run on a valid file, the command shall print `ok` and exit with status 0.
+- [x] **CONFIG-031**: When `config check` or `config show` is run on a file that is refused or cannot be read, the command shall print each problem on its own line to standard error and exit with status 1.
+- [x] **CONFIG-032**: When `config show` is run on a valid file, the command shall print every key with its value and whether the file set it or it is the default.
+- [x] **CONFIG-033**: Where `--file` names a file, the `config` command shall judge that file's contents and size by the same rules as the system file, and shall not judge its owner, its mode or its folder.
+- [x] **CONFIG-034**: The example file `config.example.toml` shall be valid and shall hold every key in the design's key table.

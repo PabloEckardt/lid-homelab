@@ -18,7 +18,7 @@ It blocks and lets a person make an exception, because the other order publishes
 | Kind | Found | Let through |
 |---|---|---|
 | `ipv4` | Any IPv4 address, public ones included: a home's public address identifies it best | Loopback, unspecified, multicast, the documentation ranges, anything starting with 255, and the bare base addresses of the private and link-local blocks, which name a range and not a machine |
-| `ipv6` | Global, unique-local and link-local addresses | The documentation ranges |
+| `ipv6` | Global, unique-local and link-local addresses | The documentation ranges, and the bare base addresses of those three blocks and of `fd00::/8` |
 | `mac` | Six pairs joined by colons or hyphens | All zeros, all ones, and the documentation range |
 | `email` | Email addresses | `example` domains and the reserved test domains, GitHub's no-reply addresses, `git@github.com`, `noreply@anthropic.com`, and systemd unit names such as `backup@home.service` |
 | `home` | A folder under `/home`, `/Users` or `C:\Users` | The made-up accounts `alex` and `lidagent` |
