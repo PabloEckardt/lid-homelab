@@ -93,7 +93,7 @@ graph TD
 | Config | `docs/intent/config/`: the one file that holds everything that differs between labs, and the checks on it. Owns `CONFIG`. | Built |
 | Privacy | `docs/intent/privacy/`: the scan that keeps real people's details out of this public repo. Owns `PRIVACY`. | Built |
 | Install | `docs/intent/install/`: one command that sets up a fresh Debian or Fedora machine, and its removal. Owns `INSTALL`. | Built |
-| Work | The record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh | To design |
+| Work | `docs/intent/work/`: the record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh. A sub-HLD that roots `WORK`. | Being built |
 | Onboarding | The first-run interview and the lab repo it writes | To design |
 | Apply | The approved commands, health check and undo, and the root helper | To design |
 | Risk | The rules, the model's reading, the verdicts and their calibration | To design |

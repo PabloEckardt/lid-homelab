@@ -1,0 +1,82 @@
+---
+parent: work
+prefix: WORK-APPROVAL
+---
+
+# Approval
+
+## Context and Design Philosophy
+
+An approval has to be the owner's own act. The agent account cannot write the record, so it cannot forge one. That leaves the owner's own account, where the owner may well run agents of their own, by hand, with all of the owner's rights. A password that is typed for each approval and stored nowhere is what such a program does not have.
+
+So an approval is a signature. The key that makes it is encrypted with the password, and anybody can check the signature without it, which later lets root carry out approved commands without trusting the owner's account (Apply).
+
+## What needs the password
+
+What lets an agent do more needs it: approving walks, and accepting held work. What only informs, stops or tidies does not: answering a question, returning or stopping a walk, a note, closing and trashing. A program running as the owner could do those without the owner. It could not make anything run or merge by it.
+
+## The key
+
+An ed25519 key made by OpenSSH's `ssh-keygen`, in `<paths.state>/key/`: `approval`, encrypted with the password, and `approval.pub`. The folder is open to the owner alone.
+
+The password is 8 to 200 characters, not blank, with no control characters. It reaches `ssh-keygen` through a pipe read by a small helper, `askpass`. It is never an argument or an environment value, because every account can read a program's arguments, and it is never written to a file or a log.
+
+- **Setting it** makes the key, once. When there is a key already it is refused.
+- **Changing it** takes the old password and encrypts the same key anew, so earlier approvals still hold. The change is made on a copy that then takes the key's place.
+- **A forgotten password** cannot be recovered. The owner moves the `key` folder away and sets a new one. Approvals signed with the old key no longer hold, so walks that had not started need approving again.
+
+## The statement
+
+What is signed is one line of JSON with sorted keys and nothing between them:
+
+```json
+{"at":"2026-12-23T10:00:00Z","epic":"photo-backup","format":1,"id":"4f0c…","kind":"approve","walks":{"add-timer":{"card":"<sha256>","mode":"auto"}}}
+```
+
+| Key | Holds |
+|---|---|
+| `format` | 1 |
+| `kind` | `approve`, or `accept` for held work |
+| `id` | 32 random hexadecimal digits, which name the approval |
+| `at` | When it was signed |
+| `epic` | The epic's name |
+| `walks` | One or more walks. For `approve`, each with its card's SHA-256 and its mode. For `accept`, each with its card's SHA-256 and the commit that was held. |
+
+A card's SHA-256 is taken over the card as JSON in UTF-8 with sorted keys, no spaces and no escapes. The signature is made with the namespace `lid-homelab`, so that it cannot pass for a signature made for something else, nor the other way round.
+
+The statement and its signature are stored in the epic's folder as `approvals/<id>.json` and `approvals/<id>.sig`, before the events that name them. One statement can cover several walks, so one password approves an epic.
+
+## When an approval holds
+
+An `approve` holds for a walk when all of these are true:
+
+- its signature verifies against `approval.pub`;
+- it names this epic and this walk, with the SHA-256 of the card in the post;
+- the walk's last `approved` event names its id and the same mode.
+
+The runner asks at the moment it starts a walk. An `accept` holds in the same way, for the commit the walk's last `handed-in` event names, and the runner asks at the moment it merges.
+
+A walk approved again, after it failed or was stopped, gets a new statement. The earlier one no longer holds, since the last event does not name it.
+
+## Failures
+
+A wrong password is told apart from every other failure, because the owner can do something about it. Where `ssh-keygen` is missing, does not answer within 30 seconds or fails in another way, nothing is approved and the reason is given without the password in it. The same goes when a fresh signature does not verify against `approval.pub`: somebody has changed the key folder.
+
+## Decisions & Alternatives
+
+| Decision | Chosen | Alternatives Considered | Rationale |
+|---|---|---|---|
+| Form | A signature made with a key the password unlocks | A password hash the desk checks | With a hash, whoever writes the record's files approves. A signature also holds for a reader that does not trust the desk. |
+| Tool | OpenSSH's `ssh-keygen` | A Python cryptography package; GnuPG | OpenSSH is on nearly every server and signs files since version 8.0. The other two are a dependency, and a keyring to look after. |
+| One statement for | An epic's chosen walks together | Each walk | Unlocking the key is made slow on purpose, about a third of a second each time, and one act of the owner's is one entry to read later. |
+| Password for tidying | No | Every act signed | Asking for it at every turn trains an owner to type it without reading. |
+
+## Relies on
+
+- Cards, events and the epic's folder (`record` § A post, § Events, § Storage; WORK-RECORD-001, WORK-RECORD-020, WORK-RECORD-040). Pinned by `test_holds_for_the_card_that_was_signed` in `tests/test_approval.py`.
+- Signing with `ssh-keygen -Y` and taking a password from `SSH_ASKPASS` (OpenSSH: https://man.openbsd.org/ssh-keygen, https://man.openbsd.org/ssh). Pinned by `tests/test_approval.py`, which runs the real program.
+
+## References
+
+- `docs/intent/work/work-design.md` § Terms
+- `docs/high-level-design.md` § Nothing that decides is writable by the agent account

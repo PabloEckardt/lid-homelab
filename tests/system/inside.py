@@ -243,6 +243,8 @@ class Story(OnAMachine):
         self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
         self.assertEqual(sh(PROGRAM, "config", "check").stdout, "ok\n")
+        for program in ("/usr/bin/ssh-keygen", I.APP + "/bin/askpass"):
+            self.assertEqual(as_account("alex", "test", "-x", program).returncode, 0, program)
         os.chmod("/home/alex", 0o700)
 
     # @spec INSTALL-020

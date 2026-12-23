@@ -36,6 +36,7 @@ SUPPORTED = "this supports Debian 12 or later and Fedora 43 or later, on x86-64 
 OLDEST = {"debian": 12, "fedora": 43}
 PACKAGES = ("git", "tmux", "sudo", "util-linux", "claude-code")
 PROCPS = {"debian": "procps", "fedora": "procps-ng"}
+OPENSSH = {"debian": "openssh-client", "fedora": "openssh"}  # ssh-keygen
 APT_KEY, APT_LIST = "/etc/apt/keyrings/claude-code.asc", "/etc/apt/sources.list.d/claude-code.list"
 APT_SOURCE = f"deb [signed-by={APT_KEY}] https://downloads.claude.ai/claude-code/apt/stable stable main\n"
 DNF_KEY, DNF_LIST = "/etc/pki/rpm-gpg/RPM-GPG-KEY-claude-code", "/etc/yum.repos.d/claude-code.repo"
@@ -316,7 +317,7 @@ def other_policies():
 # @spec INSTALL-014
 def missing_packages(family):
     """The packages to install. Refuses when Claude Code is one and its repository is set up in another way."""
-    wanted = (*PACKAGES, PROCPS[family])
+    wanted = (*PACKAGES, PROCPS[family], OPENSSH[family])
     if family == "debian":
         have = run("dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n", *wanted, ok=(0, 1)).stdout.splitlines()
         missing = [p for p in wanted if f"{p} installed" not in have]
@@ -473,7 +474,7 @@ def install_programs(made):
     folder(made, LIB, "program")
     new = Path(APP + ".new")
     remove(new)
-    files = ["bin/lid-homelab", "config.example.toml", "LICENSE", "lid_homelab/claude-code.asc"]
+    files = ["bin/lid-homelab", "bin/askpass", "config.example.toml", "LICENSE", "lid_homelab/claude-code.asc"]
     files += [f"lid_homelab/{p.name}" for p in sorted((SOURCE / "lid_homelab").glob("*.py"))]
     for name in files:
         (new / name).parent.mkdir(parents=True, exist_ok=True)

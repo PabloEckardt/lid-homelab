@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -I
+"""Hand ssh-keygen the next line of the pipe whose number is in ASKPASS_FD: the owner's password.
+
+It reads a byte at a time, because ssh-keygen starts it anew for each question and the rest is for the next one.
+Design: docs/intent/work/approval/approval-design.md
+"""
+import os
+
+fd, line = int(os.environ["ASKPASS_FD"]), b""
+while not line.endswith(b"\n"):
+    byte = os.read(fd, 1)
+    if not byte:
+        raise SystemExit(1)
+    line += byte
+os.write(1, line)
