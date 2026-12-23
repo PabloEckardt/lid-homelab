@@ -53,11 +53,11 @@ An epic whose walks are all merged waits to be *closed*. A damaged epic is liste
 
 **An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do.
 
-**A walk** shows its card, every event with its time and who caused it, and what the owner can do. For work that has been handed in it shows what the work changes on its branch, or changed when it was merged, as `git diff` gives it, with none of the repo's or the owner's own diff programs run. Changes over 1 MiB are cut off there, and the page says so and gives the command that shows them all.
+**A walk** shows its card, every event with its time and who caused it, and what the owner can do. For work that has been handed in it shows what the merge would change on the branch as it is now, or did change, as `git diff` gives it, with none of the repo's or the owner's own diff programs run. That is not always what the agent's own commits changed: a merge can also take something out, or follow a file the owner has renamed. All files are named first. Changes over 1 MiB are cut off there. The page then says so, gives the command that shows them all, and takes no acceptance until the owner has said that they looked.
 
-**What cannot be seen is made visible.** The record refuses hidden characters in text, but a file may hold them. In changes, each is shown as its number, such as `⟨U+202E⟩`, and so is a carriage return that is not at a line's end.
+**What cannot be seen is made visible.** The record refuses hidden characters in text, but a file may hold them. In changes, each is shown as its number, such as `⟨U+202E⟩`, and so are a carriage return that is not at a line's end and a space that is not the plain one. More than 40 blanks in a row are shown as their number, and marks piled on one letter are cut after the fourth. Lines wrap, so that nothing stands beyond the edge of the screen.
 
-The page updates by itself within a second or so of a change. What the owner has typed or chosen stays as it is meanwhile. If the desk cannot be reached, it says so, and since when.
+The page updates by itself within a second or so of a change, and not more often than once a second, since an agent can make the record change without end. It does not redraw under a pointer that is down. What the owner has typed or chosen stays as it is meanwhile, and what they are looking at stays in its place. If the desk cannot be reached, it says so, and since when.
 
 Times are shown in the time zone of the owner's browser.
 
@@ -74,9 +74,9 @@ Times are shown in the time zone of the owner's browser.
 | Close, trash, restore | An epic | no |
 | Set the password, change it | The first screen | yes |
 
-**Approving.** Every walk that can be approved is listed with its mode, `auto` chosen beforehand, and can be left out. The button names how many walks it approves. While a card has not been on the screen, the button says to read it first: an approval of what was never opened is no approval.
+**Approving.** Every walk that can be approved is listed with its mode, `auto` chosen beforehand, and can be left out. The button names how many walks it approves. While any part of a card has not been on the screen, the button says to read it first. Going to the end of a long card is not enough: an approval of what was never opened is no approval.
 
-**An action is about what was shown.** Each sends what the owner had in front of them: the card's SHA-256, the commit that is held, or how many events the walk had. When that has changed, the desk refuses, and the page shows the new state.
+**An action is about what was shown.** Each sends what the owner had in front of them: the card's SHA-256, the held commit with the merge that was shown, or how many events the walk had. When that has changed, the desk refuses, and the page shows the new state.
 
 **The password** is sent with the one request that needs it. The page empties the field after every try, and stores it nowhere.
 

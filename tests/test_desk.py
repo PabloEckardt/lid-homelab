@@ -228,6 +228,25 @@ class Agent(Base):
             time.sleep(0.02)
         self.ask("show", epic=None)
 
+    # @spec WORK-DESK-008
+    def test_a_slow_branch_holds_nobody_up(self):
+        self.walk(*RUN)
+        inside, go = threading.Event(), threading.Event()
+
+        def give(lab, branch, file):
+            inside.set()
+            go.wait(5)
+            return "a" * 40
+        with mock.patch("lid_homelab.merge.Lab.give", give):
+            t = threading.Thread(target=lambda: self.ask("take", epic="photos", walk="one"))
+            t.start()
+            self.assertTrue(inside.wait(5))
+            began = time.monotonic()
+            self.ask("post", post=json.dumps(post("other")))
+            self.assertLess(time.monotonic() - began, 1)
+            go.set()
+            t.join(5)
+
     # @spec WORK-DESK-007
     def test_refused_waits_leave_nothing(self):
         for i in range(50):

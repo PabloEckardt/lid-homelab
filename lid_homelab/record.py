@@ -37,6 +37,7 @@ class Refused(Exception):
 
 # Letters and symbols that show nothing, beside the categories of characters that never do.
 UNSEEN = set("\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\U0001d159\U00016fe4\U0001107f")
+PILED = re.compile(r"[^\W\d_]?(?:[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]){5}")  # marks on one letter
 VARIATION = re.compile("[\u180b-\u180f\ufe00-\ufe0d\U000e0100-\U000e01ef]")  # the two left out choose how an emoji looks
 
 
@@ -50,6 +51,8 @@ def text_problem(text):
     for c in text:
         if c not in "\n\t" and unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") or c in UNSEEN or VARIATION.match(c):
             return f"holds a character that cannot be seen (U+{ord(c):04X})"
+    if PILED.search(text):
+        return "has more than four marks on one letter"
     blank = 0
     for number, line in enumerate(text.split("\n"), 1):
         blank = 0 if line.strip() else blank + 1
@@ -364,7 +367,11 @@ class Record:
             except OSError:
                 looks.append(None)
         if name not in self.known or self.known[name][0] != looks:
-            self.known[name] = (looks, self.read(name))
+            epic = self.read(name)
+            if epic.damaged:
+                self.known.pop(name, None)  # it may have been a fault in reading, which passes
+                return epic
+            self.known[name] = (looks, epic)
         return self.known[name][1]
 
     def read(self, name):

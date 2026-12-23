@@ -118,8 +118,8 @@ class Posts(Base):
     # @spec WORK-RECORD-007
     def test_text(self):
         bad = ("", " \n", "a\u200bb", "a\u202eb", "a\x1b[2Jb", "a\rb", "a\x00", "a\u2028b", "\u3164", "a\ue000", "a\n\n\n\nb",
-               "a\n \n\t\n \nb", "a" + " " * 41 + "b", "a" + " " * 41, " " * 81 + "a", "\t" * 11 + "a", "a\U000e0101", "a\U000e0041", "a\u180bb", "a\u180fb", "a\U0001d159b", "a\U00016fe4b", "a\U0001107fb")
-        good = ("a", "a\n\n\nb", " " * 80 + "a", "a" + " " * 40 + "b", "Zoë 王 ✔\ufe0f 👍", "a\tb")
+               "a\n \n\t\n \nb", "a" + " " * 41 + "b", "a" + " " * 41, " " * 81 + "a", "\t" * 11 + "a", "a\U000e0101", "a\U000e0041", "a\u180bb", "a\u180fb", "a\U0001d159b", "a\U00016fe4b", "a\U0001107fb", "a" + "\u0301" * 5)
+        good = ("a", "e\u0301\u0323", "नमस्ते", "สวัสดี", "שָׁלוֹם", "a\n\n\nb", " " * 80 + "a", "a" + " " * 40 + "b", "Zoë 王 ✔\ufe0f 👍", "a\tb")
         for text in bad:
             with self.subTest(bad=text):
                 self.bad(post(request=text), "request")
@@ -389,6 +389,10 @@ class Storage(Base):
             self.assertIs(self.record.epic("photo-backup"), first)
         self.add("noted", by="owner", text="x")
         self.assertEqual(len(self.record.epic("photo-backup").events), 2)
+        self.record.known.clear()
+        with mock.patch.object(Path, "read_bytes", side_effect=OSError("a fault that passes")):
+            self.assertTrue(self.record.epic("photo-backup").damaged)
+        self.assertIsNone(self.record.epic("photo-backup").damaged)
 
 
 if __name__ == "__main__":

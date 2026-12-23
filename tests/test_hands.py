@@ -180,6 +180,13 @@ class Starting(Base):
             self.hands.turn()
         self.assertEqual(self.state_of(), "failed")
 
+    def test_a_tmux_with_no_session(self):
+        self.assertEqual(self.hands.live(), {})  # as the real one says it, with no socket there
+        for said in ("no server running on /x/.tmux", "error connecting to /x/.tmux (No such file or directory)", "no sessions",
+                     "server exited unexpectedly", "server exited", "lost server"):
+            with mock.patch.object(self.hands, "tmux", side_effect=Trouble(f"tmux -S: {said}")):
+                self.assertEqual(self.hands.live(), {}, said)
+
     # @spec WORK-RUNNER-022
     def test_a_tmux_that_does_not_answer(self):
         self.go()

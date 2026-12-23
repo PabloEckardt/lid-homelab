@@ -6,10 +6,11 @@ const $ = id => document.getElementById(id);
 const S = { view: null, mark: "", since: null };
 const typed = new Map();    // what stands in fields, by their key, so that drawing anew loses nothing
 const unfolded = new Map(); // which folds are open, by their key, once the owner has touched them
-const read = new Set();     // cards that have been on the screen from top to end
-const ends = new Map();     // card: which of its two ends have been seen
+const read = new Set();     // cards of which every part has been on the screen
+const parts = new Map();    // card: which of its parts have been on the screen
 const results = new Map();  // what came of the last try, by the form's key
-const loaded = new Map();   // changes, by walk and commit
+const loaded = new Map();   // changes, by walk, commit and record
+let pressed = false, owed = false, drawn = 0;  // a pointer is down; a drawing waits for it; when the last one was
 let busy = null;            // the key of the form that is being sent
 
 function el(tag, more, ...kids) {
@@ -48,7 +49,9 @@ async function follow() {
       const was = S.since;
       S.since = null;
       if (ok) { S.mark = ok.mark; S.view = ok.view; }
-      if (ok || was) draw();
+      if (ok || was) drawSoon();
+      // An agent can make the record change without end. The page takes it in once a second at most.
+      await new Promise(done => setTimeout(done, Math.max(0, 1000 - (Date.now() - drawn))));
     } catch (e) {
       S.since ??= new Date();
       $("away").textContent = `The desk cannot be reached since ${S.since.toLocaleTimeString()}. Is the ssh command still running? What you see may be out of date. (${e.message})`;
@@ -84,6 +87,7 @@ function form(key, { words, main, fields = [], action, make, blocked = "", done 
     busy = null;
     if (got.ok) for (const f of fields) typed.delete(f[0]);
     results.set(key, got.ok ? { good: true, why: done } : got);
+    if (!got.ok) loaded.clear();  // the branch may have moved; what is shown is asked for anew
     $("said").textContent = got.ok ? done || "Done." : got.why;
     draw();
     if (got.wrong) $(`f-${passwords[0]}`)?.focus();
@@ -142,33 +146,34 @@ const watcher = new IntersectionObserver(seen => {
   let news = false;
   for (const { isIntersecting, target } of seen) {
     if (!isIntersecting) continue;
-    const { card, end } = target.dataset, both = ends.get(card) || new Set();
-    ends.set(card, both.add(end));
-    if (both.size === 2 && !read.has(card)) { read.add(card); news = true; }
+    const { card, part, all } = target.dataset, had = parts.get(card) || new Set();
+    parts.set(card, had.add(part));
+    if (had.size === Number(all) && !read.has(card)) { read.add(card); news = true; }
   }
-  if (news) draw();
+  if (news) drawSoon();
 });
 
-/** A card, with a mark at its top and its end, by which the page knows that it has been on the screen. */
+/** A card, cut into small parts, by which the page knows that all of it has been on the screen. */
 function cardText(epic, walk) {
-  const c = walk.card, key = V.cardKey(epic, walk);
-  const mark = end => { const e = el("div", {}); e.dataset.card = key; e.dataset.end = end; watcher.observe(e); return e; };
-  const item = (words, value) => [el("dt", { textContent: words }), el("dd", {}, value)];
-  return el("div", {}, mark("top"), el("dl", {}, item("What changes", text(c.change)), item("Why", text(c.why)), item("How to tell that it works", text(c.validate)),
-    item("What it may change", el("p", { className: "text mono", textContent: c.scope.join("\n") })), item("Goes into", el("p", { className: "text mono", textContent: c.merge_into })),
-    c.waits_on.length ? item("Waits on", text(c.waits_on.join(", "))) : null), mark("end"));
+  const c = walk.card, key = V.cardKey(epic, walk), made = [];
+  const cutUp = (words, mono) => el("p", { className: `text${mono ? " mono" : ""}` }, V.pieces(words).map(piece => { const e = el("span", { textContent: piece }); made.push(e); return e; }));
+  const item = (words, value, mono) => [el("dt", { textContent: words }), el("dd", {}, cutUp(value, mono))];
+  const all = el("dl", {}, item("What changes", c.change), item("Why", c.why), item("How to tell that it works", c.validate),
+    item("What it may change", c.scope.join("\n"), true), item("Goes into", c.merge_into, true), c.waits_on.length ? item("Waits on", c.waits_on.join(", ")) : null);
+  made.forEach((e, i) => { e.dataset.card = key; e.dataset.part = i; e.dataset.all = made.length; watcher.observe(e); });
+  return all;
 }
 
 function approval(epic, walks) {
   const key = `approve-${epic.name}`, open = walks.filter(V.canApprove);
   if (!open.length || epic.over) return null;
-  const isIn = w => given(`${key}-${w.name}-in`) !== "no", mode = w => given(`${key}-${w.name}-mode`) || "auto";
+  const isIn = w => given(`${key}/${w.name}-in`) !== "no", mode = w => given(`${key}/${w.name}-mode`) || "auto";
   const chosen = open.filter(isIn);
   const set = (k, v) => () => { typed.set(k, v); draw(); };
   const picks = open.map(w => el("div", { className: "row" },
-    el("label", { className: "pick" }, el("input", { type: "checkbox", id: `p-${key}-${w.name}`, checked: isIn(w), onchange: set(`${key}-${w.name}-in`, isIn(w) ? "no" : "") }), w.name),
+    el("label", { className: "pick" }, el("input", { type: "checkbox", id: `p-${key}/${w.name}`, checked: isIn(w), onchange: set(`${key}/${w.name}-in`, isIn(w) ? "no" : "") }), w.name),
     el("span", { className: "row end", role: "radiogroup", "aria-label": `Who drives ${w.name}` }, [["auto", "an agent alone"], ["manual", "I drive it"]].map(([m, words]) =>
-      el("label", { className: "pick" }, el("input", { type: "radio", id: `p-${key}-${w.name}-${m}`, name: `${key}-${w.name}`, checked: mode(w) === m, onchange: set(`${key}-${w.name}-mode`, m) }), words)))));
+      el("label", { className: "pick" }, el("input", { type: "radio", id: `p-${key}/${w.name}-${m}`, name: `${key}/${w.name}`, checked: mode(w) === m, onchange: set(`${key}/${w.name}-mode`, m) }), words)))));
   const make = () => ({ epic: epic.name, password: given(`${key}-password`), walks: Object.fromEntries(chosen.map(w => [w.name, { card: w.sha256, mode: mode(w) }])) });
   const blocked = S.view.password_set ? V.approveProblem(epic, chosen, read) : "Set your password first, on the first screen.";
   return el("section", { className: "card yours" }, el("h2", { textContent: "Approve" }), el("fieldset", { className: "picks" }, el("legend", { className: "unseen", textContent: "Walks to approve" }), picks),
@@ -183,7 +188,7 @@ function events(list, name) {
 }
 
 const note = (epic, walk) => {
-  const key = `note-${epic.name}-${walk ? walk.name : ""}`;
+  const key = `note-${epic.name}/${walk ? walk.name : ""}`;
   return form(key, { words: "Add the note", fields: [[key, "A note, for later"]], action: "note", make: () => ({ epic: epic.name, walk: walk ? walk.name : null, text: given(key) }) });
 };
 
@@ -199,7 +204,7 @@ function epicScreen(epic) {
     el("h2", { textContent: V.count(walks.length, "walk") + ", in the order they run" }),
     walks.map(w => el("article", { className: "card" }, el("div", { className: "row" }, el("h3", {}, link(w.name, epic.name, w.name)), tag(w.state), w.quiet ? el("span", { className: "tag yours", textContent: V.LABELS.quiet }) : null),
       w.state === "approved" && w.kept ? el("p", { className: "quiet", textContent: `Not started yet: ${w.kept}` }) : null,
-      fold(`card-${epic.name}-${w.name}`, "The card", [cardText(epic, w)], V.canApprove(w) && !over))),
+      fold(`card-${epic.name}/${w.name}`, "The card", [cardText(epic, w)], V.canApprove(w) && !over))),
     approval(epic, walks),
     fold(`events-${epic.name}`, "What has happened", [events(epic.events, epic.name)]),
     fold(`manage-${epic.name}`, "Notes, closing and the trash", [note(epic, null),
@@ -209,26 +214,46 @@ function epicScreen(epic) {
   ];
 }
 
-function changes(epic, walk) {
-  const key = `${epic.name}/${walk.name}/${walk.commit}/${walk.state === "merged"}`;
+/** What the desk last said of a walk's changes: undefined while it is being asked. */
+function lookAt(epic, walk) {
+  // The branch may move without the record showing it, so what was loaded holds for one state of the record only.
+  const key = `${epic.name}/${walk.name}/${walk.commit}/${walk.state === "merged" || S.mark}`;
   if (!loaded.has(key)) {
-    loaded.set(key, null);
-    fetch(`/api/changes?epic=${encodeURIComponent(epic.name)}&walk=${encodeURIComponent(walk.name)}`).then(r => r.json()).then(got => { loaded.set(key, got); draw(); })
-      .catch(() => { loaded.delete(key); });
+    loaded.set(key, undefined);
+    fetch(`/api/changes?epic=${encodeURIComponent(epic.name)}&walk=${encodeURIComponent(walk.name)}`).then(r => r.json()).then(got => {
+      for (const old of loaded.keys()) if (old !== key && old.startsWith(`${epic.name}/${walk.name}/`)) loaded.delete(old);
+      loaded.set(key, got);
+      drawSoon();
+    }).catch(() => { loaded.delete(key); });
   }
-  const got = loaded.get(key);
+  // While it asks again, the last answer stays on the screen.
+  return loaded.get(key) ?? [...loaded].filter(([k, v]) => v && k.startsWith(`${epic.name}/${walk.name}/${walk.commit}/`)).map(([, v]) => v).pop();
+}
+
+function changes(epic, walk, got) {
+  const key = `${epic.name}/${walk.name}`;
   if (!got) return [el("p", { className: "quiet", textContent: "Reading the changes…" })];
   if (!got.ok) return [el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
-  const list = V.files(got.ok.text);
+  const list = V.files(got.ok.text), { files, count, cut, command } = got.ok;
   return [
-    got.ok.cut ? el("p", { className: "told bad", textContent: `There is more than can be shown here. To see all of it, run in your lab repo: git show ${got.ok.commit}` }) : null,
-    list.length ? null : el("p", { className: "quiet", textContent: "It changes nothing on its branch." }),
-    ...list.map(f => fold(`file-${key}-${f.name}`, `${f.name}  +${f.add} −${f.del}`, [el("div", { className: "diff", tabIndex: 0 }, el("pre", {}, f.lines.map(([kind, line]) => el("span", { className: kind, textContent: line }))))], true)),
+    el("p", { className: "text mono", id: "files", textContent: count ? files.join("\n") + (count > files.length ? `\nand ${count - files.length} more` : "") : "It changes nothing on its branch." }),
+    cut ? el("div", { className: "card yours" }, el("p", { textContent: "There is more than is shown here. This command, run on the lab machine, shows all of it:" }), el("p", { className: "text mono", textContent: command })) : null,
+    ...list.map(f => fold(`file-${key}/${f.name}`, `${f.name}  +${f.add} −${f.del}`, [el("div", { className: "diff" }, el("pre", {}, f.lines.map(([kind, line]) => el("span", { className: kind, textContent: line }))))], true)),
   ];
 }
 
+function acceptForm(epic, walk, got) {
+  const key = `accept-${epic.name}/${walk.name}`, shown = got && got.ok, whole = `${key}-${shown ? shown.tree : ""}-whole`;
+  const blocked = V.acceptProblem(shown, given(whole) === "yes");
+  const before = [...walk.events].reverse().find(e => e.kind === "held").reasons.join("\n");
+  return el("div", {}, shown && shown.reasons.length && shown.reasons.join("\n") !== before ? el("div", {}, text("As the branch is now:\n" + shown.reasons.join("\n"))) : null,
+    shown && shown.cut ? el("label", { className: "pick" }, el("input", { type: "checkbox", id: `whole-${epic.name}/${walk.name}`, checked: given(whole) === "yes", onchange: e => { typed.set(whole, e.target.checked ? "yes" : ""); draw(); } }), "I have looked at the rest with the command below") : null,
+    form(key, { words: "Accept and merge", main: true, fields: [pass(key)], action: "accept", blocked,
+      make: () => ({ epic: epic.name, walk: walk.name, card: walk.sha256, commit: shown.commit, tip: shown.tip, tree: shown.tree, password: given(`${key}-password`) }) }));
+}
+
 function walkScreen(epic, walk) {
-  const key = `${epic.name}-${walk.name}`, about = { epic: epic.name, walk: walk.name, seen: walk.events.length };
+  const key = `${epic.name}/${walk.name}`, got = walk.commit ? lookAt(epic, walk) : null, about = { epic: epic.name, walk: walk.name, seen: walk.events.length };
   const last = [...walk.events].reverse().find(e => e.kind !== "noted"), command = `lid-homelab attach ${epic.name} ${walk.name}`;
   const now = [];
   if (walk.quiet) now.push(el("section", { className: "card yours" }, el("p", { textContent: "Its session has stood still for a while. It may be waiting for an answer on its screen. Attach to it to see." })));
@@ -236,8 +261,7 @@ function walkScreen(epic, walk) {
   if (walk.state === "waiting") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "It asks" }), text(last.question),
     form(`answer-${key}`, { words: "Answer", main: true, fields: [[`answer-${key}`, "Your answer"]], action: "answer", make: () => ({ ...about, text: given(`answer-${key}`) }), done: "Answered." })));
   if (walk.state === "held") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "Look at its work, below" }), text(last.reasons.join("\n")),
-    form(`accept-${key}`, { words: "Accept and merge", main: true, fields: [pass(`accept-${key}`)], action: "accept",
-      make: () => ({ epic: epic.name, walk: walk.name, card: walk.sha256, commit: walk.commit, password: given(`accept-${key}-password`) }) }),
+    acceptForm(epic, walk, got),
     form(`return-${key}`, { words: "Return it", fields: [[`return-${key}`, "Or say what has to change"]], action: "return", make: () => ({ ...about, text: given(`return-${key}`) }), done: "Returned." })));
   if (["failed", "stopped"].includes(walk.state) && !epic.over) now.push(el("section", { className: "card yours" }, last.reason ? text(last.reason) : null, el("p", {}, "To let it start again, approve it anew on ", link("its epic", epic.name), ".")));
   return [
@@ -245,7 +269,7 @@ function walkScreen(epic, walk) {
     V.hasSession(walk) ? el("section", { className: "card" }, el("p", { textContent: "To look at its session, and type in it, run this on the lab machine. All it shows comes from the agents' account, so never type a password there." }),
       el("div", { className: "command" }, el("code", { textContent: command }), el("button", { type: "button", id: `copy-${key}`, textContent: "Copy", onclick: async e => { const b = e.target; await navigator.clipboard.writeText(command); b.textContent = "Copied"; $("said").textContent = "Copied"; } }))) : null,
     fold(`card-${key}`, "The card", [cardText(epic, walk)], true),
-    walk.commit ? el("section", {}, el("h2", { textContent: walk.state === "merged" ? "What it changed" : "What it changes" }), ...changes(epic, walk)) : null,
+    walk.commit ? el("section", {}, el("h2", { textContent: walk.state === "merged" ? "What it changed" : "What it changes" }), ...changes(epic, walk, got)) : null,
     el("h2", { textContent: "What has happened" }), events(walk.events, null),
     note(epic, walk),
     V.canStop(walk) ? form(`stop-${key}`, { words: "Stop this walk", action: "stop", make: () => about, done: "Stopped." }) : null,
@@ -254,18 +278,28 @@ function walkScreen(epic, walk) {
 
 // ---- Drawing ----
 
+/** Draw, but not under a pointer that is down: the click would be lost with what it was on. */
+function drawSoon() {
+  if (pressed) owed = true; else draw();
+}
+addEventListener("pointerdown", () => { pressed = true; });
+for (const end of ["pointerup", "pointercancel", "blur"]) addEventListener(end, () => setTimeout(() => { pressed = false; if (owed) { owed = false; draw(); } }));
+
 function draw() {
   if (!S.view) return;
+  drawn = Date.now();
   $("away").hidden = S.since === null;
   const at = V.place(location.hash), epic = S.view.epics.find(e => e.name === at.epic), walk = epic && epic.walks.find(w => w.name === at.walk);
   const focus = document.activeElement, id = focus && focus.id, range = focus && "selectionStart" in focus ? [focus.selectionStart, focus.selectionEnd] : null;
-  const scrolls = [...document.querySelectorAll(".diff")].map(d => d.scrollLeft), top = scrollY;
+  // What the owner looks at stays where it is, whatever comes or goes above it.
+  const top = scrollY, held = top > 0 ? [...$("main").querySelectorAll("[id]")].find(e => e.getBoundingClientRect().top >= 0) : null;
+  const heldAt = held ? held.getBoundingClientRect().top : 0;
   watcher.disconnect();
   const lost = at.epic && (!epic || at.walk && !walk) ? [el("p", { textContent: "There is nothing by that name." })] : null;
   $("main").replaceChildren(...(lost || (walk ? walkScreen(epic, walk) : epic ? epicScreen(epic) : firstScreen())).flat().filter(Boolean));
   $("where").replaceChildren(...(epic ? [link(epic.name, epic.name)] : []), ...(walk ? [link(walk.name, epic.name, walk.name)] : []));
-  document.querySelectorAll(".diff").forEach((d, i) => { d.scrollLeft = scrolls[i] || 0; });
-  scrollTo(0, top);
+  const kept = held && $(held.id);
+  scrollTo(0, kept ? scrollY + kept.getBoundingClientRect().top - heldAt : top);
   const again = id && $(id);
   if (again && again !== document.activeElement) {
     again.focus({ preventScroll: true });

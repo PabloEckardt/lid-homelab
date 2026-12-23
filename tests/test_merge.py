@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
     def start(self, walk="one"):
         """What the hands do: a clone of the desk's bundle, on the walk's branch."""
         bundle = self.top / "out"
-        with open(bundle, "wb") as f:
+        with open(bundle, "w+b") as f:
             base = self.lab.give("main", f)
         self.git(self.top, "clone", "-q", "-b", "main", "out", "work")
         self.git(self.work, "switch", "-q", "-c", f"walk/{walk}")
@@ -93,10 +93,10 @@ class Taking(Base):
     def test_only_the_branch_is_given_out(self):
         self.git(self.repo, "branch", "private")
         self.git(self.repo, "tag", "v1")
-        with open(self.top / "out2", "wb") as f:
+        with open(self.top / "out2", "w+b") as f:
             base = self.lab.give("main", f)
         self.assertEqual(self.git(self.repo, "bundle", "list-heads", self.top / "out2"), f"{base} refs/heads/main")
-        with self.assertRaises(NotTaken), open(self.top / "out3", "wb") as f:
+        with self.assertRaises(NotTaken), open(self.top / "out3", "w+b") as f:
             self.lab.give("gone", f)
 
     # @spec WORK-RUNNER-040, WORK-RUNNER-050
@@ -210,7 +210,7 @@ class Judging(Base):
     def test_what_a_merge_commit_brings(self):
         """A file that only a merge commit of the walk's holds is judged too; what the branch already had is not."""
         self.commit(self.repo, {"README": "newer\n"})
-        with open(self.top / "out2", "wb") as f:
+        with open(self.top / "out2", "w+b") as f:
             self.lab.give("main", f)
         self.commit(self.work, {"services/b": "x\n"})
         self.git(self.work, "fetch", "-q", self.top / "out2", "main")
@@ -225,7 +225,7 @@ class Judging(Base):
     # @spec WORK-RUNNER-043
     def test_a_merge_that_undoes_the_owners_change(self):
         self.commit(self.repo, {"README": "newer\n"})
-        with open(self.top / "out2", "wb") as f:
+        with open(self.top / "out2", "w+b") as f:
             self.lab.give("main", f)
         self.commit(self.work, {"services/b": "x\n"})
         self.git(self.work, "fetch", "-q", self.top / "out2", "main")
@@ -259,7 +259,7 @@ class Attacks(Base):
     """Histories and files made to get past the judge."""
 
     def give(self, name="out2"):
-        with open(self.top / name, "wb") as f:
+        with open(self.top / name, "w+b") as f:
             self.lab.give("main", f)
         self.git(self.work, "fetch", "-q", self.top / name, "+main:refs/remotes/desk/main")
 
@@ -339,6 +339,27 @@ class Attacks(Base):
         self.assertIn("services/link", " ".join(got.held))
         self.assertIn("300 MiB", " ".join(got.held))
 
+    # @spec WORK-RUNNER-053
+    def test_one_large_file_under_many_names(self):
+        with open(self.work / "big", "wb") as f:
+            f.truncate(30 * 2 ** 20)
+        blob = self.git(self.work, "hash-object", "-w", "big")
+        (self.work / "big").unlink()
+        for i in range(10):
+            self.git(self.work, "update-index", "--add", "--cacheinfo", f"100644,{blob},services/{i}")
+        self.git(self.work, "commit", "-qm", "big")
+        self.assertIn("300 MiB", self.judge(self.hand_in()).held[0])
+
+    # @spec WORK-RUNNER-041
+    def test_git_that_says_too_much_or_takes_too_long(self):
+        self.commit(self.work, {f"services/{i}": "x" for i in range(300)})
+        with mock.patch.object(merge, "MOST_SAID", 5000), self.assertRaisesRegex(NotTaken, "more files"):
+            self.hand_in() and self.judge(self.git(self.work, "rev-parse", "HEAD"))
+        began = time.monotonic()
+        with self.assertRaisesRegex(NotTaken, "longer than"):
+            self.lab.git("-c", "alias.nap=!sleep 30", "nap", limit=0.3)
+        self.assertLess(time.monotonic() - began, 5)
+
     # @spec WORK-RUNNER-042
     def test_work_that_is_on_the_branch_already(self):
         self.commit(self.repo, {"services/c": "x\n"})
@@ -409,6 +430,12 @@ class Merging(Base):
             os.umask(old)
         self.assertEqual((self.git(self.repo, "rev-parse", "main"), self.git(self.repo, "status", "--short")), (got, ""))
         self.assertEqual([oct((self.repo / p).stat().st_mode & 0o777) for p in ("services/new", "services/new/b")], ["0o755", "0o644"])
+
+    # @spec WORK-RUNNER-004
+    def test_a_branch_that_is_another_name(self):
+        self.git(self.repo, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+        with self.assertRaisesRegex(NotTaken, "another name"):
+            self.lab.check_ready("alias")
 
     # @spec WORK-RUNNER-004
     def test_a_shallow_clone(self):

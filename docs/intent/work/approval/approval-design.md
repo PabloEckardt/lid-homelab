@@ -40,7 +40,7 @@ What is signed is one line of JSON with sorted keys and nothing between them:
 | `id` | 32 random hexadecimal digits, which name the approval |
 | `at` | When it was signed |
 | `epic` | The epic's name |
-| `walks` | One or more walks. For `approve`, each with its card's SHA-256 and its mode. For `accept`, each with its card's SHA-256 and the commit that was held. |
+| `walks` | One or more walks. For `approve`, each with its card's SHA-256 and its mode. For `accept`, each with its card's SHA-256, the commit that was held, the commit its branch stood at (`tip`), and the tree the merge gives the branch (`tree`). |
 
 A card's SHA-256 is taken over the card as JSON in UTF-8 with sorted keys, no spaces and no escapes. The signature is made with the namespace `lid-homelab`, so that it cannot pass for a signature made for something else, nor the other way round.
 
@@ -54,7 +54,7 @@ An `approve` holds for a walk when all of these are true:
 - it names this epic and this walk, with the SHA-256 of the card in the post;
 - the walk's last `approved` event names its id and the same mode.
 
-The runner asks at the moment it starts a walk. An `accept` holds in the same way, for the commit the walk's last `handed-in` event names, and the runner asks at the moment it merges.
+The runner asks at the moment it starts a walk. An `accept` holds in the same way, for the commit the walk's last `handed-in` event names, and for the one merge whose `tip` and `tree` it names. The runner asks at the moment it merges. The owner thus accepts what they were shown and not whatever the same work would do to a branch that has moved since.
 
 A walk approved again, after it failed or was stopped, gets a new statement. The earlier one no longer holds, since the last event does not name it.
 

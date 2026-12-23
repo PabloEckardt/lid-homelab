@@ -4,9 +4,10 @@ Every answer is worked out from the record, so nothing is lost when the desk is 
 Design: docs/intent/work/runner/runner-design.md
 """
 import contextlib
+import shlex
 
 from .approval import handed_in
-from .merge import Moved, NotTaken, overlaps
+from .merge import Lab, Moved, NotTaken, overlaps
 from .record import Refused
 
 AT_ONCE = 3
@@ -17,7 +18,7 @@ TRIES = 3
 
 
 class Runner:
-    """Every method but hand_in is called with the desk's lock held."""
+    """Every method but hand_in, take and look is called with the desk's lock held."""
 
     def __init__(self, record, approval, lab):
         self.record, self.approval, self.lab = record, approval, lab
@@ -66,12 +67,13 @@ class Runner:
         return offered, kept
 
     # @spec WORK-RUNNER-003
-    def take(self, epic, name, file):
-        """Write the walk's branch to file. Returns what a session is told of its walk."""
-        found, walk = self.walk(epic, name)
-        if walk.state != "running" and not (found.ready(name) and self.approval.holds(epic, name)):
-            raise Refused(f"{name} is {walk.state}, and may not be taken")
-        base = self.lab.give(walk.card["merge_into"], file)
+    def take(self, epic, name, file, change=contextlib.nullcontext):
+        """Write the walk's branch to file, which is done without the desk's lock. Returns what a session is told of its walk."""
+        with change():
+            found, walk = self.walk(epic, name)
+            if walk.state != "running" and not (found.ready(name) and self.approval.holds(epic, name)):
+                raise Refused(f"{name} is {walk.state}, and may not be taken")
+        base = Lab(self.lab.repo).give(walk.card["merge_into"], file)
         mode = [e for e in walk.events if e["kind"] == "approved"][-1]["mode"]
         return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": mode, "base": base}
 
@@ -177,8 +179,8 @@ class Runner:
                 if verdict.returned:
                     self.add(epic, name, "returned", reason="\n".join(verdict.returned))
                     return
-                reasons = verdict.held
-                if reasons and not accepted:
+                reasons = verdict.blocked if (verdict.tip, verdict.tree) in accepted else verdict.held
+                if reasons:
                     break
                 try:
                     made = self.lab.merge(commit, terms["into"], verdict, f"Merge {epic}/{name}\n\n{walk.card['change']}\n\n{signed}")
@@ -187,7 +189,7 @@ class Runner:
                     continue
             self.add(epic, name, "merged", commit=made)
             return
-        reasons = reasons or [f"{terms['into']} or your checkout of it could not be moved to the merge" + (f"; git says: {said}" if said else "")]
+        reasons = [*(reasons or [f"{terms['into']} or your checkout of it could not be moved to the merge"]), *([f"git says: {said}"] if said else [])]
         if walk.state == "checking":
             self.add(epic, name, "held", reasons=reasons)
         else:
@@ -206,8 +208,35 @@ class Runner:
                     self.settle(epic.name, walk.name)
 
     # @spec WORK-RUNNER-064
-    def accept(self, password, epic, name, card, commit):
-        self.walk(epic, name)
-        if not self.approval.accepted(epic, name):
-            self.approval.accept(password, epic, name, card, commit)
+    def accept(self, password, epic, name, card, commit, tip, tree):
+        """Accept what the owner was shown, and merge it. It is refused when the merge would now be another one."""
+        walk = self.walk(epic, name)[1]
+        if walk.state == "held" and commit == handed_in(walk):
+            verdict = self.lab.judge(commit, **self.terms(walk)[0])
+            if not verdict.returned and (verdict.tip, verdict.tree) != (tip, tree):
+                raise Refused("the branch has moved since your page showed this, so the merge would be another one; look at it again")
+            if verdict.blocked:
+                raise Refused("it cannot be merged yet", *verdict.blocked)
+        self.approval.accept(password, epic, name, card, commit, tip, tree)
         self.conclude(epic, name)
+
+    # @spec WORK-PAGE-011
+    def look(self, epic, name, change=contextlib.nullcontext):
+        """What the owner is shown of handed-in work: what the merge does to the branch, or did. Done without the desk's lock."""
+        with change():
+            walk = self.walk(epic, name)[1]
+            commit, merged = handed_in(walk), next((e["commit"] for e in walk.events if e["kind"] == "merged"), None)
+            if commit is None:
+                raise Refused(f"{name} has handed in nothing yet")
+            terms = self.terms(walk)[0]
+        lab = Lab(self.lab.repo)
+        if merged:
+            one, other, held = f"{merged}^1", merged, []
+        else:
+            verdict = lab.judge(commit, **terms)
+            if verdict.tree is None:
+                raise Refused("as the branch is now, this cannot be merged", *verdict.returned)
+            one, other, held = verdict.tip, verdict.tree, verdict.held
+        text, cut, files = lab.diff(one, other)
+        return {"commit": commit, "tip": one, "tree": other, "reasons": held, "text": text, "cut": cut, "files": files,
+                "command": f"git -C {shlex.quote(str(lab.repo))} diff {one} {other}"}

@@ -16,7 +16,7 @@ from tests.test_record import card, post
 
 PASSWORD = "correct horse \\ 'battery\" é"
 OTHER = "another password"
-COMMIT = "b" * 40
+COMMIT, TIP, TREE = "b" * 40, "d" * 40, "e" * 40
 
 
 class Base(unittest.TestCase):
@@ -214,20 +214,20 @@ class Approving(Base):
     def test_accept(self):
         self.hold()
         the_card = card_hash(self.cards["one"])
-        self.assertFalse(self.approval.accepted("photo-backup", "one"))
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), set())
         for walk, held, commit in (("one", the_card, "c" * 40), ("one", "0" * 64, COMMIT), ("two", card_hash(self.cards["two"]), COMMIT)):
             with self.assertRaises(Refused):
-                self.approval.accept(PASSWORD, "photo-backup", walk, held, commit)
+                self.approval.accept(PASSWORD, "photo-backup", walk, held, commit, TIP, TREE)
         with self.assertRaises(WrongPassword):
-            self.approval.accept(OTHER, "photo-backup", "one", the_card, COMMIT)
+            self.approval.accept(OTHER, "photo-backup", "one", the_card, COMMIT, TIP, TREE)
         self.assertEqual(len(self.files()), 2)
-        self.approval.accept(PASSWORD, "photo-backup", "one", the_card, COMMIT)
-        self.assertTrue(self.approval.accepted("photo-backup", "one"))
-        self.assertFalse(self.approval.accepted("photo-backup", "two"))
+        self.approval.accept(PASSWORD, "photo-backup", "one", the_card, COMMIT, TIP, TREE)
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), {(TIP, TREE)})
+        self.assertEqual(self.approval.accepted("photo-backup", "two"), set())
         self.add("returned", reason="One more thing.")
         self.add("handed-in", commit="c" * 40)
         self.add("held", reasons=["It changes .claude."])
-        self.assertFalse(self.approval.accepted("photo-backup", "one"))  # other work than was accepted
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), set())  # other work than was accepted
 
 
 class Holding(Base):
@@ -245,6 +245,16 @@ class Holding(Base):
         path = self.root / "record/epics/photo-backup/post.json"
         path.write_text(path.read_text().replace("Add a timer.", "Remove a timer."))
         self.assertIsNone(self.approval.holds("photo-backup", "one"))
+
+    # @spec WORK-APPROVAL-030
+    def test_a_fault_that_passes(self):
+        self.approve(one="auto")
+        self.approval.checked.clear()
+        with mock.patch.object(Approval, "ask_keygen", return_value=False):
+            self.assertIsNone(self.approval.holds("photo-backup", "one"))
+        self.assertEqual(self.approval.holds("photo-backup", "one"), "auto")
+        with mock.patch.object(Approval, "ask_keygen", side_effect=AssertionError("asked again")):
+            self.assertEqual(self.approval.holds("photo-backup", "one"), "auto")
 
     # @spec WORK-APPROVAL-030, WORK-APPROVAL-031
     def test_only_the_last_approval_holds(self):

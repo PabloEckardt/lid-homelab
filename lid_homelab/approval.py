@@ -15,7 +15,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from .record import MODES, Refused, card_hash, flush_folder, is_commit, now, strict_json, write_new
+from .record import MODES, Refused, card_hash, flush_folder, now, strict_json, write_new
 
 KEYGEN = "/usr/bin/ssh-keygen"
 ASKPASS = str(Path(__file__).resolve().parent.parent / "bin" / "askpass")
@@ -86,7 +86,7 @@ class Approval:
     def __init__(self, record):
         self.record = record
         self.folder = record.folder.parent / "key"
-        self.checked = {}  # what was verified, and whether it holds: ssh-keygen takes a while, and is asked often
+        self.checked = {}  # what has been verified: ssh-keygen takes a while, and is asked often
 
     def has_key(self):
         return self.folder.is_dir()
@@ -158,15 +158,16 @@ class Approval:
         return number
 
     # @spec WORK-APPROVAL-023
-    def accept(self, password, name, walk, card, commit):
-        """Accept the held work of one walk, as the owner saw it: its card's SHA-256 and the commit."""
+    def accept(self, password, name, walk, card, commit, tip, tree):
+        """Accept the held work of one walk, as the owner saw it: its card's SHA-256, the commit, and what the merge makes of the branch:
+        where the branch stands and the tree it gets."""
         epic = self.record.sound(name)
         if walk not in epic.walks or epic.walks[walk].state != "held":
             raise Refused(f"no work of {str(walk)[:60]} is held")
         if card != card_hash(epic.walks[walk].card) or commit != handed_in(epic.walks[walk]):
             raise Refused(f"{walk}: this is not the work that is held now; look at it again")
         number = secrets.token_hex(16)
-        self.sign(password, name, {"id": number, "kind": "accept", "walks": {walk: {"card": card, "commit": commit}}})
+        self.sign(password, name, {"id": number, "kind": "accept", "walks": {walk: {"card": card, "commit": commit, "tip": tip, "tree": tree}}})
         return number
 
     def sign(self, password, name, more):
@@ -194,8 +195,10 @@ class Approval:
         if key not in self.checked:
             if len(self.checked) > 1000:
                 self.checked.clear()
-            self.checked[key] = self.ask_keygen(public, said, signature)
-        return self.checked[key]
+            if not self.ask_keygen(public, said, signature):
+                return False  # and not remembered: ssh-keygen may have failed for a reason of its own
+            self.checked[key] = True
+        return True
 
     @staticmethod
     def ask_keygen(public, said, signature):
@@ -243,17 +246,18 @@ class Approval:
 
     # @spec WORK-APPROVAL-032
     def accepted(self, name, walk):
-        """Whether the work the walk handed in last has been accepted by the owner."""
+        """{(tip, tree)} of the merges that the owner has accepted of the work the walk handed in last."""
         epic = self.record.epic(name)
         if epic is None or epic.damaged or walk not in epic.walks:
-            return False
+            return set()
         commit = handed_in(epic.walks[walk])
-        want = {"card": card_hash(epic.walks[walk].card), "commit": commit}
         try:
             numbers = [n[:-5] for n in os.listdir(self.record.path(name) / "approvals") if re.fullmatch(r"[0-9a-f]{32}\.json", n)]
         except FileNotFoundError:
-            return False
-        return is_commit(commit) and any(self.statement(name, n, "accept").get(walk) == want for n in numbers)
+            return set()
+        found = [self.statement(name, n, "accept").get(walk) for n in numbers]
+        return {(f["tip"], f["tree"]) for f in found if isinstance(f, dict) and set(f) == {"card", "commit", "tip", "tree"}
+                and commit and (f["card"], f["commit"]) == (card_hash(epic.walks[walk].card), commit)}
 
 
 def handed_in(walk):

@@ -104,6 +104,7 @@ class Guards(Base):
             self.assertNotIn("unsafe", policy)
             self.assertEqual((headers["Cache-Control"], headers["X-Content-Type-Options"]), ("no-store", "nosniff"))
             self.assertIsNone(headers["Access-Control-Allow-Origin"])
+            self.assertEqual(headers["Cross-Origin-Opener-Policy"], "same-origin")
 
     # @spec WORK-PAGE-005
     def test_paths(self):
@@ -217,11 +218,15 @@ class Showing(Base):
         self.assertEqual((status, got["ok"]["cut"], got["ok"]["commit"]), (200, False, approval.handed_in(self.record.epic("photos").walks["one"])))
         text = got["ok"]["text"]
         self.assertIn("+a⟨U+202E⟩b⟨U+000D⟩c\r\n+d⟨U+001B⟩[2J⟨U+200B⟩\n+<b>é</b>\n", text)
+        self.assertEqual(got["ok"]["files"], ["services/b"])
+        self.assertIn(f"diff {got['ok']['tip']} {got['ok']['tree']}", got["ok"]["command"])
+        for hidden, seen in (("echo ok" + " " * 3000 + "; evil", "echo ok⟨3000 blanks⟩; evil"), ("a\u00a0b\u2003c", "a⟨U+00A0⟩b⟨U+2003⟩c"),
+                             ("a" + "\u0301" * 9, "a" + "\u0301" * 4 + "⟨5 more marks⟩"), ("\tx  y", "\tx  y")):
+            self.assertEqual(page.visible(hidden), seen)
         self.assertNotIn("README", text)  # that one is the owner's
         self.accept()
         self.assertEqual(self.get("/api/changes?epic=photos&walk=one")[1]["ok"]["text"], text)
-        walk = self.record.epic("photos").walks["one"]
-        text, cut = self.runner.lab.diff(approval.handed_in(walk), "main", walk.events[-1]["commit"], limit=100)
+        text, cut, _ = self.runner.lab.diff("main^1", "main", limit=100)
         self.assertTrue(cut and text.endswith("\n") and len(text) <= 100)
         for query in ("", "?epic=photos", "?epic=../x&walk=one", "?epic=photos&walk=none"):
             self.assertEqual(self.get("/api/changes" + query)[0], 409, query)
@@ -271,9 +276,11 @@ class Acting(Base):
         self.run_walk()
         self.hand({"services/.envrc": "x\n"})
         walk = self.view()["epics"][0]["walks"][0]
-        about = {"epic": "photos", "walk": "one", "card": walk["sha256"], "password": PASSWORD}
-        self.assertEqual(self.do("accept", **about, commit="0" * 40)[0], 409)
-        self.assertEqual(self.do("accept", **about, commit=walk["commit"])[0], 200)
+        shown = self.get("/api/changes?epic=photos&walk=one")[1]["ok"]
+        about = {"epic": "photos", "walk": "one", "card": walk["sha256"], "password": PASSWORD, "commit": walk["commit"], "tip": shown["tip"], "tree": shown["tree"]}
+        for wrong in ({"commit": "0" * 40}, {"tree": "0" * 40}, {"tip": "0" * 40}, {"card": "0" * 64}):
+            self.assertEqual(self.do("accept", **{**about, **wrong})[0], 409, wrong)
+        self.assertEqual(self.do("accept", **about)[0], 200)
         self.assertEqual(self.state_of(), "merged")
 
     # @spec WORK-PAGE-020, WORK-PAGE-023

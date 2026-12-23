@@ -14,9 +14,9 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 ## What is given to the page
 
 - [x] **WORK-PAGE-010**: When the page asks for the record with the mark of the record it has, the desk shall answer once something has changed, or after 25 seconds that nothing has.
-- [x] **WORK-PAGE-011**: When the page asks for the changes of a walk that has handed in work, the desk shall give what the work changes on its branch, or has changed once it is merged, without running any program that the repo or git's settings name.
-- [x] **WORK-PAGE-012**: Where changes hold a character that cannot be seen, or a carriage return within a line, the desk shall give its number in its place.
-- [x] **WORK-PAGE-013**: If changes are larger than 1 MiB, then the desk shall cut them at the end of a line and say so.
+- [x] **WORK-PAGE-011**: When the page asks for the changes of a walk that has handed in work, the desk shall give what merging it would change on its branch as the branch is now, or what the merge did change once it is made, with the names of all files, without running any program that the repo or git's settings name.
+- [x] **WORK-PAGE-012**: Where changes hold a character that cannot be seen, a carriage return within a line or a space other than the plain one, the desk shall give its number in its place; for more than 40 blanks in a row, and for more than four marks on one letter, it shall give how many there are.
+- [x] **WORK-PAGE-013**: If changes are larger than 1 MiB, then the desk shall cut them at the end of a line, say so, and give a command that shows all of them.
 
 ## What the owner does
 
@@ -24,7 +24,8 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-021**: If a walk has had another event since the owner's page showed it, then the desk shall refuse an answer, a return and a stop, and change nothing.
 - [x] **WORK-PAGE-022**: If the password is wrong, then the page shall say so, apart from every other failure.
 - [x] **WORK-PAGE-023**: The page shall empty a password's field after every try, and the desk shall write no password to its log.
-- [x] **WORK-PAGE-024**: While the page has not shown the whole card of a walk that is chosen for approval, its button to approve shall not work and shall say which card is unread.
+- [x] **WORK-PAGE-024**: While any part of the card of a walk that is chosen for approval has not been on the screen, its button to approve shall not work and shall say which card is unread.
+- [x] **WORK-PAGE-025**: While the changes of held work have not been shown, or were cut and the owner has not said that they looked at the rest, the page's button to accept shall not work and shall say why.
 
 ## What the page shows
 
@@ -34,4 +35,6 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-033**: While the desk cannot be reached, the page shall say so and since when, and shall go on trying.
 - [x] **WORK-PAGE-034**: While no password is set, the first screen shall ask for one before anything else.
 - [x] **WORK-PAGE-035**: For a walk with a session, the page shall give the command that attaches to it.
+- [x] **WORK-PAGE-037**: While the record changes without pause, the page shall redraw at most about once a second, never while a pointer is down, and shall keep what is on the screen in its place.
+- [x] **WORK-PAGE-038**: The page shall wrap the lines of changes, so that no part of them stands beyond the edge of the screen.
 - [x] **WORK-PAGE-036**: When the owner runs `lid-homelab page`, it shall print the ssh command and the address, with the account and the port of this lab, and say that the command is for another computer than the lab.

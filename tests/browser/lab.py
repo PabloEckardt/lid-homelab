@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -91,6 +92,16 @@ class Lab:
     def quiet(self, epic, walk):
         with self.desk.change():
             self.desk.runner.quiet = {(epic, walk)}
+
+    def flood(self, epic, walk, seconds):
+        """The record as an agent can make it change: as fast as it goes."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            with self.desk.change():
+                self.desk.runner.quiet ^= {(epic, walk)}
+            time.sleep(0.002)
+        with self.desk.change():
+            self.desk.runner.quiet = set()
 
     def hand_in(self, epic, walk, files):
         subprocess.run(["rm", "-rf", WORK], check=True)

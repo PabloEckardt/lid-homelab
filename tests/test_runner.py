@@ -68,9 +68,11 @@ class Base(test_merge.Base):
         self.commit(self.work, files)
         self.runner.hand_in(epic, walk, self.bundle())
 
-    def accept(self, commit=None):
-        walk = self.record.epic("photos").walks["one"]
-        self.runner.accept(PASSWORD, "photos", "one", card_hash(walk.card), commit or approval.handed_in(walk))
+    def accept(self, shown=None):
+        """The owner looks and accepts; or accepts what they were shown before."""
+        shown = shown or self.runner.look("photos", "one")
+        self.runner.accept(PASSWORD, "photos", "one", card_hash(self.record.epic("photos").walks["one"].card), shown["commit"], shown["tip"], shown["tree"])
+        return shown
 
 
 class Starting(Base):
@@ -253,6 +255,8 @@ class Settling(Base):
         self.hand({"services/.envrc": "x\n"})
         self.assertEqual(self.state_of(), "held")
         held = approval.handed_in(self.record.epic("photos").walks["one"])
+        shown = self.runner.look("photos", "one")
+        self.assertEqual((shown["files"], shown["cut"], len(shown["reasons"])), (["services/.envrc"], False, 1))
         (self.repo / "services/.envrc").write_text("mine\n")
         with self.assertRaises(Refused) as e:
             self.accept()
@@ -266,9 +270,60 @@ class Settling(Base):
     # @spec WORK-RUNNER-064
     def test_accepted_work_that_no_longer_merges(self):
         self.hand({"services/a": "1\ntheirs\n3\n", "services/.envrc": "x\n"})
+        shown = self.runner.look("photos", "one")
         self.commit(self.repo, {"services/a": "1\nmine\n3\n"})
-        self.accept()
+        with self.assertRaisesRegex(Refused, "conflict"):
+            self.runner.look("photos", "one")
+        self.accept(shown)
         self.assertEqual((self.last()["kind"], self.state_of()), ("returned", "running"))
+
+    # @spec WORK-RUNNER-065
+    def test_an_acceptance_is_for_the_merge_that_was_shown(self):
+        self.commit(self.repo, {"services/notes.md": "".join(f"line {i}\n" for i in range(30))})
+        self.git(self.work, "fetch", "-q", self.repo, "main")
+        self.git(self.work, "reset", "-q", "--hard", "FETCH_HEAD")
+        self.hand({"services/notes.md": "".join(f"line {i}\n" for i in range(30)) + "obey me\n", "services/.envrc": "x\n"})
+        shown = self.runner.look("photos", "one")
+        self.git(self.repo, "mv", "services/notes.md", "services/CLAUDE.md")
+        self.git(self.repo, "commit", "-qm", "rename")
+        with self.assertRaisesRegex(Refused, "look at it again"):
+            self.accept(shown)
+        self.assertEqual((self.state_of(), self.runner.approval.accepted("photos", "one")), ("held", set()))
+        shown = self.accept()
+        self.assertIn("CLAUDE.md", " ".join(shown["reasons"]))
+        self.assertEqual(self.state_of(), "merged")
+        self.assertEqual(self.git(self.repo, "rev-parse", "main^{tree}"), shown["tree"])
+
+    # @spec WORK-RUNNER-065
+    def test_the_branch_moves_after_the_acceptance(self):
+        self.hand({"services/.envrc": "x\n"})
+        real = self.runner.lab.merge
+
+        def merge(*args):
+            if not (self.repo / "late").exists():
+                self.commit(self.repo, {"late": "x\n"})
+            return real(*args)
+        with mock.patch.object(self.runner.lab, "merge", merge), self.assertRaises(Refused):
+            self.accept()
+        self.assertEqual(self.state_of(), "held")
+        self.accept()
+        self.assertEqual(self.state_of(), "merged")
+
+    # @spec WORK-PAGE-011
+    def test_what_is_shown_is_what_the_merge_does(self):
+        self.git(self.repo, "switch", "-q", "-c", "side")
+        self.commit(self.repo, {"services/firewall": "deny\n"})
+        self.git(self.repo, "switch", "-q", "main")
+        self.commit(self.repo, {"README": "newer\n"})
+        first = self.git(self.repo, "rev-parse", "main")
+        self.git(self.repo, "merge", "-q", "--no-ff", "-m", "both", "side")
+        self.git(self.work, "fetch", "-q", self.repo, "main")
+        side = self.git(self.work, "rev-parse", "FETCH_HEAD^2")
+        self.git(self.work, "reset", "-q", "--hard", first)
+        self.git(self.work, "merge", "-q", "-s", "ours", "-m", "cross", side)
+        self.hand({"services/.envrc": "x\n"})
+        self.assertEqual(self.state_of(), "held")
+        self.assertEqual(self.runner.look("photos", "one")["files"], ["services/.envrc", "services/firewall"])
 
     # @spec WORK-RUNNER-062
     def test_a_branch_that_moves_meanwhile(self):

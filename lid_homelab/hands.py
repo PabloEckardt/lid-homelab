@@ -69,7 +69,7 @@ class Hands:
         try:
             out = self.tmux("list-windows", "-a", "-F", "#{session_name} #{window_activity}")
         except Trouble as e:
-            if re.search("no server running|error connecting|no sessions", str(e)):
+            if re.search("no server running|error connecting|no sessions|server exited|lost server", str(e)):
                 return {}  # there is a server only while there is a session
             raise
         found = {}

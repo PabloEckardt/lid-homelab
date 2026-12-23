@@ -18,10 +18,10 @@ Design: `approval-design.md`. Code: `lid_homelab/approval.py`, `bin/askpass`. Te
 - [x] **WORK-APPROVAL-020**: When the owner approves walks of an epic with the right password, approval shall store one signed statement with the keys of the design's table and add an `approved` event with its id and the walk's mode for each walk.
 - [x] **WORK-APPROVAL-021**: If one of the walks cannot be approved in its state, is not in the epic, or has a mode other than `auto` or `manual`, or no walk is named, then approval shall approve none.
 - [x] **WORK-APPROVAL-022**: When the owner approves, they shall name each walk with the SHA-256 of the card they were shown; if one differs from the card in the post, then approval shall approve none.
-- [x] **WORK-APPROVAL-023**: When the owner accepts held work with the right password, approval shall store a signed `accept` statement with the commit that is held; if the walk is not held or another commit is held than the owner names, then approval shall store none.
+- [x] **WORK-APPROVAL-023**: When the owner accepts held work with the right password, approval shall store a signed `accept` statement with the commit that is held, where its branch stands and the tree the merge gives it; if the walk is not held or another commit is held than the owner names, then approval shall store none.
 
 ## Whether an approval holds
 
 - [x] **WORK-APPROVAL-030**: Approval shall report that a walk's approval holds, and its mode, only when a stored statement meets all of the design's conditions under "When an approval holds".
 - [x] **WORK-APPROVAL-031**: If a statement or its signature is missing, altered, signed with another key or for another namespace, copied from another epic or walk, or not named by the walk's last `approved` event, then approval shall report that it does not hold.
-- [x] **WORK-APPROVAL-032**: Approval shall report that held work is accepted only while a stored `accept` statement that verifies names the walk, its card and the commit of the walk's last `handed-in` event.
+- [x] **WORK-APPROVAL-032**: Approval shall report a merge of held work as accepted only while a stored `accept` statement that verifies names the walk, its card, the commit of the walk's last `handed-in` event, and the tip and the tree of that merge.

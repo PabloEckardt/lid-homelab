@@ -110,9 +110,14 @@ test("approving takes the whole card on the screen, and the right password", asy
   await until("/Read the whole card first: .*mail-on-failure/.test(document.querySelector('main').innerText)", "it does not say what is unread");
   assert.ok(await run("return document.getElementById('b-approve-photo-backup').disabled"));
   await picture("3-epic");
+  await run("scrollTo(0, 0)");
+  await sleep(100);
+  await run("scrollTo(0, document.documentElement.scrollHeight)");  // the End key: the middle is never on the screen
+  await sleep(300);
+  assert.ok(await run("return document.getElementById('b-approve-photo-backup').disabled"), "a card counts as read of which only the ends were seen");
   for (let y = 0; y < 4000; y += 300) { await run(`scrollTo(0, ${y})`); await sleep(40); }
   await until("!document.getElementById('b-approve-photo-backup').disabled", "the button stays off after the cards were read");
-  await run("document.getElementById('p-approve-photo-backup-mail-on-failure-manual').click()");
+  await run("document.getElementById('p-approve-photo-backup/mail-on-failure-manual').click()");
   await type("f-approve-photo-backup-password", "wrong password");
   await press("b-approve-photo-backup");
   await sees("that is not the password");
@@ -132,19 +137,39 @@ test("a question arrives by itself, and what was typed stays", async () => {
   await sees("lid-homelab attach photo-backup nightly-timer");
   await tell("event", "photo-backup", "nightly-timer", "asked", { question: `Which disk? sda or sdb? ${EVIL}` });
   await sees("Which disk?");
-  await type("f-answer-photo-backup-nightly-timer", "The second");
+  await type("f-answer-photo-backup/nightly-timer", "The second");
   await tell("event", "photo-backup", "nightly-timer", "noted", { text: "Still here." });
   await sees("Still here.");
-  assert.deepEqual(await run("const e = document.activeElement; return [e.id, e.value, e.selectionStart]"), ["f-answer-photo-backup-nightly-timer", "The second", 10]);
+  assert.deepEqual(await run("const e = document.activeElement; return [e.id, e.value, e.selectionStart]"), ["f-answer-photo-backup/nightly-timer", "The second", 10]);
   await send("Input.insertText", { text: ", sdb." });
   await picture("4-question");
   await go("#");
   await sees("asks you");
   await go("#/photo-backup/nightly-timer");
-  await press("b-answer-photo-backup-nightly-timer");
+  await press("b-answer-photo-backup/nightly-timer");
   await sees("Alex answered");
   await sees("The second, sdb.");
-  assert.equal(await run("return document.getElementById('f-answer-photo-backup-nightly-timer')"), null);
+  assert.equal(await run("return document.getElementById('f-answer-photo-backup/nightly-timer')"), null);
+});
+
+// @spec WORK-PAGE-037
+test("a flood of changes leaves the page usable", async () => {
+  await go("#/photo-backup/nightly-timer");
+  await run("window.draws = 0; new MutationObserver(all => { if (all.some(m => m.target.id === 'main')) window.draws += 1; }).observe(document.getElementById('main'), { childList: true })");
+  const flood = tell("flood", "photo-backup", "nightly-timer", 4);
+  await sleep(1500);
+  const at = await run("const e = document.getElementById('b-note-photo-backup/nightly-timer'); e.scrollIntoView({ block: 'center' }); await new Promise(requestAnimationFrame); const f = e.getBoundingClientRect(); return [f.x + 10, f.y + 10]");
+  await run("window.clicks = 0; document.addEventListener('click', e => { if (e.target.id === 'b-note-photo-backup/nightly-timer') window.clicks += 1; }, true)");
+  for (let i = 0; i < 5; i++) {
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: at[0], y: at[1], button: "left", clickCount: 1 });
+    await sleep(250);
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: at[0], y: at[1], button: "left", clickCount: 1 });
+    await sleep(100);
+  }
+  const clicks = await run("return window.clicks");
+  await flood;
+  assert.equal(clicks, 5);
+  assert.ok(await run("return window.draws") < 20, `drawn ${await run("return window.draws")} times`);
 });
 
 // @spec WORK-PAGE-030
@@ -153,17 +178,18 @@ test("a session that stands still", async () => {
   await sees("stood still for a while");
 });
 
-// @spec WORK-PAGE-031, WORK-PAGE-012
+// @spec WORK-PAGE-031, WORK-PAGE-012, WORK-PAGE-038
 test("held work is looked at and merged", async () => {
-  await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e\n` });
+  await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e ${"x".repeat(500)}\n` });
   await sees("Look at its work, below");
   await sees("services/.envrc");
   await sees("⟨U+202E⟩");
   assert.ok(!(await shown()).includes("stood still"));
+  assert.ok(await run("const all = [...document.querySelectorAll('.diff span')]; return all.length > 0 && all.every(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1)"), "a line of the changes runs off the screen");
   await sees("+OnCalendar=02:00");
   await picture("5-held");
-  await type("f-accept-photo-backup-nightly-timer-password", PASSWORD);
-  await press("b-accept-photo-backup-nightly-timer");
+  await type("f-accept-photo-backup/nightly-timer-password", PASSWORD);
+  await press("b-accept-photo-backup/nightly-timer");
   await sees("Alex merged the work".replace("Alex", "The desk"));
   await sees("What it changed");
 });

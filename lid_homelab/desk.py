@@ -55,7 +55,8 @@ class Desk:
         self.ending = False
         self.page = None
         self.open, self.counting = Counter(), threading.Lock()
-        self.one_hand_in = threading.Lock()  # git's work on a bundle is heavy, and done without holding up the rest
+        # What git takes long for is done one at a time of each kind, and without holding up the rest.
+        self.one_hand_in, self.one_take, self.one_look = threading.Lock(), threading.Lock(), threading.Lock()
         for left in self.state.glob(".bundle-*"):
             shutil.rmtree(left, ignore_errors=True)
 
@@ -106,8 +107,8 @@ class Desk:
         return {"jobs": self.until(lambda: self.runner.jobs(live), WAIT_NEXT) or []}
 
     def take(self, who, epic, walk, out):
-        with self.change():
-            return self.runner.take(epic, walk, out)
+        with self.one_take:
+            return self.runner.take(epic, walk, out, self.change)
 
     def started(self, who, epic, walk, session, base):
         with self.change():
@@ -186,9 +187,9 @@ class Desk:
         with self.change():
             self.approval.approve(password, epic, walks)
 
-    def accept(self, epic, walk, card, commit, password):
+    def accept(self, epic, walk, card, commit, tip, tree, password):
         with self.change():
-            self.runner.accept(password, epic, walk, card, commit)
+            self.runner.accept(password, epic, walk, card, commit, tip, tree)
 
     # ---- The socket ----
 

@@ -14,11 +14,12 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .approval import WrongPassword, handed_in
-from .merge import NotTaken
+from .merge import NotTaken, plain
 from .record import Refused, card_hash, text_problem
 
 SOCKET = "/run/lid-homelab/page.sock"
@@ -29,7 +30,7 @@ WAIT = 25
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; "
                                "frame-ancestors 'none'; base-uri 'none'",
-    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin", "Cache-Control": "no-store",
 }
 WALK = {"epic": str, "walk": str}
 # what the owner can do: {action: ({key: type}, what the desk then does)}
@@ -37,7 +38,7 @@ ACTIONS = {
     "set-password": ({"new": str}, lambda desk, a: desk.set_password(**a)),
     "change-password": ({"old": str, "new": str}, lambda desk, a: desk.change_password(**a)),
     "approve": ({"epic": str, "walks": dict, "password": str}, lambda desk, a: desk.approve(**a)),
-    "accept": ({**WALK, "card": str, "commit": str, "password": str}, lambda desk, a: desk.accept(**a)),
+    "accept": ({**WALK, "card": str, "commit": str, "tip": str, "tree": str, "password": str}, lambda desk, a: desk.accept(**a)),
     "answer": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("answered", a["epic"], a["walk"], a["seen"], answer=a["text"])),
     "return": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("returned", a["epic"], a["walk"], a["seen"], reason=a["text"])),
     "stop": ({**WALK, "seen": int}, lambda desk, a: desk.owner("stopped", **a)),
@@ -108,21 +109,21 @@ def record(desk, name, mark):
 
 # @spec WORK-PAGE-012
 def visible(text):
-    """Text with a number in place of each character that cannot be seen."""
+    """Text with a word in place of what cannot be seen: a character's number, or the length of a long gap."""
     def show(found):
         c = found[0]
-        return f"⟨U+{ord(c):04X}⟩" if c == "\r" or text_problem(f".{c}") else c
-    return re.sub(r"\r(?!\n)|[^\n\r\t -~]", show, text)
+        if len(c) > 1 and c.isspace():
+            return f"⟨{len(c)} blanks⟩"
+        if len(c) > 1:
+            return c[:4] + f"⟨{len(c) - 4} more marks⟩"
+        return f"⟨U+{ord(c):04X}⟩" if c == "\r" or unicodedata.category(c) == "Zs" or text_problem(f".{c}") else c
+    return re.sub(r"[ \t]{41,}|[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]{5,}|\r(?!\n)|[^\n\r\t -~]", show, text)
 
 
 def changes(desk, epic, walk):
-    with desk.changed:
-        found = desk.runner.walk(epic, walk)[1]
-        commit, merged = handed_in(found), next((e["commit"] for e in found.events if e["kind"] == "merged"), None)
-        if commit is None:
-            raise Refused(f"{walk} has handed in nothing yet")
-        text, cut = desk.runner.lab.diff(commit, found.card["merge_into"], merged)
-    return {"commit": commit, "text": visible(text), "cut": cut}
+    with desk.one_look:
+        got = desk.runner.look(epic, walk, lambda: desk.changed)
+    return got | {"text": visible(got["text"]), "files": [plain(f, 200) for f in got["files"][:1000]], "count": len(got["files"])}
 
 
 # ---- HTTP ----

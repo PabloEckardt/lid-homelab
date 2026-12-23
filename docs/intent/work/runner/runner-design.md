@@ -77,9 +77,11 @@ Everything shown after that comes from the agent account. The command says so be
 
 ## Taking work back
 
-A bundle handed in for a walk that is `running` is first looked at in *quarantine*. git unpacks it into a folder of its own beside the bundle, from where it can see the lab repo's objects and write none there. It checks every object on the way (`git index-pack --strict`, since older versions of git leave those checks out of a fetch from a bundle). A bundle that is damaged, lacks the branch `walk/<walk>` or does not get through within a minute at any step is refused, and the walk goes on. This happens without the desk's lock, one bundle at a time, so that a heavy one holds up nobody but the next.
+A bundle handed in for a walk that is `running` is first looked at in *quarantine*. git unpacks it into a folder of its own beside the bundle, from where it can see the lab repo's objects and write none there. It checks every object on the way (`git index-pack --strict`, since older versions of git leave those checks out of a fetch from a bundle). A bundle that is damaged, lacks the branch `walk/<walk>`, takes git longer than a minute at one step or changes more files than git can list in 32 MiB is refused, and the walk goes on. This happens without the desk's lock, one bundle at a time, so that a heavy one holds up nobody but the next.
 
 The work is then judged, with these outcomes:
+
+git is always asked to end before it is made to, since a git that is killed leaves its lock files in the owner's repo.
 
 **Returned**, because the session can put it right:
 
@@ -92,7 +94,7 @@ The work is then judged, with these outcomes:
 - the walk's mode is `manual`;
 - it changes a file that tools run or obey when a repo is opened: a path with a part named `.claude`, `.vscode`, `.idea`, `.devcontainer`, `.husky` or `.githooks`, or whose last part is `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.envrc`, `.gitattributes`, `.gitmodules` or `.gitconfig`, whatever the case of its letters;
 - it adds a submodule, or a symbolic link that is absolute, leads out of the repo or into its `.git`, or has a `..` after a name, which may stand for another link;
-- its files come to more than 200 MiB;
+- the files it writes come to more than 200 MiB, each counted under every name it has;
 - the owner's checkout has changes of its own in a file the merge would write, or the owner is in the middle of a rebase of the branch.
 
 **What is held to the card is both what the commits did and what the merge does.** Each commit of the work is read, so that a file changed and changed back is seen. The merge is then made as a tree, and what that tree changes on the branch is read as well. A history can be built so that no commit of it seems to touch a file that the merge then takes out, and git carries an edit over to a file that the owner has renamed since.
@@ -107,9 +109,9 @@ The merge is a commit with two parents whose tree is the very one that was judge
 
 `merged` is then written with the merge commit. When the desk was stopped on the way, it goes on from what it finds: a merge on the branch that has the work as its second parent and names this epic, walk and approval is written down and not made again; work it does not have is returned, to be handed in once more; and anything else is judged anew. It does so after it has begun to answer, and again each time the hands ask what is next, so that work that cannot be checked never keeps the desk from starting.
 
-Held work is merged once an `accept` holds for it (Approval). The reasons for returning it are checked again, and the owner's checkout is never overwritten, accepted or not.
+Held work is merged once an `accept` holds for the very merge that would be made (Approval). When the branch has moved since the owner was shown the work, the merge is another one, and the owner is asked to look again. The reasons for returning it are checked again, and neither the owner's checkout nor their rebase is touched, accepted or not.
 
-A lab repo that is not there, is a shallow clone, or does not have the branch keeps a walk from starting, and the page says so.
+A lab repo that is not there, is a shallow clone, or does not have the branch under its own name keeps a walk from starting, and the page says so.
 
 ## Decisions & Alternatives
 

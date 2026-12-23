@@ -36,7 +36,7 @@ p { margin: 0 0 10px; }
 .tag.bad { background: var(--bad-bg); color: var(--bad); }
 .tag.good { background: var(--good-bg); color: var(--good); }
 .tag.run { background: var(--run-bg); color: var(--run); }
-.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; contain: paint; }
 .waits { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .waits .text { color: var(--soft); max-height: 6em; overflow: auto; }
 dl { margin: 0; }
@@ -66,9 +66,9 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .events { list-style: none; margin: 0; padding: 0; }
 .events li { padding: 8px 0; border-top: 1px solid var(--line); }
 .events li:first-child { border-top: 0; }
-.diff { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; margin: 0 0 10px; }
-.diff pre { margin: 0; padding: 6px 0; min-width: max-content; }
-.diff span { display: block; padding: 0 12px; white-space: pre; min-height: 1.5em; }
+.diff { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 0 0 10px; }
+.diff pre { margin: 0; padding: 6px 0; }
+.diff span { display: block; padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; contain: paint; }
 .diff .add { background: var(--add); }
 .diff .del { background: var(--del); }
 .diff .at { color: var(--soft); }

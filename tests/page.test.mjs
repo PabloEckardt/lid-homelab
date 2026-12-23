@@ -53,5 +53,19 @@ test("changes, file by file; a line of a file that looks like a heading stays a 
 
 test("addresses", () => {
   assert.deepEqual(V.place(V.address("photos", "one")), { epic: "photos", walk: "one" });
-  assert.deepEqual([V.place(""), V.place("#")], [{ epic: null, walk: null }, { epic: null, walk: null }]);
+  for (const none of ["", "#", "#/%"]) assert.deepEqual(V.place(none), { epic: null, walk: null });
+});
+
+// @spec WORK-PAGE-025
+test("held work can be accepted once all of it was shown, or looked at elsewhere", () => {
+  assert.match(V.acceptProblem(null, false), /not been shown/);
+  assert.match(V.acceptProblem({ cut: true }, false), /rest/);
+  assert.deepEqual([V.acceptProblem({ cut: true }, true), V.acceptProblem({ cut: false }, false)], ["", ""]);
+});
+
+test("text in pieces is the text", () => {
+  for (const text of ["a", "a\n\nb\n", "x".repeat(1000) + "\n" + "é👍".repeat(200), "\n\n"]) {
+    assert.equal(V.pieces(text).join(""), text);
+    assert.ok(V.pieces(text).every(p => [...p].length <= 161));
+  }
 });

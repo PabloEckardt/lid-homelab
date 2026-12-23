@@ -56,6 +56,17 @@ export function approveProblem(epic, chosen, read) {
   return unread.length ? `Read the whole card first: ${unread.join(", ")}` : "";
 }
 
+/** Why held work cannot be accepted yet, or "". */
+export function acceptProblem(shown, whole) {
+  if (!shown) return "Its changes have not been shown yet.";
+  return shown.cut && !whole ? "Look at the rest of the changes first." : "";
+}
+
+/** Text cut at its lines, and long lines into pieces, so that each is small on the screen. Joined, they are the text. */
+export function pieces(text) {
+  return text.match(/[^\n]{1,160}\n?|\n/gu) || [];
+}
+
 export function count(n, one, more) {
   return n === 1 ? `1 ${one}` : `${n} ${more || one + "s"}`;
 }
@@ -105,8 +116,12 @@ export function files(text) {
 
 /** The epic and walk an address names. */
 export function place(hash) {
-  const [epic, walk] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  return { epic: epic || null, walk: walk || null };
+  try {
+    const [epic, walk] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+    return { epic: epic || null, walk: walk || null };
+  } catch {
+    return { epic: null, walk: null };
+  }
 }
 
 export const address = (epic, walk) => "#/" + [epic, walk].filter(Boolean).map(encodeURIComponent).join("/");

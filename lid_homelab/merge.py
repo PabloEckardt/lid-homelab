@@ -9,6 +9,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from .record import is_commit, text_problem
@@ -24,6 +25,8 @@ MOST_COMMITS = 1000
 LARGE = 200 * 1024 * 1024
 SHOWN = 20
 LIMIT = 60
+CHECKOUT_LIMIT = 1800
+MOST_SAID = 32 * 1024 * 1024
 
 
 class NotTaken(Exception):
@@ -34,9 +37,28 @@ class Moved(Exception):
     """The branch or the checkout changed since it was judged; the message is git's, if it said something."""
 
 
+def stop(p):
+    """End git the way it can tidy up after: a kill would leave its lock files and half-written ones."""
+    if p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def feed(p, data):
+    with contextlib.suppress(OSError):
+        p.stdin.write(data)
+    with contextlib.suppress(OSError):
+        p.stdin.close()
+
+
 class Verdict:
-    def __init__(self, returned, held, tip=None, tree=None):
-        self.returned, self.held, self.tip, self.tree = returned, held, tip, tree
+    """Reasons to return and to hold the work; `blocked` are those that no acceptance lifts. tree is what the branch, at tip, would become."""
+
+    def __init__(self, returned, held, tip=None, tree=None, blocked=()):
+        self.returned, self.held, self.tip, self.tree, self.blocked = returned, held, tip, tree, blocked
 
 
 class Lab:
@@ -48,18 +70,40 @@ class Lab:
             real = self.text("rev-parse", "--path-format=absolute", "--git-path", "objects")
             self.env |= {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": quoted(real)}
 
-    def git(self, *args, ok=(0,), data=None, out=None, at=None):
-        """(status, output as bytes) of git in the lab repo, given data (bytes or an open file); NotTaken when the status is not in ok."""
-        try:
-            given = {"input": data} if isinstance(data, bytes) else {"stdin": data or subprocess.DEVNULL}
-            r = subprocess.run(["git", *SAFE, "-C", str(at or self.repo), *map(str, args)], stderr=subprocess.PIPE, env=self.env,
-                               stdout=out or subprocess.PIPE, timeout=LIMIT, **given)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise NotTaken(f"git {args[0]} did not finish: {type(e).__name__}") from None
-        self.said = last_line(r.stderr)
-        if r.returncode not in ok:
-            raise NotTaken(f"git {args[0]}: {self.said or f'status {r.returncode}'}")
-        return r.returncode, r.stdout
+    def git(self, *args, ok=(0,), data=None, out=None, at=None, limit=LIMIT):
+        """(status, output as bytes) of git in the lab repo, given data (bytes or an open file). NotTaken when the status is not in
+        ok, when it takes longer than limit seconds, or when it says more than can be looked at."""
+        late = threading.Event()
+        with tempfile.TemporaryFile() as err:
+            try:
+                p = subprocess.Popen(["git", *SAFE, "-C", str(at or self.repo), *map(str, args)], stderr=err, env=self.env, stdout=out or subprocess.PIPE,
+                                     stdin=subprocess.PIPE if isinstance(data, bytes) else data or subprocess.DEVNULL)
+            except OSError as e:
+                raise NotTaken(f"git could not be run: {e.strerror}") from None
+            timer = threading.Timer(limit, lambda: (late.set(), stop(p)))
+            timer.daemon = True
+            timer.start()
+            try:
+                if isinstance(data, bytes):
+                    threading.Thread(target=feed, args=(p, data), daemon=True).start()
+                got = b"" if out else p.stdout.read(MOST_SAID + 1)
+                if len(got) > MOST_SAID:
+                    stop(p)
+                p.wait()
+            finally:
+                timer.cancel()
+                stop(p)
+                if p.stdout:
+                    p.stdout.close()
+            err.seek(0)
+            self.said = last_line(err.read(65536))
+        if late.is_set():
+            raise NotTaken(f"git {args[0]} took longer than {limit} seconds")
+        if len(got) > MOST_SAID:
+            raise NotTaken("it changes more files than can be looked at")
+        if p.returncode not in ok:
+            raise NotTaken(f"git {args[0]}: {self.said or f'status {p.returncode}'}")
+        return p.returncode, got
 
     def text(self, *args, **more):
         return self.git(*args, **more)[1].decode(errors="replace").strip()
@@ -74,6 +118,8 @@ class Lab:
     def check_ready(self, branch):
         """NotTaken when a walk into this branch could not start."""
         self.tip(branch)
+        if self.git("symbolic-ref", "-q", f"refs/heads/{branch}", ok=(0, 1, 128))[0] == 0:
+            raise NotTaken(f"{branch} is only another name for a branch in the lab repo {self.repo}; give that branch's own name")
         if self.text("rev-parse", "--is-shallow-repository") == "true":
             raise NotTaken(f"the lab repo {self.repo} is a shallow clone; run git fetch --unshallow in it")
 
@@ -83,10 +129,13 @@ class Lab:
 
     # @spec WORK-RUNNER-003
     def give(self, branch, file):
-        """Write a bundle of this branch alone into an open file. Returns the commit it stands at."""
-        tip = self.tip(branch)
-        self.git("bundle", "create", "-q", "-", f"refs/heads/{branch}", out=file)
-        return tip
+        """Write a bundle of this branch alone into an open file. Returns the commit it stands at there."""
+        self.tip(branch)
+        self.git("bundle", "create", "-q", "-", f"refs/heads/{branch}", out=file, limit=600)
+        file.seek(0)
+        head = next(line for line in iter(file.readline, b"") if not line.startswith((b"#", b"@", b"-")))
+        file.seek(0, 2)
+        return head.split()[0].decode()
 
     # ---- Work that comes back ----
 
@@ -129,7 +178,7 @@ class Lab:
     # @spec WORK-RUNNER-052, WORK-RUNNER-053
     def judge(self, commit, base, scope, into, mode):
         """What becomes of the work. Both what its commits did and what the merge would do to the branch are held to the card."""
-        tip, returned, held = self.tip(into), [], []
+        tip, returned, held, blocked = self.tip(into), [], [], []
         if self.git("merge-base", "--is-ancestor", base, commit, ok=(0, 1))[0]:
             return Verdict(["the work does not descend from the commit the walk started from"], held)
         own = self.text("rev-list", f"--max-count={MOST_COMMITS + 1}", commit, f"^{base}", f"^{tip}").split()
@@ -153,15 +202,16 @@ class Lab:
         leading = {path for path, kind, blob in changes if kind == SUBMODULE or kind == LINK and (sizes[blob] > 4096 or self.leads_out(path, blob))}
         if leading:
             held.append(f"it adds submodules, or links that lead out of the repo or into its .git: {names(leading)}")
-        if sum(sizes.values()) > LARGE:
-            held.append(f"its files are large, {sum(sizes.values()) // 2 ** 20} MiB in all")
+        written = sum(sizes.get(blob, 0) for _, _, blob in changes)  # one object may stand under many names
+        if written > LARGE:
+            held.append(f"its files are large, {written // 2 ** 20} MiB in all")
         if not code:
             mine = self.in_the_way(tip, tree, into)
             if mine:
-                held.append(f"your checkout has changes of its own in files it would write: {names(mine)}")
+                blocked.append(f"your checkout has changes of its own in files it would write: {names(mine)}")
             if self.is_rebased(into):
-                held.append(f"you are in the middle of a rebase of {into}")
-        return Verdict(returned, held, tip, tree)
+                blocked.append(f"you are in the middle of a rebase of {into}")
+        return Verdict(returned, held + blocked, tip, tree, blocked)
 
     def commits_change(self, commits):
         """(path, mode, object) of all that these commits change. A merge counts for what it holds that no parent of its does;
@@ -224,20 +274,18 @@ class Lab:
         return {w for w in writes if w in mine or w in above or any(p in mine for p in parents(w))}
 
     # @spec WORK-PAGE-011, WORK-PAGE-013
-    def diff(self, commit, into, merged=None, limit=1024 * 1024):
-        """(what the work changes on its branch, or did when it was merged; whether it was cut), as text of git's."""
-        one, other = (f"{merged}^1", merged) if merged else (self.text("merge-base", self.tip(into), commit), commit)
-        with subprocess.Popen(["git", *SAFE, "-C", str(self.repo), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-                               "--src-prefix=a/", "--dst-prefix=b/", one, other, "--"],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
-            data = p.stdout.read(limit + 1)
-            cut = len(data) > limit
-            if cut:
-                p.kill()
-                data = data[:data.rfind(b"\n", 0, limit) + 1]
-        if p.returncode and not cut:
-            raise NotTaken("git could not show the changes")
-        return data.decode(errors="replace"), cut
+    def diff(self, one, other, limit=1024 * 1024):
+        """(git's text of the changes between two trees, whether it was cut, the files that change)"""
+        files = sorted({path for path, _, _ in self.differ(one, other)})
+        with tempfile.TemporaryFile() as f:
+            self.git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", one, other, "--",
+                     out=f, limit=30)
+            f.seek(0)
+            data = f.read(limit + 1)
+        cut = len(data) > limit
+        if cut:
+            data = data[:data.rfind(b"\n", 0, limit) + 1]
+        return data.decode(errors="replace"), cut, files
 
     # ---- Merging ----
 
@@ -252,7 +300,7 @@ class Lab:
         where = self.checked_out(into)
         if where:
             code, _ = self.git("merge", "-q", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", made, ok=(0, 1, 2, 128),
-                               at=where)
+                               at=where, limit=CHECKOUT_LIMIT)
         else:
             code, _ = self.git("update-ref", "-m", "lid-homelab: merge", f"refs/heads/{into}", made, verdict.tip, ok=(0, 1, 128))
         said = self.said
