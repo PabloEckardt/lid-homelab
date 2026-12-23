@@ -235,10 +235,14 @@ class NamesAndExceptions(Repo):
         self.assertEqual(self.scan("--push", stdin=line).returncode, 1)
         self.assertEqual(self.scan("--history").returncode, 1)
         self.commit()
+        new = self.git("rev-parse", "HEAD").stdout.strip()
         self.git("switch", "-q", "--orphan", "pages")
         self.commit()
         self.assertEqual(self.scan("--push", stdin=line).returncode, 0)
         self.assertEqual(self.scan("--history").returncode, 0)
+        self.git("branch", "-D", "main")  # no ref holds the exception now, only the commit being pushed
+        self.assertEqual(self.scan("--push", stdin=line).returncode, 1)
+        self.assertEqual(self.scan("--push", stdin=line.replace(old, new)).returncode, 0)
 
     # @spec PRIVACY-022, PRIVACY-035
     def test_exceptions_that_cannot_be_read(self):
