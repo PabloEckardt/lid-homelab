@@ -6,7 +6,8 @@ import sys
 if not sys.flags.isolated:
     sys.exit("lid-homelab: run it directly, not through python3, so that it loads nothing from the current folder")
 if sys.version_info < (3, 11):
-    sys.exit("lid-homelab: needs Python 3.11 or later at /usr/bin/python3")
+    sys.exit("lid-homelab: needs Python 3.11 or later at /usr/bin/python3, as on Debian 12 or later and Fedora 43 or later")
+sys.dont_write_bytecode = True  # run as root from a checkout, it would leave files of root's there
 
 import os  # noqa: E402
 

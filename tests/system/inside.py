@@ -3,9 +3,12 @@
 The tests are steps of one story and run in the order of their names."""
 import json
 import os
+import pty
 import pwd
 import re
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -68,7 +71,31 @@ def mode(path):
     return oct(stat.S_IMODE(info.st_mode)), pwd.getpwuid(info.st_uid).pw_name
 
 
-class Story(unittest.TestCase):
+def on_a_terminal(command, answers, timeout=240):
+    """Run command on a terminal. answers: [(text to wait for, seconds to wait then, bytes to send or a function)]."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp(str(command[0]), [str(c) for c in command])
+    out, end, answers = b"", time.time() + timeout, list(answers)
+    while time.time() < end:
+        if answers and answers[0][0].encode() in out:
+            _, wait, answer = answers.pop(0)
+            time.sleep(wait)
+            os.write(fd, answer() if callable(answer) else answer)
+        if select.select([fd], [], [], 0.2)[0]:
+            try:
+                got = os.read(fd, 65536)
+            except OSError:
+                got = b""
+            if not got:
+                break
+            out += got
+    else:
+        os.kill(pid, signal.SIGKILL)
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode(errors="replace")
+
+
+class OnAMachine(unittest.TestCase):
     maxDiff = None
 
     def setUp(self):
@@ -86,6 +113,10 @@ class Story(unittest.TestCase):
             self.assertIn(text, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         self.assertEqual(differences(before, picture()), [])
+
+
+class Story(OnAMachine):
+    """A machine's life: refusals, an install cut short, an install, repair, removal."""
 
     # ---- before anything changes ----
 
@@ -160,11 +191,10 @@ class Story(unittest.TestCase):
     # @spec INSTALL-009
     def test_07_asks(self):
         self.refused("--owner", "alex", says="--yes")
-        script = f"import pty,os,sys\npid,fd=pty.fork()\nif pid==0: os.execvp('sh',['sh','{REPO}/install.sh','--owner','alex'])\n" \
-                 "out=b''\nwhile b'[y/N]' not in out: out+=os.read(fd,4096)\nos.write(fd,b'no\\n')\n" \
-                 "try:\n  while True: os.read(fd,4096)\nexcept OSError: pass\nsys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))"
-        r = sh(sys.executable, "-c", script, timeout=60)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for answer in (b"no\n", b"\n", b"\x04", b"\x03"):
+            code, out = on_a_terminal(["sh", REPO / "install.sh", "--owner", "alex"], [("[y/N]", 0, answer)])
+            self.assertEqual(code, 1, out)
+            self.assertNotIn("Traceback", out)
         self.assertEqual(differences(self.before, picture()), [])
 
     # ---- an interrupted first run ----
@@ -173,9 +203,9 @@ class Story(unittest.TestCase):
     def test_09_packages(self):
         """The packages step by itself, so that later tests see only what the installer makes."""
         family = I.system_family(Path("/etc/os-release").read_text(), os.uname().machine)
-        I.install_packages(family)
+        I.install_packages(family, I.missing_packages(family))
         after = picture()
-        I.install_packages(family)
+        self.assertEqual(I.missing_packages(family), [])
         self.assertEqual(differences(after, picture()), [])
         self.assertEqual([p for p in (STATE, WORK, CONFIG, I.LIB, SETTINGS) if os.path.lexists(p)], [])
 
@@ -199,7 +229,7 @@ class Story(unittest.TestCase):
         made = [p for p in differences(self.before, picture()) if p not in self.before and p not in accounts]
         for path in made:
             self.assertTrue(any(path == e or path.startswith(e + "/") for e in [*listed["paths"], I.LIST]), path)
-        self.assertEqual(listed["accounts"], ["lidagent"])
+        self.assertEqual(listed["accounts"], {"lidagent": pwd.getpwnam("lidagent").pw_uid})
 
     # ---- the install ----
 
@@ -208,8 +238,9 @@ class Story(unittest.TestCase):
         os.chmod("/home/alex", 0o755)
         r = self.install("--yes")  # the earlier run wrote the config
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertRegex(r.stdout + r.stderr, r"(?i)other accounts can enter /home/alex")
+        self.assertRegex(r.stdout + r.stderr, r"every account can enter /home/alex")
         self.assertRegex(r.stdout, r"(?i)log.*in")
+        self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
         self.assertEqual(sh(PROGRAM, "config", "check").stdout, "ok\n")
         os.chmod("/home/alex", 0o700)
@@ -245,7 +276,7 @@ class Story(unittest.TestCase):
     # @spec INSTALL-024, INSTALL-030
     def test_15_lid(self):
         self.lid_is_on()
-        name = "linked-intent-dev@jszmajda-lid"
+        name = "linked-intent-dev@lid-homelab"
         self.assertNotEqual(agent(f"timeout 60 claude plugin disable {name}").returncode, 0)
         self.lid_is_on()
         self.assertEqual(agent(f"timeout 60 claude plugin uninstall {name}").returncode, 0)
@@ -258,7 +289,7 @@ class Story(unittest.TestCase):
     def lid_is_on(self):
         listed = agent("timeout 60 claude plugin list").stdout
         for name in ("linked-intent-dev", "arrow-maintenance"):
-            part = listed.split(f"{name}@jszmajda-lid", 1)[1].split("❯")[0]
+            part = listed.split(f"{name}@lid-homelab", 1)[1].split("❯")[0]
             self.assertIn(I.LID_VERSION, part)
             self.assertIn(str(I.LIB), part)
             self.assertIn("enabled", part)
@@ -289,6 +320,11 @@ class Story(unittest.TestCase):
         sh("groupdel", "docker")
         self.assertEqual(r.returncode, 1)
         self.assertIn("docker", r.stderr)
+        os.chmod("/usr/local/bin", 0o777)
+        r = self.install("--yes")
+        os.chmod("/usr/local/bin", 0o755)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("lidagent can write /usr/local/bin", r.stderr)
 
     # ---- again ----
 
@@ -304,9 +340,17 @@ class Story(unittest.TestCase):
         SETTINGS.unlink()
         os.chmod(STATE, 0o755)
         os.chown(WORK, 0, 0)
+        os.chown("/home/lidagent", 0, 0)
+        Path("/home/lidagent/.claude/.credentials.json").write_text("{}")
+        want["/home/lidagent/.claude/.credentials.json"] = None
         r = self.install("--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([p for p in differences(want, picture()) if not p.startswith("/home/lidagent/.")], [])
+        self.assertNotIn("/usr/bin/claude", r.stdout)  # logged in, as far as can be told
+        shutil.rmtree("/home/lidagent")
+        self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertEqual(mode("/home/lidagent"), ("0o700", "lidagent"))
+        self.lid_is_on()
 
     # ---- taking it off ----
 
@@ -360,6 +404,200 @@ class Story(unittest.TestCase):
         self.assertTrue(CONFIG.exists())  # the owner wrote it
         self.assertFalse(os.path.exists(I.LIST))
         self.assertEqual((LAB / "why.md").read_text(), "the lab")
+
+
+def config_with(paths="", owner="alex", agent_account="lidagent", port=8765):
+    return (f'format = 1\n[owner]\nname = "Alex"\naccount = "{owner}"\n[agent]\naccount = "{agent_account}"\n'
+            f"[page]\nport = {port}\n[paths]\n{paths}\n")
+
+
+class Hazards(OnAMachine):
+    """What may go wrong on a machine that already holds somebody's work."""
+
+    # ---- before anything changes ----
+
+    # @spec INSTALL-012
+    def test_01_folders_in_the_wrong_place(self):
+        CONFIG.parent.mkdir()
+        try:
+            for line in ('work = "/home/lidagent/a/work"', 'work = "/home/lidagent"', 'state = "/home/lidagent/state"',
+                         f'work = "{I.LIB}/x"', 'work = "/usr/local/lib"', 'state = "/etc/claude-code"', 'work = "/home/alex/w"'):
+                CONFIG.write_text(config_with(line))
+                self.refused("--yes", says=line.split('"')[1])
+        finally:
+            shutil.rmtree(CONFIG.parent)
+
+    # @spec INSTALL-007, INSTALL-013
+    def test_02_a_group_and_a_config_folder(self):
+        sh("groupadd", "lidagent")
+        self.refused("--owner", "alex", "--yes", says="group")
+        sh("groupdel", "lidagent")
+        CONFIG.parent.mkdir()
+        shutil.chown(CONFIG.parent, "alex")
+        self.refused("--owner", "alex", "--yes", says=str(CONFIG.parent))
+        CONFIG.parent.rmdir()
+
+    # @spec INSTALL-014
+    def test_03_another_source_for_claude_code(self):
+        debian = shutil.which("dpkg") is not None
+        folder = Path("/etc/apt/sources.list.d" if debian else "/etc/yum.repos.d")
+        ours = Path(I.APT_LIST if debian else I.DNF_LIST)
+        key = Path(I.APT_KEY if debian else I.DNF_KEY)
+        text = I.APT_SOURCE.replace(I.APT_KEY, "/usr/share/keyrings/x.asc") if debian else I.DNF_REPO.replace("gpgcheck=1", "gpgcheck=0")
+        for path, content in ((folder / ("mine.list" if debian else "mine.repo"), text), (ours, text), (key, "another key")):
+            key.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            self.refused("--owner", "alex", "--yes", says=str(path))
+            self.assertEqual(path.read_text(), content)
+            path.unlink()
+
+    # @spec INSTALL-015
+    def test_04_a_policy_on_marketplaces(self):
+        top = Path("/etc/claude-code")
+        top.mkdir()
+        for text in ('{"strictKnownMarketplaces": []}', '{"blockedMarketplaces": []}', "{broken"):
+            (top / "managed-settings.json").write_text(text)
+            self.refused("--owner", "alex", "--yes", says=str(top / "managed-settings.json"))
+        shutil.rmtree(top)
+
+    # ---- an install among an owner's own things ----
+
+    # @spec INSTALL-022, INSTALL-031, INSTALL-032, INSTALL-033
+    def test_10_install_through_an_interrupt(self):
+        folder = SETTINGS.parent
+        folder.mkdir(parents=True)
+        sh("groupadd", "admins")
+        shutil.chown(folder, "root", "admins")
+        os.chmod(folder, 0o2770)
+        stub = Path("/usr/local/bin/claude")
+        stub.write_text("#!/bin/sh\ntouch /tmp/stub-was-run\n")
+        stub.chmod(0o755)
+        code, out = on_a_terminal(["sh", REPO / "install.sh", "--owner", "alex", "--yes"],
+                                  [("- packages", 2, b"\x03"), ("- packages", 2, b"\x03")])
+        self.assertEqual(code, 0, out)
+        if shutil.which("dpkg"):
+            self.assertEqual(sh("dpkg", "--audit").stdout, "")
+        self.assertFalse(os.path.exists("/tmp/stub-was-run"))
+        stub.unlink()
+        self.assertEqual(oct(stat.S_IMODE(os.stat(folder).st_mode)), "0o2770")
+        self.assertEqual(sh("find", "/home/alex", "-not", "-user", "alex").stdout, "")
+
+    # @spec INSTALL-011
+    def test_11_a_changed_config(self):
+        good = CONFIG.read_text()
+        sh("useradd", "bob")
+        for text, key in ((config_with(owner="bob"), "owner.account"), (config_with(agent_account="bot"), "agent.account"),
+                          (config_with(owner="lidagent", agent_account="bot"), "owner.account"),
+                          (config_with('state = "/srv/other"'), "paths.state"), (config_with('work = "/srv/lid-homelab"\nlab = "/srv/x"'), "paths.work"),
+                          (config_with('lab = "/srv/other/lab"'), "paths.lab")):
+            CONFIG.write_text(text)
+            self.refused("--yes", says=key)
+        CONFIG.write_text(config_with(port=9000))
+        self.assertEqual(self.install("--yes").returncode, 0)
+        CONFIG.write_text(good)
+        sh("userdel", "bob")
+
+    # @spec INSTALL-016
+    def test_12_a_damaged_list(self):
+        good = Path(I.LIST).read_text()
+        doc = json.loads(good)
+        cases = ["", "{", "[]", "{}"]
+        for change in (lambda d: d.update(accounts={"alex": 1000}), lambda d: d.update(accounts=[1]),
+                       lambda d: d["paths"].update({"/home/alex": "data"}), lambda d: d["paths"].update({str(STATE): "Data"}),
+                       lambda d: d["settings"].update({"paths.state": "/home/alex"}), lambda d: d.update(paths={})):
+            bad = json.loads(good)
+            change(bad)
+            cases.append(json.dumps(bad))
+        self.assertIn(str(STATE), doc["paths"])
+        for text in cases:
+            with self.subTest(text[:60]):
+                Path(I.LIST).write_text(text)
+                before = picture()
+                for command in (["sh", REPO / "install.sh", "--yes"], [PROGRAM, "uninstall", "--yes", "--with-data"]):
+                    r = sh(*command)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn("installed.json", r.stderr)
+                    self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(differences(before, picture()), [])
+        Path(I.LIST).write_text(good)
+
+    # ---- taking it off, against what the agent account may have left ----
+
+    def removal_refused(self, says):
+        before = picture()
+        r = sh(PROGRAM, "uninstall", "--yes", "--with-data")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(says, r.stderr)
+        self.assertEqual(differences(before, picture()), [])
+
+    # @spec INSTALL-053
+    def test_20_processes(self):
+        started = []
+
+        def meanwhile():
+            started.append(subprocess.Popen(["sleep", "100"], user="lidagent"))
+            time.sleep(0.5)
+            return b"y\n"
+        code, out = on_a_terminal([PROGRAM, "uninstall", "--with-data"], [("[y/N]", 0, meanwhile)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("running", out)
+        self.assertTrue(STATE.exists() and WORK.exists())
+        started[0].kill()
+        started[0].wait()
+        real, other = pwd.getpwnam("lidagent").pw_uid, pwd.getpwnam("alex").pw_uid
+        p = subprocess.Popen([sys.executable, "-c", f"import os,time; os.setresuid({real},{other},{other}); time.sleep(100)"])
+        time.sleep(0.5)
+        self.removal_refused("running")
+        p.kill()
+        p.wait()
+
+    # @spec INSTALL-056
+    def test_21_a_mount(self):
+        data = Path("/data/films")
+        data.mkdir(parents=True)
+        (data / "film").write_text("precious")
+        (WORK / "media").mkdir()
+        self.assertEqual(sh("mount", "--bind", data, WORK / "media").returncode, 0)
+        self.removal_refused(str(WORK / "media"))
+        sh("umount", WORK / "media")
+        self.assertEqual((data / "film").read_text(), "precious")
+
+    # @spec INSTALL-057
+    def test_22_a_folder_above(self):
+        (LAB / "why").mkdir(parents=True)
+        above = WORK.parent
+        real = Path("/srv/moved")
+        above.rename(real)
+        above.symlink_to(real)
+        r = sh(PROGRAM, "uninstall", "--yes", "--with-data")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(str(above), r.stderr)
+        self.assertTrue((real / "work").exists())
+        above.unlink()
+        real.rename(above)
+
+    # @spec INSTALL-033, INSTALL-051, INSTALL-052
+    def test_23_removal(self):
+        """After all of the above: the owner's own LID, a very deep folder and leftovers in shared folders."""
+        self.assertEqual(self.install("--yes").returncode, 0)
+        os.chmod("/home/alex", 0o700)
+        own = "claude plugin marketplace add jszmajda/lid && claude plugin install linked-intent-dev@jszmajda-lid"
+        r = as_account("alex", "sh", "-c", own)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        deep = "import os\nos.chdir(%r)\nfor i in range(4000): os.mkdir('d'); os.chdir('d')" % str(WORK)
+        self.assertEqual(as_account("lidagent", sys.executable, "-c", deep).returncode, 0)
+        agent("cp /bin/sh /var/tmp/s; chmod 4755 /var/tmp/s; mkdir /tmp/mine; touch /tmp/mine/x")
+        Path("/tmp/of-alex").write_text("kept")
+        r = sh(PROGRAM, "uninstall", "--yes", "--with-data")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for path in (STATE, WORK, "/home/lidagent", I.LIB, PROGRAM, SETTINGS, CONFIG.parent, "/var/tmp/s", "/tmp/mine"):
+            self.assertFalse(os.path.lexists(path), path)
+        for path in (LAB / "why", SETTINGS.parent, "/tmp/of-alex", "/data/films/film"):
+            self.assertTrue(os.path.exists(path), path)
+        listed = as_account("alex", "sh", "-c", "claude -p hi; claude plugin list").stdout
+        part = listed.split("linked-intent-dev@jszmajda-lid", 1)[1].split("❯")[0]
+        self.assertIn("enabled", part)
+        self.assertNotIn("failed", part)
 
 
 if __name__ == "__main__":

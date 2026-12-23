@@ -1,5 +1,5 @@
 #!/bin/sh
-# Inside a fresh container: make the owner and a checkout, install once from install.sh, then run inside.py.
+# Inside a fresh container: make the owner and a checkout, start install.sh once, then run one story of inside.py.
 set -e
 useradd --create-home --comment "Alex Doe,,," alex
 mkdir /home/alex/lid-homelab
@@ -13,4 +13,4 @@ cat /tmp/first.log
 grep -q -- --yes /tmp/first.log
 command -v python3 >/dev/null
 echo "python3 was there before: $had"
-exec python3 -B tests/system/inside.py -v
+exec python3 -B tests/system/inside.py -v "$1"

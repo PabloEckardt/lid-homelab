@@ -93,7 +93,7 @@ graph TD
 | Config | `docs/intent/config/`: the one file that holds everything that differs between labs, and the checks on it. Owns `CONFIG`. | Built |
 | Privacy | `docs/intent/privacy/`: the scan that keeps real people's details out of this public repo. Owns `PRIVACY`. | Built |
 | Install | `docs/intent/install/`: one command that sets up a fresh Debian or Fedora machine, and its removal. Owns `INSTALL`. | Built |
-| Work | The record of epics and walks, approval, the runner that starts sessions, and the owner's page | To design |
+| Work | The record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh | To design |
 | Onboarding | The first-run interview and the lab repo it writes | To design |
 | Apply | The approved commands, health check and undo, and the root helper | To design |
 | Risk | The rules, the model's reading, the verdicts and their calibration | To design |
@@ -126,6 +126,12 @@ No program names a user, a path or a port of its own. Each reads them from the c
 ### A package beside the lab, not a template to fork
 
 The owner's repo is generated once and is theirs. A template repo that owners fork is simpler to publish, but each update of the package would then arrive as a merge into documents the owner has rewritten.
+
+### Only what one owner needs to change one machine is bundled
+
+A part belongs in the package when an owner with a single machine needs it to ask for a change, approve it, have it run, undo it, or find out why it is there. That gives the page for epics, walks and approvals; the record and the runner behind it; the skills the agents load; the apply step; the risk check; and `why`. LID and Claude Code are installed at released versions and not copied in.
+
+Services an owner may want, such as file sync, a git server or home automation, are what labs are built of and stay out. So does a merge queue: it earns its keep where many checkouts land changes on one branch at once, and here a walk merges its own branch after its review. Serving models locally stays out too, because it depends on the owner's hardware.
 
 ### Approval is per epic, with an optional policy
 

@@ -25,6 +25,8 @@ From a checkout of this repo: `sudo ./install.sh`.
 
 The two answers go into a new config file (`docs/intent/config/config-design.md`), with the defaults for everything else. An owner who wants other folders, another port or another agent account writes `/etc/lid-homelab/config.toml` first, from the example. When a config file is there it is used as it is and never rewritten, and `--owner` and `--name` are refused.
 
+The accounts and the three folders are settled by the first install. A later run with a config that names others is refused, because a folder that changes its role, or an account that does, would carry one side's files over to the other. To change them, take the package off with its data and install again. The name and the port can change at any time.
+
 ## Supported systems
 
 Debian 12 or later and Fedora 43 or later, on x86-64 or ARM64, told by `/etc/os-release`. On any other system it stops before changing anything.
@@ -34,17 +36,17 @@ Debian 12 or later and Fedora 43 or later, on x86-64 or ARM64, told by `/etc/os-
 First it checks everything it can without changing anything (*What it refuses*). It then prints the plan, and asks. On a yes it does these in order, and stops at the first that fails:
 
 1. **Config.** `/etc/lid-homelab/`, and the config file when there is none.
-2. **Packages.** `git`, `tmux`, `sudo`, `util-linux`, `procps` and Claude Code, from the system's package manager. Claude Code comes from Anthropic's signed repository, whose key is kept in this repo and checked against the fingerprint Anthropic publishes. A package installed this way belongs to root and does not update itself.
-3. **The agent account**, with a home of its own that only it can read, a locked password and no other group.
+2. **Packages.** `git`, `tmux`, `sudo`, `util-linux`, `procps` and Claude Code, from the system's package manager. Claude Code comes from Anthropic's signed repository, whose key is kept in this repo and checked against the fingerprint Anthropic publishes. A package installed this way belongs to root and does not update itself. When Claude Code's package is there already, neither it nor its repository is touched. This step takes no notice of Ctrl-C or a lost connection, since a package manager stopped half-way leaves the whole system's packages stuck.
+3. **The agent account**, with a home of its own that only it can read, a locked password and no other group. On a later run a missing home is made again.
 4. **Folders.** `paths.state`, which belongs to the owner and which nobody else can read, and `paths.work`, which belongs to the agent account and which the owner's group can read. The lab repo is made by Onboarding, not here.
-5. **LID**, at the version the package names, fetched from its public repository by tag and refused when the commit is not the one the package names.
+5. **LID**, at the version the package names, fetched from its public repository by tag and refused when the commit is not the one the package names. The copy's plugin marketplace is renamed `lid-homelab`, so that it does not take the place of a LID that the owner has installed for themselves.
 6. **The programs**, in `/usr/local/lib/lid-homelab/`, with a link at `/usr/local/bin/lid-homelab`.
 7. **Claude Code's settings for the whole machine**, in `/etc/claude-code/managed-settings.d/50-lid-homelab.json`. They turn on LID from root's copy. No account can turn off what is set there. They hold for the owner's own Claude Code sessions too, which need LID as much.
 8. **LID for the agent account.** Claude Code keeps a record in each account's home of the plugins it has. It fills that in by itself when a session starts, though a session that ends at once can be over before it has. So the installer makes the agent account's record itself.
 
 The agent can delete its record, which is in its home. It cannot turn the plugins off, and the next session puts the record back.
 
-It ends by checking the result as the agent account: that it can write none of the files and folders that belong to root or the owner, that `sudo` gives it nothing, and that it is in no group but its own, since a group such as `docker` is as good as root. Then it says what is left for the owner: logging the agent account in to Claude Code, which needs a browser and the owner's own plan or key.
+It ends by checking the result as the agent account: that it can write none of the files and folders that belong to root or the owner, that `sudo` gives it nothing, and that it is in no group but its own, since a group such as `docker` is as good as root. Then, when the agent account has no Claude Code login yet, it says how the owner makes one, which needs a browser and the owner's own plan or key. The command it gives starts Claude Code directly and not through a login shell, whose start-up files the agent can write: they could show the owner a false password prompt.
 
 A failure says which step failed, what it had done, and that running it again carries on from there.
 
@@ -52,15 +54,22 @@ A failure says which step failed, what it had done, and that running it again ca
 
 - A machine it does not support, or being run by an account other than root.
 - An owner's account that does not exist, or that is `root`.
-- A config file that the config loader refuses.
-- An agent account, a state or work folder, a program folder or link, or a settings file that is there already and that is not in the list of what it made.
+- A config file that the config loader refuses, one that names other accounts or folders than the first install, or a config folder that others than root can write.
+- A state or work folder that is, holds or lies in the agent account's home, the program folder, the settings file's folder or the owner's home.
+- An agent account or a group of that name, a state or work folder, a program folder or link, or a settings file that is there already and that is not in the list of what it made.
 - A state or work folder under a folder that does not belong to root, that others can write, or that is a link. Whoever controls the folder above controls the folder.
+- When Claude Code's package is still to be installed: a package source or key for it that is there already and differs from the one this would write. Two entries for one repository can stop the package manager altogether.
+- Machine-wide Claude Code settings that cannot be read, or that limit plugin marketplaces, since LID may then not load.
 
-It warns, and goes on, when other accounts can enter the owner's home folder, since the agent account is one of them.
+It warns, and goes on, when the owner's home folder is open to every account, since the agent account is one of them.
+
+A folder that was there before keeps its owner and mode. The check at the end tells whether the agent account can write to it.
 
 ## The list of what was made
 
-`/etc/lid-homelab/installed.json` names every account, file and folder the installer made. An entry is added just before the thing is made, so an interrupted run leaves nothing unlisted. Packages and the files that set up Claude Code's repository are not in it: others may have come to use them.
+`/etc/lid-homelab/installed.json` names every account, file and folder the installer made. An entry is added just before the thing is made, so an interrupted run leaves nothing unlisted. It also holds the accounts and folders the first install settled, and the agent account's number, by which a later account of the same name is told apart.
+
+The file is trusted only as far as it makes sense. Everything the installer can make follows from the settled accounts and folders, so a list with anything else in it, such as an entry added by hand, is refused by `install` and by `uninstall`. Packages and the files that set up Claude Code's repository are not in it: others may have come to use them.
 
 ## Running it again
 
@@ -68,12 +77,14 @@ A second run does the same steps. It replaces the programs, LID and the settings
 
 ## Taking it off
 
-`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while the agent account has a process running.
+`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while the agent account has a process running, by its real or its effective account, and looks again after the answer. It also refuses when another filesystem is mounted inside something it would remove.
 
 - **Removed:** the settings file, the programs, their link and LID.
 - **Stays:** the agent account and its home, the state and work folders, the config file and the list. It prints them, and says that installing again picks them up.
-- **With `--with-data`,** those go too, each only when it is in the list.
-- **Never touched:** the lab repo, the packages and Claude Code's package repository. It says so.
+- **With `--with-data`,** those go too, each only when it is in the list, and with them the agent account's files in the system's shared temporary, mail and job folders. Files left there would belong to whichever account next gets its number.
+- **Never touched by removal:** the lab repo, the packages and Claude Code's package repository. It says so.
+
+The data goes first and the programs last, so that an uninstall that failed can be run again. Something is removed only when every folder above it is a real folder of root's, and never across into another filesystem.
 
 ## Decisions & Alternatives
 
@@ -83,6 +94,8 @@ A second run does the same steps. It replaces the programs, LID and the settings
 | How agents get LID | Root's copy, turned on by machine-wide settings | Installed by the agent account into its home; a plugin cache made ahead and named in the environment | What is in the agent's home the agent can change. Claude Code reads a plugin in place from a local folder, and refuses an account that tries to turn off one that is set for the machine (tried with 2.1.352 on Debian 13 and Fedora 43). |
 | Which LID | A tag and its commit id | The tag alone | A tag can be moved. |
 | Things already there | Refused | Adopted; asked about | An existing account may hold keys, groups and files that make it no fit home for an agent, and adopting it would later remove it. |
+| Changing accounts or folders later | Refused | Moved over by the installer | Files made under the old arrangement would keep the old owner: approvals written by an agent could end up inside the record. |
+| Packages set up in another way | Refused before anything changes | Overwritten; used as they are | Overwriting loses an owner's choice, and using them would mean trusting a source whose signature checks may be off. |
 | What removal keeps | All data, unless told | Everything removed; the account removed and its files kept | The record is what answers "why is this here?" for services that go on running. Files without their account pass to whichever account next gets its number. |
 | Claude Code's version | The stable one in Anthropic's repository | One fixed version | Security fixes arrive with the system's updates. The documentation gives no way to fix a version with these packages. |
 | Login | Left to the owner | Asked for a token and stored it | The installer then never holds a credential. |

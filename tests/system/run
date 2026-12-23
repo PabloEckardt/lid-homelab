@@ -3,6 +3,8 @@
 
   tests/system/run [debian:12 debian:13 fedora:43 fedora:44]
 
+Each system runs two stories side by side: Story, a machine's life, and Hazards, what may go wrong.
+
 It needs the network: the installer fetches packages, Claude Code and LID. No model is called, and nobody is logged in.
 """
 import subprocess
@@ -16,19 +18,23 @@ IMAGES = {"debian:12": "docker.io/library/debian:12", "debian:13": "docker.io/li
           "fedora:43": "registry.fedoraproject.org/fedora:43", "fedora:44": "registry.fedoraproject.org/fedora:44"}
 
 
-def one(name):
+STORIES = ("Story", "Hazards")
+
+
+def one(job):
+    name, story = job
     # --init reaps the processes the tests start and stop; the repo is read-only and is copied inside.
-    r = subprocess.run(["podman", "run", "--rm", "--init", "-v", f"{ROOT}:/src:ro,z", IMAGES[name],
-                        "sh", "/src/tests/system/start.sh"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
-    log = Path(tempfile.gettempdir()) / f"lid-homelab-system-{name.replace(':', '-')}.log"
+    r = subprocess.run(["podman", "run", "--rm", "--init", "--cap-add", "SYS_ADMIN", "-v", f"{ROOT}:/src:ro,z", IMAGES[name],
+                        "sh", "/src/tests/system/start.sh", story], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
+    log = Path(tempfile.gettempdir()) / f"lid-homelab-system-{name.replace(':', '-')}-{story}.log"
     log.write_text(r.stdout)
-    return name, r.returncode, log, r.stdout
+    return f"{name} {story}", r.returncode, log, r.stdout
 
 
 def main():
     names = sys.argv[1:] or list(IMAGES)
     with ThreadPoolExecutor() as pool:
-        results = list(pool.map(one, names))
+        results = list(pool.map(one, [(name, story) for name in names for story in STORIES]))
     for name, code, log, out in results:
         print(f"{'ok    ' if code == 0 else 'FAILED'} {name}  ({log})")
         if code:

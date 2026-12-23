@@ -323,7 +323,8 @@ class Command(unittest.TestCase):
         old = f"import sys; sys.version_info = (3, 9, 6); sys.argv = ['x']; exec(open({str(program)!r}).read())"
         r = subprocess.run([sys.executable, "-I", "-c", old], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout), (1, ""))
-        self.assertIn("3.11", r.stderr)
+        for said in ("3.11", "Debian 12", "Fedora 43"):
+            self.assertIn(said, r.stderr)
 
     def test_wrong_use(self):
         self.assertEqual(run("config", "mend")[0], 2)

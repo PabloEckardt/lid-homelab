@@ -1,6 +1,7 @@
 """The installer's decisions that need no root and no real machine. tests/system covers what it does to one."""
 import hashlib
 import json
+import time
 import unittest
 from pathlib import Path
 
@@ -40,6 +41,13 @@ class Decisions(unittest.TestCase):
             self.assertIn("https://downloads.claude.ai/claude-code/", text)
         self.assertIn("signed-by=", install.APT_SOURCE)
         self.assertIn("gpgcheck=1", install.DNF_REPO)
+
+    # @spec INSTALL-034
+    def test_a_command_that_never_ends(self):
+        start = time.monotonic()
+        with self.assertRaises(install.Failed):
+            install.run("sh", "-c", "sleep 50 & sleep 50", timeout=0.5)
+        self.assertLess(time.monotonic() - start, 5)
 
     # @spec INSTALL-024
     def test_lid_is_the_version_this_repo_follows(self):
