@@ -1,0 +1,9 @@
+# Skills specs
+
+Design: `skills-design.md`. The skills: `plugin/skills/post/SKILL.md`, `plugin/skills/walk/SKILL.md`. Tests: `tests/test_skills.py`.
+
+- [x] **WORK-SKILLS-001**: When the installer has finished, Claude Code shall have the plugin `lid-homelab` with the skills `post` and `walk` turned on for every account.
+- [x] **WORK-SKILLS-002**: Each skill shall have a name and a description that says when to use it, and shall be under 700 words.
+- [x] **WORK-SKILLS-003**: Every command of `lid-homelab` that a skill names shall exist.
+- [x] **WORK-SKILLS-004**: The example post in the skill `post` shall be one the record accepts, and shall hold every key of a post and a card.
+- [x] **WORK-SKILLS-005**: The prompt that starts or brings back a session shall name only skills and commands that exist.

@@ -35,6 +35,7 @@ LID_VERSION = "1.5.0"
 LID_COMMIT = "2d9bd211bfa2e768cb397587083adf74c609917c"
 MARKETPLACE = "lid-homelab"  # the name root's copy of LID goes by, apart from the public jszmajda-lid
 LID_PLUGINS = ("linked-intent-dev", "arrow-maintenance")
+OWN_PLUGIN = "lid-homelab"  # this package's skills, put beside LID
 
 SUPPORTED = "this supports Debian 12 or later and Fedora 43 or later, on x86-64 or ARM64"
 OLDEST = {"debian": 12, "fedora": 43}
@@ -206,7 +207,7 @@ def config_text(owner, name, settings=None):
 def settings_text():
     return json.dumps({
         "extraKnownMarketplaces": {MARKETPLACE: {"source": {"source": "directory", "path": LID}}},
-        "enabledPlugins": {f"{plugin}@{MARKETPLACE}": True for plugin in LID_PLUGINS},
+        "enabledPlugins": {f"{plugin}@{MARKETPLACE}": True for plugin in (*LID_PLUGINS, OWN_PLUGIN)},
     }, indent=2) + "\n"
 
 
@@ -469,7 +470,14 @@ def fetch_lid(made):
         remove(new + "/.git")
         listing = Path(new, ".claude-plugin", "marketplace.json")
         doc = json.loads(listing.read_text(encoding="utf-8"))
-        put(listing, json.dumps(doc | {"name": MARKETPLACE}, indent=2) + "\n")
+        own = SOURCE / "plugin"  # @spec WORK-SKILLS-001
+        about = json.loads((own / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        for path in sorted(p for p in own.rglob("*") if p.is_file()):
+            to = Path(new, "plugins", OWN_PLUGIN, path.relative_to(own))
+            to.parent.mkdir(parents=True, exist_ok=True)
+            put(to, path.read_bytes())
+        entry = {"name": OWN_PLUGIN, "description": about["description"], "source": f"./plugins/{OWN_PLUGIN}"}
+        put(listing, json.dumps(doc | {"name": MARKETPLACE, "plugins": [*doc["plugins"], entry]}, indent=2) + "\n")
         swap(new, LID)
     finally:
         remove(new)
@@ -505,7 +513,7 @@ def as_agent(agent, *command):
 # @spec INSTALL-024
 def register_lid(agent):
     as_agent(agent, CLAUDE, "plugin", "marketplace", "add", LID)
-    for plugin in LID_PLUGINS:
+    for plugin in (*LID_PLUGINS, OWN_PLUGIN):
         as_agent(agent, CLAUDE, "plugin", "install", f"{plugin}@{MARKETPLACE}")
         as_agent(agent, CLAUDE, "plugin", "update", f"{plugin}@{MARKETPLACE}")
 

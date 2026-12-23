@@ -277,9 +277,13 @@ class Story(OnAMachine):
         else:
             self.assertIn("claude-code", sh("dnf", "-q", "repoquery", "--installed", "--qf", "%{from_repo}", "claude-code").stdout)
 
-    # @spec INSTALL-024, INSTALL-030
+    # @spec INSTALL-024, INSTALL-030, WORK-SKILLS-001
     def test_15_lid(self):
         self.lid_is_on()
+        for skill in ("post", "walk"):
+            self.assertTrue(Path(I.LID, "plugins/lid-homelab/skills", skill, "SKILL.md").exists())
+        checked = sh("claude", "plugin", "validate", I.LID + "/plugins/lid-homelab", env={"HOME": "/tmp", "PATH": os.environ["PATH"]})
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         name = "linked-intent-dev@lid-homelab"
         self.assertNotEqual(agent(f"timeout 60 claude plugin disable {name}").returncode, 0)
         self.lid_is_on()
@@ -292,9 +296,10 @@ class Story(OnAMachine):
 
     def lid_is_on(self):
         listed = agent("timeout 60 claude plugin list").stdout
-        for name in ("linked-intent-dev", "arrow-maintenance"):
+        own = json.loads((REPO / "plugin/.claude-plugin/plugin.json").read_text())["version"]
+        for name, version in (("linked-intent-dev", I.LID_VERSION), ("arrow-maintenance", I.LID_VERSION), ("lid-homelab", own)):
             part = listed.split(f"{name}@lid-homelab", 1)[1].split("❯")[0]
-            self.assertIn(I.LID_VERSION, part)
+            self.assertIn(version, part)
             self.assertIn(str(I.LIB), part)
             self.assertIn("enabled", part)
 

@@ -1,0 +1,9 @@
+{
+  "name": "lid-homelab",
+  "description": "Post epics for the owner of a lid-homelab to approve, and carry out their walks",
+  "version": "0.1.0",
+  "author": {
+    "name": "Pablo Eckardt"
+  },
+  "license": "MIT"
+}

@@ -36,7 +36,7 @@ Because of this there is no program that watches an agent's every command. What 
 | Approval | `docs/intent/work/approval/`: the owner's key and password, what is signed, and when an approval holds. Owns `WORK-APPROVAL`. | Built |
 | Desk | `docs/intent/work/desk/`: the owner's service and the socket agents ask it over. Owns `WORK-DESK`. | Built |
 | Runner | `docs/intent/work/runner/`: starting a session, taking its work back, merging or holding it, and reaching a session. Owns `WORK-RUNNER`. | Built |
-| Skills | What an agent session is told about posting an epic and walking a walk | To design |
+| Skills | `docs/intent/work/skills/`: what an agent session is told about posting an epic and carrying out a walk. Owns `WORK-SKILLS`. | Built |
 | Page | `docs/intent/work/page/`: what the owner sees and does in the browser. Owns `WORK-PAGE`. | Built |
 
 ## A walk from start to end

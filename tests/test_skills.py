@@ -1,0 +1,74 @@
+"""What can be checked of the skills without asking a model."""
+import argparse
+import json
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lid_homelab import cli, hands
+from lid_homelab.record import CARD_KEYS, POST_KEYS, post_problems
+
+PLUGIN = Path(__file__).resolve().parent.parent / "plugin"
+SKILLS = {path.parent.name: path.read_text(encoding="utf-8") for path in PLUGIN.glob("skills/*/SKILL.md")}
+
+
+def commands():
+    """{command: its first argument's choices, or None} of lid-homelab."""
+    found = {}
+    real = argparse.ArgumentParser.parse_args
+
+    def look(parser, *args):
+        for name, sub in parser._subparsers._group_actions[0].choices.items():
+            found[name] = next((a.choices for a in sub._actions if not a.option_strings), None)
+        return real(parser, ["config", "check", "--file", "/nonexistent"])
+    with mock.patch.object(argparse.ArgumentParser, "parse_args", look), mock.patch("sys.stderr"):
+        cli.main([])
+    return found
+
+
+class Skills(unittest.TestCase):
+    # @spec WORK-SKILLS-002
+    def test_form(self):
+        self.assertEqual(set(SKILLS), {"post", "walk"})
+        for name, text in SKILLS.items():
+            head = re.match(r"---\nname: (.*)\ndescription: (.*)\n---\n", text)
+            self.assertEqual(head[1], name)
+            self.assertRegex(head[2], r"Use when")
+            self.assertLessEqual(len(head[2]), 1024)
+            self.assertLess(len(text.split()), 700, name)
+        self.assertEqual(json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["name"], "lid-homelab")
+
+    def check_commands(self, text):
+        known = commands()
+        named = re.findall(r"lid-homelab ([a-z-]+)(?: ([a-z-]+))?", text)
+        self.assertTrue(named)
+        for command, more in named:
+            self.assertIn(command, known)
+            if command == "walk":
+                self.assertIn(more, known["walk"])
+        return {more for command, more in named if command == "walk"}
+
+    # @spec WORK-SKILLS-003
+    def test_commands(self):
+        self.check_commands(SKILLS["post"])
+        self.assertEqual(self.check_commands(SKILLS["walk"]), set(commands()["walk"]))
+
+    # @spec WORK-SKILLS-004
+    def test_the_example(self):
+        post = json.loads(re.search(r"```json\n(.*?)```", SKILLS["post"], re.S)[1])
+        self.assertEqual(post_problems(post), [])
+        self.assertEqual((set(post), set(post["walks"][0])), (set(POST_KEYS), set(CARD_KEYS)))
+        for key in (*POST_KEYS, *CARD_KEYS):
+            self.assertIn(f"`{key}`" if key not in ("name", "walks") else key, SKILLS["post"])
+
+    # @spec WORK-SKILLS-005
+    def test_prompts(self):
+        for text in (hands.START, hands.NEWS, hands.GO_ON):
+            for name in re.findall(r"lid-homelab:([a-z-]+)", text):
+                self.assertIn(name, SKILLS)
+        self.check_commands(hands.START.replace("lid-homelab:walk", "") + hands.NEWS)
+
+
+if __name__ == "__main__":
+    unittest.main()
