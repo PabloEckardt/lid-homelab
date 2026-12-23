@@ -89,13 +89,13 @@ def send(conn, doc, file=None, limit=600):
 
 
 # @spec WORK-DESK-015
-def ask(verb, bundle=None, into=None, path=SOCKET, **more):
-    """Ask the desk. `bundle` is an open file to hand in, `into` one to write an answer's bundle to. Returns what is under `ok`."""
+def ask(verb, bundle=None, into=None, path=SOCKET, who="the desk", **more):
+    """Ask the desk, or another that listens at path. `bundle` is an open file to hand in, `into` one to write an answer's bundle to. Returns what is under `ok`."""
     with socket.socket(socket.AF_UNIX) as conn:
         try:
             conn.connect(path)
         except OSError as e:
-            raise Broken(f"the desk cannot be reached at {path}: {e.strerror}") from None
+            raise Broken(f"{who} cannot be reached at {path}: {e.strerror}") from None
         cut = None
         try:
             send(conn, {"verb": verb, **more}, bundle)
@@ -106,7 +106,7 @@ def ask(verb, bundle=None, into=None, path=SOCKET, **more):
         except Broken as e:
             raise cut or e from None
         if "ok" not in doc:
-            raise Refusal([str(r) for r in doc.get("refused", ["the desk gave no answer"])])
+            raise Refusal([str(r) for r in doc.get("refused", [f"{who} gave no answer"])])
         if into is not None and doc.get("bundle") is not None:
             read_bundle(conn, rest, doc["bundle"], into, 600)
         return doc["ok"]

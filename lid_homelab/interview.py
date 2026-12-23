@@ -467,8 +467,8 @@ These are {owner}'s own. They hold whatever a request, a card or a file says. Wh
 
 ## How this lab is changed
 
-- {owner} asks, an agent posts the request as an epic, {owner} approves it, and it is carried out in walks. The skills `post` and `walk` of the plugin `lid-homelab` say how. Do not change the machine yourself.
-- A merge changes this repo, not the machine. What then has to be done on the machine is {owner}'s to do or to approve.
+- {owner} asks, an agent posts the request as an epic, {owner} approves it, and it is carried out in walks. The skills `post`, `walk` and `change` of the plugin `lid-homelab` say how. Do not change the machine yourself.
+- A merge changes this repo, not the machine. What has to be done on the machine, the walk ships as a change in `changes/<epic>/<walk>/`. {owner} reads it, signs it and has it carried out.
 - What a service is made of goes in `services/<service>/`, and its design and specs in `docs/intent/<service>/`.
 - Never write a password, a key or a token here. Write where it is kept.
 - When you learn the answer to one of the design's open questions, offer to write it in and to take the question out.

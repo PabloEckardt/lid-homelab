@@ -49,7 +49,7 @@ What waits for the owner is one of these, for a walk:
 | *quiet* | Its session stands still (Runner) |
 | *cannot start* | It is approved and something keeps it from starting that the owner has to put right: the lab repo or its branch is not there |
 
-An epic whose walks are all merged waits to be *closed*. A damaged epic is listed with the reason.
+A merged walk whose change is *ready to apply*, *was taken back* or *needs your hands* waits too (Apply). An epic whose walks are all merged, with no such change, waits to be *closed*. A damaged epic is listed with the reason.
 
 **An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do.
 
@@ -73,6 +73,8 @@ Times are shown in the time zone of the owner's browser.
 | Write a note | An epic, a walk | no |
 | Close, trash, restore | An epic | no |
 | Set the password, change it | The first screen | yes |
+
+**On the machine.** Where a merged walk ships a change, its screen shows that change, what became of it and what can be done about it, above all else, with what was merged folded away: `docs/intent/apply/apply-design.md` § On the page.
 
 **Approving.** Every walk that can be approved is listed with its mode, `auto` chosen beforehand, and can be left out. The button names how many walks it approves. While any part of a card has not been on the screen, the button says to read it first. Going to the end of a long card is not enough: an approval of what was never opened is no approval.
 

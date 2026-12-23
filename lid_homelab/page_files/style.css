@@ -74,3 +74,5 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .diff .at { color: var(--soft); }
 .command { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .command code { padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; overflow-wrap: anywhere; }
+.script { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 4px 0 14px; }
+.output { max-height: 60vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }

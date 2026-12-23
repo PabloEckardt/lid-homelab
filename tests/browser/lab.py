@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from lid_homelab import approval, desk, page  # noqa: E402
+from lid_homelab import approval, desk, page, root  # noqa: E402
 
 PORT = 8765
 TOP = Path(tempfile.mkdtemp())
@@ -71,6 +71,8 @@ class Lab:
         self.desk = desk.Desk(STATE, LAB, os.getuid(), 2 ** 31 - 7)
         self.desk.listen(TOP / "desk.sock")
         page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
+        self.desk.applier.socket = str(TOP / "root.sock")
+        threading.Thread(target=self.desk.watch, daemon=True).start()
 
     def end(self):
         self.desk.end()
@@ -120,7 +122,7 @@ class Lab:
         for name, text in files.items():
             path = WORK / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+            path.write_text(text.replace("{TOP}", str(TOP)))
         git(WORK, "add", "-A", "-f")
         git(WORK, "commit", "-q", "-m", "work")
         git(WORK, "bundle", "create", "-q", TOP / "in", f"walk/{walk}")
@@ -129,6 +131,11 @@ class Lab:
 
 
 STATE.mkdir()
+(TOP / "root").mkdir()
+(TOP / "etc").mkdir()
+helper = root.Helper(TOP / "root", os.getuid())
+helper.listen(TOP / "root.sock")
+threading.Thread(target=helper.serve_all, daemon=True).start()
 git(TOP, "init", "-q", "-b", "main", "lab")
 (LAB / "services").mkdir()
 (LAB / "services/backup.timer").write_text("[Timer]\nOnCalendar=weekly\n\n[Install]\nWantedBy=timers.target\n")

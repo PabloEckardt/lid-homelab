@@ -7,7 +7,7 @@ prefix: WORK-SKILLS
 
 ## Context and Design Philosophy
 
-Two texts tell an agent how to work with the package: `post`, for turning a request into an epic, and `walk`, for carrying out a walk. They are the only part of Work that relies on an agent doing as it is told. So whatever can be enforced is enforced elsewhere: a post is only a draft, a scope is checked when work is handed in, and nothing merges but through the desk. The skills hold what is left, which is judgement.
+Three texts tell an agent how to work with the package: `post`, for turning a request into an epic, `walk`, for carrying out a walk, and `change`, for writing what a walk has done on the machine. They are the only part of Work that relies on an agent doing as it is told. So whatever can be enforced is enforced elsewhere: a post is only a draft, a scope is checked when work is handed in, and nothing merges but through the desk. The skills hold what is left, which is judgement.
 
 They are short on purpose. A long session loses the end of a long text, and an agent that follows forty rules follows none of them well. A rule that the desk enforces is mentioned only where knowing it saves a wasted round.
 
@@ -39,6 +39,10 @@ Used by the session the hands start. It relies on LID's own skill for how a phas
 **It asks** when the answer is the owner's to give: the card can be read in two ways that lead to different work, the change needs something outside its scope, it would go against a design document, or it cannot be undone. It asks one question, with the choices and what follows from each. It does not ask what it can find out.
 
 **It leaves no report file.** The message of its last commit says what was changed, how it was checked and with what result, and what was left. It is kept with the work for as long as the repo is.
+
+## `change`
+
+Used by a walk's session when something has to happen on the machine. It says what the four files of a change are for and how the helper runs them (Apply), with an example that is sound. What it settles beyond that is what no program can check: that `check` would fail without `do`, that `undo` copes with a `do` that stopped half-way, that data is moved aside and not deleted, and that all of it is short enough to be read.
 
 ## Decisions & Alternatives
 

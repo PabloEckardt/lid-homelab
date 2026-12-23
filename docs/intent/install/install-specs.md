@@ -32,7 +32,7 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-023**: If the LID it fetched is not at the commit the package names, then the installer shall not put it in place and shall exit with status 1.
 - [x] **INSTALL-024**: When it installs, the installer shall leave the agent account's Claude Code with the plugins `linked-intent-dev` and `arrow-maintenance` on, at the version the package names, read from root's copy, before that account has run a session.
 - [x] **INSTALL-030**: While the package is installed, Claude Code shall refuse the agent account's attempt to turn one of those plugins off, and shall have it on again after a session when that account has uninstalled it.
-- [x] **INSTALL-025**: While the package is installed, the agent account shall be able to write none of these, nor to replace them: the config file, the list of what was made, the programs, LID, the settings file and the state folder.
+- [x] **INSTALL-025**: While the package is installed, the agent account shall be able to write none of these, nor to replace them: the config file, the list of what was made, the programs, LID, the settings file, the state folder and what the root helper keeps.
 - [x] **INSTALL-026**: When it finishes, the installer shall check INSTALL-025 as the agent account, that `sudo` allows that account nothing and that it is in no group but its own, and exit with status 1 naming what failed if any of these does not hold.
 - [x] **INSTALL-027**: The installer shall add each account, file and folder it makes to the list before making it, apart from the list and the folder holding it, and from packages and the files that set up their repository.
 - [x] **INSTALL-028**: When it finishes and the agent account has no Claude Code login, the installer shall tell the owner how to make one with a command that starts no login shell, shall warn the owner not to type their own password into that session, and shall neither ask for nor store a credential.
@@ -49,8 +49,8 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 
 ## Taking it off
 
-- [x] **INSTALL-050**: When `uninstall` is run, it shall remove the settings file, the programs, their link and LID, and keep the agent account and its home, the state and work folders and the config file, naming what it removes and what it keeps.
-- [x] **INSTALL-051**: Where `--with-data` is given, `uninstall` shall also remove the agent account and its home, the state and work folders and the config file, each only if it is in the list of what was made, whatever the agent account put in them, and the agent account's files in the shared temporary, mail and job folders.
+- [x] **INSTALL-050**: When `uninstall` is run, it shall remove the settings file, the programs, their link and LID, and keep the agent account and its home, the state and work folders, what the root helper keeps and the config file, naming what it removes and what it keeps.
+- [x] **INSTALL-051**: Where `--with-data` is given, `uninstall` shall also remove the agent account and its home, the state and work folders, what the root helper keeps and the config file, each only if it is in the list of what was made, whatever the agent account put in them, and the agent account's files in the shared temporary, mail and job folders.
 - [x] **INSTALL-052**: `uninstall` shall not remove the lab repo or any package, also where `--with-data` is given.
 - [x] **INSTALL-053**: If the agent account has a process running, by real or effective account, when `uninstall` starts or when its question has been answered, then `uninstall` shall remove nothing and exit with status 1.
 - [x] **INSTALL-054**: `uninstall` shall go on only after a yes, or where `--yes` is given.
@@ -60,7 +60,7 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-057**: If a folder above something `uninstall` would remove is a link, does not belong to root or can be written by every account, then `uninstall` shall not remove that thing and shall exit with status 1.
 - [x] **INSTALL-055**: When the installer is run after an `uninstall` without `--with-data`, it shall use the account, folders and config file that were kept.
 - [x] **INSTALL-061**: When the installer has finished, sudo shall give every command that runs as the agent account a terminal of its own, whatever sudo's other settings say about `use_pty`, and what it does for other accounts shall be unchanged.
-- [x] **INSTALL-062**: When the installer has finished on a machine that systemd runs, with SELinux enforcing or without it, the desk shall run as the owner and the hands as the agent account, both shall start at boot, and agents' sessions shall outlive a restart of the hands.
+- [x] **INSTALL-062**: When the installer has finished on a machine that systemd runs, with SELinux enforcing or without it, the desk shall run as the owner, the hands as the agent account and the root helper as root, all three shall start at boot, and agents' sessions shall outlive a restart of the hands.
 - [x] **INSTALL-063**: While systemd does not run the machine, the installer shall put the services' files in place and print the command that starts them.
 - [x] **INSTALL-064**: When `uninstall` finds a process of the agent account other than the hands' service and the account's own systemd manager, before or after it stops these, it shall name the process, remove nothing, leave the services running and exit with status 1.
 - [x] **INSTALL-065**: If a service does not stay up after the installer has started it, then the installer shall fail and show the end of that service's log.

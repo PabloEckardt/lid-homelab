@@ -201,6 +201,25 @@ WALK_EVENTS = {
     "failed": ({"reason": is_text}, ("approved", "running", "waiting", "checking"), "failed"),
     "stopped": ({}, ("approved", *RUNNING), "stopped"),
 }
+def is_number(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value) is not None
+
+
+# @spec APPLY-052
+# What becomes of a merged walk's change on the machine. kind: (what it adds, the states on the machine it is allowed in, the state it gives)
+MACHINE_EVENTS = {
+    "applying": ({"approval": is_number, "package": lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)},
+                 ("to-apply", "set-aside", "rolled-back", "undone"), "applying"),
+    "not-applied": ({"reason": is_text}, ("applying",), "to-apply"),
+    "applied": ({}, ("applying",), "applied"),
+    "rolled-back": ({"reason": is_text}, ("applying",), "rolled-back"),
+    "undoing": ({"approval": is_number}, ("applied",), "undoing"),
+    "not-undone": ({"reason": is_text}, ("undoing",), "applied"),
+    "undone": ({}, ("undoing",), "undone"),
+    "broken": ({"reason": is_text}, ("applying", "undoing"), "broken"),
+    "set-aside": ({}, ("to-apply", "rolled-back", "broken"), "set-aside"),
+}
+MACHINE_WAITS, MACHINE_BUSY = ("to-apply", "rolled-back", "broken"), ("applying", "undoing")
 EPIC_EVENTS = {"posted": {}, "closed": {}, "trashed": {}, "restored": {}}
 NOTE = {"text": is_text}
 
@@ -208,6 +227,7 @@ NOTE = {"text": is_text}
 class Walk:
     def __init__(self, card):
         self.name, self.card, self.state, self.events = card["name"], card, "posted", []
+        self.machine = None  # how its change stands on the machine, once it is merged and has one
 
 
 class Epic:
@@ -224,10 +244,10 @@ class Epic:
             return "damaged"
         if self.over:
             return self.over
-        states = [walk.state for walk in self.walks.values()]
-        if set(states) == {"merged"} or {"posted", "waiting", "held", "failed", "stopped"} & set(states):
+        states, machine = ({getattr(walk, what) for walk in self.walks.values()} for what in ("state", "machine"))
+        if {"posted", "waiting", "held", "failed", "stopped"} & states or set(MACHINE_WAITS) & machine:
             return "needs-owner"
-        return "working"
+        return "needs-owner" if states == {"merged"} and not set(MACHINE_BUSY) & machine else "working"
 
     # @spec WORK-RECORD-022
     def ready(self, name):
@@ -239,12 +259,12 @@ class Epic:
     def problem(self, event):
         """Why this event cannot come next, or None."""
         kind, name = event.get("kind"), event.get("walk")
-        about_walk = kind in WALK_EVENTS or kind == "noted" and "walk" in event
-        if not isinstance(kind, str) or kind not in WALK_EVENTS and kind not in EPIC_EVENTS and kind != "noted":
+        if not isinstance(kind, str) or kind not in {*WALK_EVENTS, *MACHINE_EVENTS, *EPIC_EVENTS, "noted"}:
             return "there is no such kind of event"
-        adds = WALK_EVENTS[kind][0] if kind in WALK_EVENTS else NOTE if kind == "noted" else EPIC_EVENTS[kind]
+        about_walk = kind in WALK_EVENTS or kind in MACHINE_EVENTS or kind == "noted" and "walk" in event
+        adds = WALK_EVENTS[kind][0] if kind in WALK_EVENTS else MACHINE_EVENTS[kind][0] if kind in MACHINE_EVENTS else NOTE if kind == "noted" else EPIC_EVENTS[kind]
         keys = {"at", "kind", "by", *adds, *(["walk"] if about_walk else [])}
-        if set(event) != keys:
+        if set(event) - ({"change"} if kind == "merged" and event.get("change") is True else set()) != keys:
             return f"a {kind} event has the keys {', '.join(sorted(keys))}"
         if event["by"] not in WHO or not isinstance(event["at"], str) or not AT.fullmatch(event["at"]):
             return "by or at is not right"
@@ -260,12 +280,16 @@ class Epic:
             return None
         if kind == "restored":
             return None if self.over == "trashed" else f"{self.name} is not trashed"
-        if self.over:
+        if self.over and not (self.over == "closed" and kind in MACHINE_EVENTS):
             return f"{self.name} is {self.over}"
+        if kind in MACHINE_EVENTS:
+            state = self.walks[name].machine
+            return None if state in MACHINE_EVENTS[kind][1] else f"{name} has no change" if state is None else f"the change of {name} is {state}, and {kind} does not follow that"
         if kind in WALK_EVENTS:
             state = self.walks[name].state
             return None if state in WALK_EVENTS[kind][1] else f"{name} is {state}, and {kind} does not follow that"
         busy = [f"{w.name} is {w.state}" for w in self.walks.values() if w.state in RUNNING]
+        busy += [f"the change of {w.name} is {w.machine}" for w in self.walks.values() if w.machine in MACHINE_BUSY]  # @spec APPLY-053
         return f"it cannot be {kind} yet: {', '.join(busy)}" if busy else None
 
     def take(self, event):
@@ -275,6 +299,10 @@ class Epic:
             self.walks[event["walk"]].events.append(event)
         if kind in WALK_EVENTS:
             self.walks[event["walk"]].state = WALK_EVENTS[kind][2]
+            if event.get("change"):
+                self.walks[event["walk"]].machine = "to-apply"
+        elif kind in MACHINE_EVENTS:
+            self.walks[event["walk"]].machine = MACHINE_EVENTS[kind][2]
         elif kind in ("closed", "trashed"):
             self.over = kind
         elif kind == "restored":

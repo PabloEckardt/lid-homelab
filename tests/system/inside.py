@@ -23,6 +23,7 @@ if not (os.path.exists("/run/.containerenv") or os.path.exists("/.dockerenv")):
 REPO = Path("/home/alex/lid-homelab")
 sys.path.insert(0, str(REPO))
 from lid_homelab import install as I  # noqa: E402
+from lid_homelab import root as R  # noqa: E402
 
 PROGRAM = "/usr/local/bin/lid-homelab"
 STATE, WORK, CONFIG = Path("/var/lib/lid-homelab"), Path("/srv/lid-homelab/work"), Path("/etc/lid-homelab/config.toml")
@@ -240,7 +241,7 @@ class Story(OnAMachine):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout + r.stderr, r"every account can enter /home/alex")
         self.assertRegex(r.stdout, r"(?i)log.*in")
-        self.assertIn("systemctl enable --now lid-homelab-desk.service lid-homelab-hands.service", r.stdout)  # no systemd runs this container
+        self.assertIn("systemctl enable --now lid-homelab-desk.service lid-homelab-hands.service lid-homelab-root.service", r.stdout)  # no systemd runs this container
         self.assertTrue(os.path.exists(I.DESK) and os.path.exists(I.HANDS))
         self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
         self.assertRegex(r.stdout, r"as alex and without sudo:\n  lid-homelab interview")  # @spec INSTALL-068
@@ -307,7 +308,7 @@ class Story(OnAMachine):
 
     # @spec INSTALL-025
     def test_16_what_the_agent_cannot_write(self):
-        paths = [CONFIG, CONFIG.parent, I.LIST, I.LIB, SETTINGS, SETTINGS.parent, STATE, PROGRAM]
+        paths = [CONFIG, CONFIG.parent, I.LIST, I.LIB, SETTINGS, SETTINGS.parent, STATE, R.STATE, PROGRAM]
         paths += [p for p in Path(I.LIB).rglob("*")]
         for path in paths:
             self.assertNotEqual(agent(f"[ -w '{path}' ]").returncode, 0, path)
@@ -445,6 +446,12 @@ time.sleep(600)
 """
 POST = {"name": "photos", "request": "Back up my photos.", "done": "A copy exists.", "walks": [
     {"name": "one", "waits_on": [], "change": "Add a timer.", "why": "x", "validate": "x", "scope": ["services/**"], "merge_into": "main"}]}
+CHANGE = {
+    "hello.service": "[Unit]\nDescription=Hello\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
+    "change.toml": 'touches = ["/etc/systemd/system/hello.service", "/etc/lh-old"]\nuses = ["services/hello.service"]\n',
+    "do": "echo after > /etc/lh-old\nsleep 3\ninstall -m 644 services/hello.service /etc/systemd/system/hello.service\nsystemctl daemon-reload\nsystemctl enable --now hello\n",
+    "check": "systemctl is-active hello\n",
+    "undo": "systemctl disable --now hello || true\nput-back\ngrep before /etc/lh-old\nsystemctl daemon-reload\n"}
 APPROVE = """
 import sys
 sys.path.insert(0, "/usr/local/lib/lid-homelab/app")
@@ -594,12 +601,70 @@ class Services(OnAMachine):
 
     def test_06_the_work_comes_back(self):
         folder = WORK / "photos/one"
-        script = f"cd {folder} && mkdir services && echo x > services/b && git add -A && git commit -qm work && {PROGRAM} walk hand-in"
+        for name, text in CHANGE.items():
+            path = Path("/tmp/change") / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        script = (f"cd {folder} && mkdir -p services changes/photos/one && echo x > services/b && cp /tmp/change/hello.service services/ && cp /tmp/change/[cdu]* changes/photos/one/ && "
+                  f"git add -A && git commit -qm work && {PROGRAM} walk hand-in")
         self.assertIn("merged as", self.ok(agent(script)))
         self.assertEqual((LAB / "services/b").read_text(), "x\n")
         self.assertEqual([mode(LAB / p)[0] for p in ("services", "services/b")], ["0o755", "0o644"])  # @spec WORK-RUNNER-061
         self.assertEqual([p for p in STATE.rglob("*") if os.lstat(p).st_mode & 0o077 and p.name != "approval.pub"], [])  # @spec WORK-RECORD-040
         self.assertEqual(os.stat(LAB / "services/b").st_uid, pwd.getpwnam("alex").pw_uid)
+
+    def page(self, path, body=None):
+        """What the owner's browser asks of the page."""
+        ask = ("import http.client, json, socket, sys; c = http.client.HTTPConnection('localhost', 8765); c.sock = socket.socket(socket.AF_UNIX); c.sock.connect('/run/lid-homelab/page.sock'); "
+               "b = sys.argv[2]; c.request('POST' if b else 'GET', sys.argv[1], b or None, {'Origin': 'http://localhost:8765', 'Content-Type': 'application/json'} if b else {}); print(c.getresponse().read().decode())")
+        return json.loads(self.ok(as_account("alex", sys.executable, "-c", ask, path, json.dumps(body) if body else "")))
+
+    def on_the_machine(self, state):
+        def look():
+            walk = next(e for e in self.page("/api/record")["ok"]["view"]["epics"] if e["name"] == "photos")["walks"][0]
+            return walk["machine"] == state
+        self.until(look, f"the change is not {state}: " + str(self.page("/api/output?epic=photos&walk=one")))
+
+    # @spec APPLY-030, APPLY-036, APPLY-060, APPLY-061, APPLY-062
+    def test_06_two_the_change_is_applied(self):
+        old = Path("/etc/lh-old")
+        old.write_text("before\n")
+        old.chmod(0o640)
+        shutil.chown(old, "alex", "daemon")
+        before = os.lstat(old), {a: os.getxattr(old, a) for a in os.listxattr(old)}
+        self.assertEqual((self.unit("root", "ActiveState"), self.unit("root", "UnitFileState")), ("active", "enabled"))
+        self.assertEqual(mode(R.SOCKET), ("0o600", "alex"))
+        self.assertEqual(mode(R.STATE), ("0o700", "root"))
+        for command in (f"ls {R.STATE}", f"{sys.executable} -c \"import socket; socket.socket(socket.AF_UNIX).connect('{R.SOCKET}')\"", f"rm -f {R.SOCKET}"):
+            self.assertNotEqual(agent(command).returncode, 0, command)
+        about = {"epic": "photos", "walk": "one"}
+        shown = self.page("/api/machine?epic=photos&walk=one")["ok"]
+        self.assertEqual((shown["problem"], [f["path"] for f in shown["files"]]), (None, ["services/hello.service"]))
+        self.assertIn("ok", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"}))
+        for command in ("install", "uninstall"):
+            r = sh(PROGRAM, command, "--yes")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("the change of photos/one is being carried out", r.stderr)
+        self.on_the_machine("applied")
+        self.assertEqual((sh("systemctl", "is-active", "hello").stdout, mode("/etc/systemd/system/hello.service"), old.read_text()), ("active\n", ("0o644", "root"), "after\n"))
+        self.assertIn("ok", self.page("/api/undo", {**about, "changed": [], "password": "a good password"}))
+        self.on_the_machine("undone")
+        self.assertEqual((self.unit_of("hello", "LoadState"), old.read_text()), ("not-found", "before\n"))
+        after = os.lstat(old), {a: os.getxattr(old, a) for a in os.listxattr(old)}
+        for key in ("st_mode", "st_uid", "st_gid", "st_mtime_ns"):
+            self.assertEqual(getattr(after[0], key), getattr(before[0], key), key)
+        self.assertEqual(after[1], before[1])  # its label too, where SELinux is on
+        # The helper is killed in the middle of it. What was done is taken back.
+        self.assertIn("ok", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"}))
+        self.until(lambda: old.read_text() == "after\n", "it did not begin")
+        self.ok(sh("systemctl", "kill", "--signal=KILL", "lid-homelab-root"))
+        self.on_the_machine("rolled-back")
+        self.assertEqual((self.unit_of("hello", "LoadState"), old.read_text()), ("not-found", "before\n"))
+        self.assertIn("ok", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"}))
+        self.on_the_machine("applied")
+
+    def unit_of(self, name, key):
+        return sh("systemctl", "show", "-p", key, "--value", name).stdout.strip()
 
     # @spec INSTALL-064
     def test_07_a_session_that_starts_during_the_answer(self):
@@ -644,6 +709,9 @@ class Services(OnAMachine):
             self.assertFalse(os.path.lexists(path), path)
         self.assertEqual(self.unit("desk", "LoadState"), "not-found")
         self.assertTrue((LAB / "services/b").exists())
+        # @spec APPLY-063
+        self.assertEqual((sh("systemctl", "is-active", "hello").stdout, Path("/etc/lh-old").read_text()), ("active\n", "after\n"))
+        self.assertFalse(os.path.lexists(R.STATE) or os.path.lexists(I.ROOT) or os.path.lexists(os.path.dirname(R.SOCKET)))
 
 
 class Hazards(OnAMachine):

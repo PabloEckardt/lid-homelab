@@ -18,9 +18,10 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import wire
 from .approval import WrongPassword, handed_in
 from .merge import NotTaken, plain
-from .record import MARKS, Refused, card_hash, marks, text_problem
+from .record import MACHINE_BUSY, MACHINE_WAITS, MARKS, Refused, card_hash, marks, text_problem
 
 SOCKET = "/run/lid-homelab/page.sock"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
@@ -39,6 +40,9 @@ ACTIONS = {
     "change-password": ({"old": str, "new": str}, lambda desk, a: desk.change_password(**a)),
     "approve": ({"epic": str, "walks": dict, "password": str}, lambda desk, a: desk.approve(**a)),
     "accept": ({**WALK, "card": str, "commit": str, "tip": str, "tree": str, "password": str}, lambda desk, a: desk.accept(**a)),
+    "apply": ({**WALK, "package": str, "password": str}, lambda desk, a: desk.apply(**a)),
+    "undo": ({**WALK, "changed": list, "password": str}, lambda desk, a: desk.undo(**a)),
+    "set-aside": ({**WALK, "seen": int}, lambda desk, a: desk.owner("set-aside", **a)),
     "answer": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("answered", a["epic"], a["walk"], a["seen"], answer=a["text"])),
     "return": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("returned", a["epic"], a["walk"], a["seen"], reason=a["text"])),
     "stop": ({**WALK, "seen": int}, lambda desk, a: desk.owner("stopped", **a)),
@@ -68,9 +72,11 @@ def waiting(epic, blocked, quiet):
             label, text = "cannot start", blocked[key]
         elif walk.state == "running" and key in quiet:
             label, text = "quiet", "Its session has stood still for a while. It may be waiting for an answer on its screen."
+        if walk.machine in MACHINE_WAITS:  # @spec APPLY-054
+            label, text = walk.machine, last.get("reason", "")
         if label:
             found.append({"walk": walk.name, "label": label, "text": text})
-    if all(w.state == "merged" for w in epic.walks.values()):
+    if all(w.state == "merged" and w.machine not in (*MACHINE_WAITS, *MACHINE_BUSY) for w in epic.walks.values()):
         found.append({"walk": None, "label": "close", "text": "Every walk is merged."})
     return found
 
@@ -81,7 +87,7 @@ def view(desk, name):
     kept = runner.offers()[1]
     epics = []
     for epic in desk.record.epics():
-        walks = [{"name": w.name, "state": w.state, "card": w.card, "sha256": card_hash(w.card), "events": w.events, "commit": handed_in(w),
+        walks = [{"name": w.name, "state": w.state, "card": w.card, "sha256": card_hash(w.card), "events": w.events, "commit": handed_in(w), "machine": w.machine,
                   "kept": kept.get((epic.name, w.name)), "quiet": w.state == "running" and (epic.name, w.name) in runner.quiet} for w in epic.walks.values()]
         epics.append({"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "walks": walks,
                       "request": epic.post and epic.post["request"], "done": epic.post and epic.post["done"], "events": epic.events,
@@ -136,6 +142,14 @@ def changes(desk, epic, walk):
     return got | {"text": visible(got["text"]), "files": [plain(f, 200) for f in got["files"][:1000]], "count": len(got["files"])}
 
 
+# @spec APPLY-010
+def machine(desk, epic, walk):
+    """All of a walk's package, as it can be seen."""
+    got = desk.applier.look(epic, walk, lambda: desk.changed)
+    return got | {name: visible(got[name]) for name in ("do", "check", "undo")} | {
+        "files": [{"path": path, "text": visible(file["text"]), "program": file["program"]} for path, file in sorted(got["files"].items())]}
+
+
 # ---- HTTP ----
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -177,6 +191,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.carry_out(lambda: record(self.server.desk, self.server.owner_name, asked.get("mark")))
         elif url.path == "/api/changes":
             self.carry_out(lambda: changes(self.server.desk, asked.get("epic"), asked.get("walk")))
+        elif url.path == "/api/machine":
+            self.carry_out(lambda: machine(self.server.desk, asked.get("epic"), asked.get("walk")))
+        elif url.path == "/api/output":
+            self.carry_out(lambda: visible(self.server.desk.applier.output(asked.get("epic"), asked.get("walk"), lambda: self.server.desk.changed)))
         else:
             self.answer(404, {"refused": ["there is no such page"]})
 
@@ -208,7 +226,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(409, {"refused": e.problems, "wrong_password": True})
         except Refused as e:
             self.answer(409, {"refused": e.problems})
-        except NotTaken as e:
+        except (NotTaken, wire.Broken) as e:
             self.answer(409, {"refused": [str(e)]})
         except Exception:
             traceback.print_exc(file=sys.stderr)

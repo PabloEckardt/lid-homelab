@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config
+from . import config, root
 
 LIB = "/usr/local/lib/lid-homelab"
 APP, LID = LIB + "/app", LIB + "/lid"
@@ -27,6 +27,7 @@ CLAUDE_FOLDER = "/etc/claude-code"
 SETTINGS = CLAUDE_FOLDER + "/managed-settings.d/50-lid-homelab.json"
 LIST = config.FOLDER + "/installed.json"
 DESK, HANDS = "/etc/systemd/system/lid-homelab-desk.service", "/etc/systemd/system/lid-homelab-hands.service"
+ROOT = "/etc/systemd/system/lid-homelab-root.service"
 SUDOERS = "/etc/sudoers.d/lid-homelab"
 BOOTED = "/run/systemd/system"  # there while systemd runs the machine
 
@@ -110,7 +111,7 @@ def makings(settings):
     with --with-data, and a `folder`, which merely holds them, when nothing is left in it."""
     things = {config.SYSTEM_PATH: "data", settings["paths.state"]: "data", settings["paths.work"]: "data",
               home_of(settings["agent.account"]): "data", LIB: "program", PROGRAM: "program", SETTINGS: "program",
-              DESK: "program", HANDS: "program", SUDOERS: "program"}
+              DESK: "program", HANDS: "program", ROOT: "program", root.STATE: "data", SUDOERS: "program"}
     folders = {str(above): "folder" for path in things for above in Path(path).parents}
     return folders | things
 
@@ -271,12 +272,12 @@ def check_the_way(cfg, owner, made):
         with contextlib.suppress(KeyError):
             grp.getgrnam(agent)
             problems.append(f"there is a group {agent} already, which the agent account needs for itself")
-    for path in (home, cfg["paths.state"], cfg["paths.work"], LIB, PROGRAM, SETTINGS, DESK, HANDS, SUDOERS):
+    for path in (home, cfg["paths.state"], cfg["paths.work"], LIB, PROGRAM, SETTINGS, DESK, HANDS, ROOT, root.STATE, SUDOERS):
         if os.path.lexists(path) and path not in listed:
             problems.append(f"{path} is there already, and this did not make it")
     for key in ("paths.state", "paths.work"):
         for what, place in (("the agent account's home", home), ("the programs", LIB), ("the program", PROGRAM),
-                            ("Claude Code's settings", CLAUDE_FOLDER), ("the owner's home", owner.pw_dir)):
+                            ("Claude Code's settings", CLAUDE_FOLDER), ("the root helper's folder", root.STATE), ("the owner's home", owner.pw_dir)):
             if overlap(cfg[key], place):
                 problems.append(f"{key}, {cfg[key]}, overlaps {what}, {place}")
         for above in reversed(Path(cfg[key]).parents):
@@ -286,10 +287,10 @@ def check_the_way(cfg, owner, made):
                 problems.append(f"{above}, above {key}, has to be a real folder that belongs to root and that only root can write")
                 break
     for what, place in (("the agent account's home", home), ("the programs", LIB), ("the program", PROGRAM),
-                        ("Claude Code's settings", CLAUDE_FOLDER)):
+                        ("Claude Code's settings", CLAUDE_FOLDER), ("the root helper's folder", root.STATE)):
         if overlap(cfg["paths.lab"], place):
             problems.append(f"paths.lab, {cfg['paths.lab']}, overlaps {what}, {place}")
-    for path in (home, LIB, PROGRAM, SETTINGS, DESK, HANDS, SUDOERS):  # @spec INSTALL-017
+    for path in (home, LIB, PROGRAM, SETTINGS, DESK, HANDS, ROOT, root.STATE, SUDOERS):  # @spec INSTALL-017
         above = bad_place(path)
         if above:
             problems.append(f"{above}, above {path}, has to be a real folder of root's that not everyone can write")
@@ -455,6 +456,7 @@ def make_folders(made, cfg, owner):
     agent = account(cfg["agent.account"])
     folder(made, cfg["paths.state"], "data", owner.pw_uid, owner.pw_gid, 0o700)
     folder(made, cfg["paths.work"], "data", agent.pw_uid, owner.pw_gid, 0o2750)
+    folder(made, root.STATE, "data", 0, 0, 0o700)
     make_lab_folder(cfg["paths.lab"], owner)
 
 
@@ -468,6 +470,13 @@ def make_lab_folder(lab, owner):
     info = os.lstat(lab)
     if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not os.listdir(lab):
         os.chown(lab, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
+
+
+# @spec APPLY-062
+def check_nothing_runs():
+    under_way = root.under_way()
+    if under_way:
+        raise Refused(f"the change of {under_way} is being carried out on this machine; wait for it to end")
 
 
 def is_empty(folder):
@@ -571,7 +580,7 @@ def remove(path):
 # @spec INSTALL-026
 def check_result(cfg):
     agent = cfg["agent.account"]
-    decisive = [config.FOLDER, config.SYSTEM_PATH, LIST, cfg["paths.state"], PROGRAM, SETTINGS, LIB, DESK, HANDS, SUDOERS]
+    decisive = [config.FOLDER, config.SYSTEM_PATH, LIST, cfg["paths.state"], PROGRAM, SETTINGS, LIB, DESK, HANDS, ROOT, root.STATE, SUDOERS]
     decisive += [os.path.join(top, name) for top, folders, files in os.walk(LIB) for name in folders + files]
     paths = sorted({p for path in decisive for p in (path, os.path.dirname(path))})
     # One shell for all of them: it prints each path the account can write.
@@ -604,7 +613,7 @@ def name_of(unit):
     return os.path.basename(unit)
 
 
-def unit_text(what, account, command, more):
+def unit_text(what, account, command, more, limits="NoNewPrivileges=yes\n"):
     # The desk is told to stop by itself, and git may finish what it is doing to the owner's checkout.
     # Python is named, though the program names it too: SELinux judges a service by the file systemd starts, and for one
     # that is labelled as part of a library it allows neither ssh-keygen nor tmux.
@@ -616,8 +625,7 @@ User={account}
 ExecStart=/usr/bin/python3 -I {PROGRAM} {command}
 Restart=always
 RestartSec=2
-NoNewPrivileges=yes
-{more[1]}
+{limits}{more[1]}
 [Install]
 WantedBy=multi-user.target
 """
@@ -628,7 +636,11 @@ def write_services(made, owner, agent):
     folder(made, os.path.dirname(DESK))
     units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
              # Sessions outlive a restart of the hands, which find them again.
-             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\n"))}
+             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\n")),
+             # What it runs is the owner's, so nothing that root may do is taken from it. A change that a stop cuts short is taken back at the next start,
+             # when what it may need is up.
+             ROOT: unit_text("the root helper, which carries out what the owner signed", "root", "root",
+                             ("After=network.target docker.service\n", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab-root\nRuntimeDirectoryMode=0755\n"), "")}
     for path, text in units.items():
         made.add(path, "program")
         put(path, text)
@@ -646,7 +658,7 @@ def services_down():
         return []
     time.sleep(3)
     problems = []
-    for unit in map(name_of, (DESK, HANDS)):
+    for unit in map(name_of, (DESK, HANDS, ROOT)):
         state = run("systemctl", "show", "-p", "ActiveState,NRestarts", "--value", unit).stdout.split()
         if state != ["active", "0"] and state != ["0", "active"]:
             log = run("journalctl", "-u", unit, "-n", "5", "-o", "cat", "--no-pager", ok=(0, 1)).stdout.strip()
@@ -656,7 +668,7 @@ def services_down():
 
 
 def stop_services(made):
-    there = [name_of(p) for p in (HANDS, DESK) if p in made.paths and os.path.exists(p)]
+    there = [name_of(p) for p in (HANDS, DESK, ROOT) if p in made.paths and os.path.exists(p)]
     if there and os.path.isdir(BOOTED):
         run("systemctl", "disable", "--quiet", "--now", *there, timeout=120)
         if account(made.settings["agent.account"]):
@@ -706,6 +718,7 @@ def install(args):
         os_release = ""
     family = system_family(os_release, platform.machine())
     made = Made.read()
+    check_nothing_runs()
     cfg, text = settle_config(args)
     owner, agent = owner_account(cfg["owner.account"]), cfg["agent.account"]
     check_the_way(cfg, owner, made)
@@ -724,6 +737,7 @@ def install(args):
                    beside any LID an account has of its own
   services         {name_of(DESK)}, as {owner.pw_name}: the record and the page
                    {name_of(HANDS)}, as {agent}: agents' sessions
+                   {name_of(ROOT)}, as root: carries out what you have signed on the page
   sudo             {SUDOERS}: a terminal of its own for whatever is run as {agent}""")
     # @spec INSTALL-010
     if os.path.isdir(owner.pw_dir) and os.stat(owner.pw_dir).st_mode & 0o001:
@@ -848,6 +862,7 @@ def mount_places(mountinfo):
 
 
 def check_removal(made, going, hands=False):
+    check_nothing_runs()
     problems = []
     agent = made.settings["agent.account"]
     if account(agent):

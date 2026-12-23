@@ -13,7 +13,7 @@ So an approval is a signature. The key that makes it is encrypted with the passw
 
 ## What needs the password
 
-What lets an agent do more needs it: approving walks, and accepting held work. What only informs, stops or tidies does not: answering a question, returning or stopping a walk, a note, closing and trashing. A program running as the owner could do those without the owner. It could not make anything run or merge by it.
+What lets an agent do more needs it: approving walks, accepting held work, and applying a change to the machine or undoing it. What only informs, stops or tidies does not: answering a question, returning or stopping a walk, a note, closing and trashing. A program running as the owner could do those without the owner. It could not make anything run or merge by it.
 
 ## The key
 
@@ -36,11 +36,11 @@ What is signed is one line of JSON with sorted keys and nothing between them:
 | Key | Holds |
 |---|---|
 | `format` | 1 |
-| `kind` | `approve`, or `accept` for held work |
+| `kind` | `approve`; `accept` for held work; `apply` or `undo` for a change on the machine |
 | `id` | 32 random hexadecimal digits, which name the approval |
 | `at` | When it was signed |
 | `epic` | The epic's name |
-| `walks` | One or more walks. For `approve`, each with its card's SHA-256 and its mode. For `accept`, each with its card's SHA-256, the commit that was held, the commit its branch stood at (`tip`), the tree the merge gives the branch (`tree`), and which of the walk's events holds the work (`held`). |
+| `walks` | One or more walks. For `approve`, each with its card's SHA-256 and its mode. For `accept`, each with its card's SHA-256, the commit that was held, the commit its branch stood at (`tip`), the tree the merge gives the branch (`tree`), and which of the walk's events holds the work (`held`). For `apply`, the package's SHA-256 (`package`); for `undo`, the id of the `apply` it undoes and the files that were not as it left them (`changed`). Both are for one walk, and are judged by the root helper (Apply). |
 
 A card's SHA-256 is taken over the card as JSON in UTF-8 with sorted keys, no spaces and no escapes. The signature is made with the namespace `lid-homelab`, so that it cannot pass for a signature made for something else, nor the other way round.
 

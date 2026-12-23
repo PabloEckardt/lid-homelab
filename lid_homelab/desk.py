@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import page, wire
+from .apply import Applier
 from .approval import Approval
 from .merge import Lab, NotTaken
 from .record import Record, Refused, is_name
@@ -50,6 +51,7 @@ class Desk:
         self.record = Record(state)
         self.approval = Approval(self.record)
         self.runner = Runner(self.record, self.approval, Lab(lab))
+        self.applier = Applier(self.runner)
         self.who = {agent: AGENT, owner: OWNER}
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
         self.ending = False
@@ -191,6 +193,37 @@ class Desk:
         with self.change():
             self.runner.accept(password, epic, walk, card, commit, tip, tree)
 
+    # @spec APPLY-012
+    def apply(self, epic, walk, package, password):
+        with self.change():
+            self.applier.apply(password, epic, walk, package)
+
+    # @spec APPLY-040
+    def undo(self, epic, walk, changed, password):
+        with self.change():
+            self.applier.undo(password, epic, walk, changed)
+
+    # @spec APPLY-050
+    def watch(self):
+        """Follow what the root helper carries out, for as long as the desk runs."""
+        said = None
+        while not self.ending:
+            with self.changed:
+                if not self.applier.pending():
+                    self.changed.wait(5)
+                    continue
+            try:
+                with self.change():
+                    self.applier.settle()
+                said = None
+            except (Refused, wire.Broken) as e:
+                if str(e) != said and not self.ending:
+                    said = str(e)
+                    print(f"what is under way on the machine cannot be followed: {said}", file=sys.stderr)
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+            time.sleep(1)
+
     # ---- The socket ----
 
     # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-003, WORK-DESK-004, WORK-DESK-005, WORK-DESK-006, WORK-DESK-014
@@ -319,4 +352,5 @@ def main(config, path=wire.SOCKET, page_path=page.SOCKET):
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: threading.Thread(target=desk.end).start())
     threading.Thread(target=desk.take_up, daemon=True).start()
+    threading.Thread(target=desk.watch, daemon=True).start()
     desk.run()

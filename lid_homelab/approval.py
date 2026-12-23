@@ -183,6 +183,16 @@ class Approval:
         write_new(folder / f"{more['id']}.sig", signature)
         write_new(folder / f"{more['id']}.json", said)
         flush_folder(folder)
+        return said, signature
+
+    # @spec APPLY-012
+    def sign_for_root(self, password, name, walk, kind, terms):
+        """(id, statement, signature) for the root helper, which checks it by itself."""
+        number = secrets.token_hex(16)
+        return number, *self.sign(password, name, {"id": number, "kind": kind, "walks": {walk: terms}})
+
+    def public_key(self):
+        return (self.folder / "approval.pub").read_text(encoding="ascii")
 
     # ---- Reading ----
 

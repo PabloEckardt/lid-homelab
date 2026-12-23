@@ -6,13 +6,21 @@ export const STATES = {
   checking: ["being checked", "run"], held: ["held for you", "yours"], merged: ["merged", "good"], failed: ["failed", "bad"], stopped: ["stopped", "bad"],
   "needs-owner": ["needs you", "yours"], working: ["under way", "run"], closed: ["closed", "good"], trashed: ["in the trash", ""], damaged: ["damaged", "bad"],
 };
+/** How a merged walk's change stands on the machine. */
+export const MACHINE = {
+  "to-apply": ["ready to apply", "yours"], applying: ["being applied", "run"], applied: ["applied", "good"], "rolled-back": ["taken back", "bad"], undoing: ["being undone", "run"],
+  undone: ["undone", ""], broken: ["needs your hands", "bad"], "set-aside": ["set aside", ""],
+};
 export const LABELS = {
+  "to-apply": "ready to apply", "rolled-back": "was taken back", broken: "needs your hands",
   approve: "to approve", question: "asks you", look: "look at its work", failed: "failed", stopped: "stopped", quiet: "stands still",
   "cannot start": "cannot start", close: "ready to close", damaged: "damaged",
 };
 const DID = {
   posted: "posted", approved: "approved", started: "started", asked: "asked", answered: "answered", "handed-in": "handed in its work", returned: "returned the work",
   held: "held the work", merged: "merged the work", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
+  applying: "applied its change to the machine", "not-applied": "could not begin to apply it", applied: "saw the change applied and healthy", "rolled-back": "saw the change fail and be taken back",
+  undoing: "undid its change", "not-undone": "could not begin to undo it", undone: "saw the change undone", broken: "saw the change fail and not be taken back whole", "set-aside": "set its change aside",
   trashed: "moved the epic to the trash", restored: "took the epic out of the trash",
 };
 
@@ -44,7 +52,8 @@ export function inOrder(walks) {
 export const canApprove = walk => ["posted", "failed", "stopped"].includes(walk.state);
 export const hasSession = walk => ["running", "waiting", "checking"].includes(walk.state);
 export const canStop = walk => ["approved", "running", "waiting", "checking", "held"].includes(walk.state);
-export const isBusy = epic => epic.walks.some(w => ["running", "waiting", "checking", "held"].includes(w.state));
+export const isBusy = epic => epic.walks.some(w => ["running", "waiting", "checking", "held"].includes(w.state) || ["applying", "undoing"].includes(w.machine));
+export const isDone = epic => epic.walks.every(w => w.state === "merged" && !["to-apply", "applying", "undoing", "rolled-back", "broken"].includes(w.machine));
 
 /** Which card has been read: another card under the same name is another card. */
 export const cardKey = (epic, walk) => `${epic.name}/${walk.name}/${walk.sha256}`;
@@ -66,6 +75,14 @@ export function acceptProblem(shown, whole, changed) {
 /** What the owner is shown that a merge does, as one text to compare. Where some of it is cut off, any other merge counts as another. */
 export function effect(shown) {
   return JSON.stringify([shown.files, shown.count, shown.text, shown.reasons, shown.cut ? shown.tree : ""]);
+}
+
+/** Why a change cannot be applied yet, or "". */
+export function applyProblem(shown, read) {
+  if (!shown) return "It has not been shown yet.";
+  if (shown.problem) return shown.problem;
+  if (shown.later) return `${shown.later} was merged later, touches the same files and is applied. Undo that one first, or ask for a new walk.`;
+  return read.has(shown.package) ? "" : "Read all of it first: the scripts, what they touch and every file they use.";
 }
 
 /** Text cut at its lines, and long lines into pieces, so that each is small on the screen. Joined, they are the text. */

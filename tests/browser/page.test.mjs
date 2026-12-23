@@ -33,7 +33,7 @@ async function until(code, what) {
   for (let i = 0; i < 100; i++) { if (await run(`return ${code}`)) return; await sleep(50); }
   assert.fail(`${what}\n--- the page ends with ---\n${(await shown()).slice(-600)}`);
 }
-const sees = words => until(`document.querySelector('main').innerText.includes(${JSON.stringify(words)})`, `it does not show: ${words}`);
+const sees = words => until(`document.querySelector('main')?.innerText.includes(${JSON.stringify(words)})`, `it does not show: ${words}`);
 async function type(id, words) {
   assert.ok(await run(`const e = document.getElementById(${JSON.stringify(id)}); if (!e) return false; e.focus(); return true`), `there is no field ${id}`);
   await send("Input.insertText", { text: words });
@@ -180,7 +180,9 @@ test("a session that stands still", async () => {
 
 // @spec WORK-PAGE-031, WORK-PAGE-012, WORK-PAGE-038
 test("held work is looked at and merged", async () => {
-  await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e ${"x".repeat(500)}\n` });
+  await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e ${"x".repeat(500)}\n`,
+    "changes/photo-backup/nightly-timer/do": `# ${EVIL}\ncp services/hello.txt {TOP}/etc/backup.timer\necho copied it\nsleep 3\n${"# a line to scroll past\n".repeat(120)}`, "changes/photo-backup/nightly-timer/check": "test -s {TOP}/etc/backup.timer\n",
+    "changes/photo-backup/nightly-timer/undo": "put-back || true; echo took it back\n", "changes/photo-backup/nightly-timer/change.toml": 'touches = ["{TOP}/etc/backup.timer"]\nuses = ["services/hello.txt"]\n', "services/hello.txt": "hello\n" });
   await sees("Its work is held for you");
   await sees("services/.envrc");
   await sees("⟨U+202E⟩");
@@ -206,7 +208,41 @@ test("held work is looked at and merged", async () => {
   await type("f-accept-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-accept-photo-backup/nightly-timer");
   await sees("Alex merged the work".replace("Alex", "The desk"));
-  await sees("What it changed");
+  await sees("What it changed in the repo");
+});
+
+// @spec APPLY-010, APPLY-011
+test("a change is read, applied to the machine and undone", async () => {
+  await sees("On the machine");
+  await sees("ready to apply");
+  await sees("It uses services/hello.txt");
+  const blocked = () => run("return document.getElementById('b-apply-photo-backup/nightly-timer').disabled");
+  await run("scrollTo(0, 0)");
+  await sleep(200);
+  await run("scrollTo(0, document.documentElement.scrollHeight)");
+  await sleep(300);
+  assert.ok(await blocked(), "it can be applied though the middle was never on the screen");
+  await sees("Read all of it first");
+  for (let y = 0; y < await run("return document.documentElement.scrollHeight"); y += 500) { await run(`scrollTo(0, ${y})`); await sleep(60); }
+  await sleep(300);
+  assert.ok(!(await blocked()), "it cannot be applied though all of it was read");
+  await picture("8-to-apply");
+  assert.ok(await run("return document.getElementById('apply').getBoundingClientRect().top < document.getElementById('s-changed-photo-backup/nightly-timer').getBoundingClientRect().top"), "the change comes after what was merged");
+  await type("f-apply-photo-backup/nightly-timer-password", "not the password");
+  await press("b-apply-photo-backup/nightly-timer");
+  await sees("that is not the password");
+  await type("f-apply-photo-backup/nightly-timer-password", PASSWORD);
+  await press("b-apply-photo-backup/nightly-timer");
+  await sees("being applied");
+  await sees("copied it");  // while the script still runs
+  await until("document.querySelector('main').innerText.includes('saw the change applied and healthy')", "it is not applied");
+  await picture("9-applied");
+  await run("document.querySelector('[id=\"s-undo-photo-backup/nightly-timer\"]').click()");
+  await sleep(200);
+  await type("f-undo-photo-backup/nightly-timer-password", PASSWORD);
+  await press("b-undo-photo-backup/nightly-timer");
+  await until("document.querySelector('main').innerText.includes('saw the change undone') || document.querySelector('main').innerText.includes('needs your hands')", "it is not undone");
+  assert.ok(!(await shown()).includes("needs your hands"));
 });
 
 // @spec WORK-PAGE-033

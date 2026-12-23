@@ -6,6 +6,7 @@ Design: docs/intent/work/runner/runner-design.md
 import contextlib
 import shlex
 
+from .apply import change_of, folder_of
 from .approval import handed_in
 from .merge import Lab, Moved, NotTaken, overlaps
 from .record import Refused
@@ -136,13 +137,22 @@ class Runner:
         started, approved = ([e for e in walk.events if e["kind"] == kind][-1] for kind in ("started", "approved"))
         return {"base": started["base"], "scope": walk.card["scope"], "into": walk.card["merge_into"], "mode": approved["mode"]}, approved
 
+    # @spec APPLY-001, APPLY-002
+    def judge(self, lab, epic, walk, commit):
+        """The lab's verdict, with the walk's own change held to its form."""
+        terms = self.terms(walk)[0]
+        verdict = lab.judge(commit, **{**terms, "scope": [*terms["scope"], f"{folder_of(epic, walk.name)}/**"]})
+        if verdict.tree:
+            verdict.returned += change_of(lab, verdict.tree, epic, walk.name)[1]
+        return verdict
+
     # @spec WORK-RUNNER-040, WORK-RUNNER-041, WORK-RUNNER-051
     def hand_in(self, epic, name, bundle, change=contextlib.nullcontext):
         """Judge a bundle, and merge, return or hold its work. Only the parts under change(), the desk's lock, need the record to stand still."""
         with change():
             walk = self.running(epic, name)
         with self.lab.quarantine(bundle, name) as (seen, commit):
-            verdict = seen.judge(commit, **self.terms(walk)[0])
+            verdict = self.judge(seen, epic, walk, commit)
         with change():
             if len(self.running(epic, name).events) != len(walk.events):
                 raise Refused(f"something else happened to {name} meanwhile; hand it in again")
@@ -175,7 +185,7 @@ class Runner:
         for _ in range(TRIES):
             made = self.lab.merged(commit, terms["into"], terms["base"], signed)
             if made is None:
-                verdict = self.lab.judge(commit, **terms)
+                verdict = self.judge(self.lab, epic, walk, commit)
                 if verdict.returned:
                     self.add(epic, name, "returned", reason="\n".join(verdict.returned))
                     return
@@ -187,7 +197,9 @@ class Runner:
                 except Moved as e:
                     said = str(e)
                     continue
-            self.add(epic, name, "merged", commit=made)
+            # @spec APPLY-004
+            has = change_of(self.lab, made, epic, name)[0] is not None
+            self.add(epic, name, "merged", commit=made, **({"change": True} if has else {}))
             return
         reasons = [*(reasons or [f"{terms['into']} or your checkout of it could not be moved to the merge"]), *([f"git says: {said}"] if said else [])]
         if walk.state == "checking":
@@ -212,7 +224,7 @@ class Runner:
         """Accept what the owner was shown, and merge it. It is refused when the merge would now be another one."""
         walk = self.walk(epic, name)[1]
         if walk.state == "held" and commit == handed_in(walk):
-            verdict = self.lab.judge(commit, **self.terms(walk)[0])
+            verdict = self.judge(self.lab, epic, walk, commit)
             if not verdict.returned and (verdict.tip, verdict.tree) != (tip, tree):
                 raise Refused("the branch has moved since your page showed this, so the merge would be another one; look at it again")
             if verdict.blocked:
@@ -228,15 +240,14 @@ class Runner:
             commit, merged = handed_in(walk), next((e["commit"] for e in walk.events if e["kind"] == "merged"), None)
             if commit is None:
                 raise Refused(f"{name} has handed in nothing yet")
-            terms = self.terms(walk)[0]
         lab = Lab(self.lab.repo)
         if merged:
             one, other, held = f"{merged}^1", merged, []
         else:
-            verdict = lab.judge(commit, **terms)
+            verdict = self.judge(lab, epic, walk, commit)
             if verdict.tree is None:
                 raise Refused("as the branch is now, this cannot be merged", *verdict.returned)
-            one, other, held = verdict.tip, verdict.tree, verdict.held
+            one, other, held = verdict.tip, verdict.tree, [*(f"it would be returned: {why}" for why in verdict.returned), *verdict.held]
         text, cut, files = lab.diff(one, other)
         return {"commit": commit, "tip": one, "tree": other, "reasons": held, "text": text, "cut": cut, "files": files,
                 "command": f"git -C {shlex.quote(str(lab.repo))} diff {one} {other}"}

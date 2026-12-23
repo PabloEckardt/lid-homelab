@@ -10,6 +10,7 @@ const read = new Set();     // cards of which every part has been on the screen
 const parts = new Map();    // card: which of its parts have been on the screen
 const results = new Map();  // what came of the last try, by the form's key
 const looked = new Map();   // what the owner was shown that held work would do, by walk and hold
+const asked = new Map();    // what else was asked of the desk, by walk and record
 const loaded = new Map();   // changes, by walk, commit and record
 let pressed = 0, owed = false, drawn = 0;  // since when a pointer is down; a drawing waits for it; when the last one was
 let busy = null;            // the key of the form that is being sent
@@ -88,7 +89,7 @@ function form(key, { words, main, fields = [], action, make, blocked = "", done 
     busy = null;
     if (got.ok) for (const f of fields) typed.delete(f[0]);
     results.set(key, got.ok ? { good: true, why: done } : got);
-    if (!got.ok) loaded.clear();  // the branch may have moved; what is shown is asked for anew
+    if (!got.ok) { loaded.clear(); asked.clear(); }  // the branch may have moved; what is shown is asked for anew
     $("said").textContent = got.ok ? done || "Done." : got.why;
     draw();
     if (got.wrong) $(`f-${passwords[0]}`)?.focus();
@@ -124,7 +125,7 @@ function epicCard(epic) {
       epic.walks.length ? el("span", { className: "quiet", textContent: `${merged} of ${V.count(epic.walks.length, "walk")} merged` }) : null,
       last ? el("span", { className: "end" }, time(last.at)) : null),
     epic.waiting.length ? el("ul", { className: "waits" }, epic.waiting.map(w => el("li", {},
-      el("div", { className: "row" }, el("span", { className: `tag ${["failed", "stopped", "damaged", "cannot start"].includes(w.label) ? "bad" : "yours"}`, textContent: V.LABELS[w.label] }),
+      el("div", { className: "row" }, el("span", { className: `tag ${["failed", "stopped", "damaged", "cannot start", "rolled-back", "broken"].includes(w.label) ? "bad" : "yours"}`, textContent: V.LABELS[w.label] }),
         w.walk ? link(w.walk, epic.name, w.walk) : null),
       w.text ? text(w.text) : null))) : null);
 }
@@ -154,14 +155,21 @@ const watcher = new IntersectionObserver(seen => {
   if (news) drawSoon();
 });
 
-/** A card, cut into small parts, by which the page knows that all of it has been on the screen. */
+/** Text that has to be read: cutUp() makes it, in small parts, and done() has the page note when all of them have been on the screen. */
+function toRead(key) {
+  const made = [];
+  return {
+    cutUp: (words, mono) => el("p", { className: `text${mono ? " mono" : ""}` }, V.pieces(words).map(piece => { const e = el("span", { textContent: piece }); made.push(e); return e; })),
+    done: () => made.forEach((e, i) => { e.dataset.card = key; e.dataset.part = i; e.dataset.all = made.length; watcher.observe(e); }),
+  };
+}
+
 function cardText(epic, walk) {
-  const c = walk.card, key = V.cardKey(epic, walk), made = [];
-  const cutUp = (words, mono) => el("p", { className: `text${mono ? " mono" : ""}` }, V.pieces(words).map(piece => { const e = el("span", { textContent: piece }); made.push(e); return e; }));
+  const c = walk.card, { cutUp, done } = toRead(V.cardKey(epic, walk));
   const item = (words, value, mono) => [el("dt", { textContent: words }), el("dd", {}, cutUp(value, mono))];
   const all = el("dl", {}, item("What changes", c.change), item("Why", c.why), item("How to tell that it works", c.validate),
     item("What it may change", c.scope.join("\n"), true), item("Goes into", c.merge_into, true), c.waits_on.length ? item("Waits on", c.waits_on.join(", ")) : null);
-  made.forEach((e, i) => { e.dataset.card = key; e.dataset.part = i; e.dataset.all = made.length; watcher.observe(e); });
+  done();
   return all;
 }
 
@@ -197,13 +205,13 @@ function epicScreen(epic) {
   if (epic.damaged) return [el("h1", { textContent: epic.name }), el("p", { textContent: "This epic cannot be read, so nothing can be done with it here:" }), text(epic.damaged)];
   const walks = V.inOrder(epic.walks), over = epic.over, stuck = V.isBusy(epic) ? "Not while a walk is under way." : "";
   const act = (action, words, done, blocked) => form(`${action}-${epic.name}`, { words, action, make: () => ({ epic: epic.name }), blocked, done });
-  const all = walks.every(w => w.state === "merged");
+  const all = V.isDone(epic);
   return [
     el("div", { className: "row" }, el("h1", { textContent: epic.name }), tag(epic.state)),
     el("section", { className: "card" }, el("dl", {}, el("dt", { textContent: "What you asked for" }), el("dd", {}, text(epic.request)), el("dt", { textContent: "Done when" }), el("dd", {}, text(epic.done)))),
-    all && !over ? el("section", { className: "card yours" }, el("p", { textContent: "Every walk is merged. If it does what you asked for, close the epic." }), act("close", "Close the epic", "Closed.")) : null,
+    all && !over ? el("section", { className: "card yours" }, el("p", { textContent: "Every walk is done. If it does what you asked for, close the epic." }), act("close", "Close the epic", "Closed.")) : null,
     el("h2", { textContent: V.count(walks.length, "walk") + ", in the order they run" }),
-    walks.map(w => el("article", { className: "card" }, el("div", { className: "row" }, el("h3", {}, link(w.name, epic.name, w.name)), tag(w.state), w.quiet ? el("span", { className: "tag yours", textContent: V.LABELS.quiet }) : null),
+    walks.map(w => el("article", { className: "card" }, el("div", { className: "row" }, el("h3", {}, link(w.name, epic.name, w.name)), tag(w.state), w.machine ? el("span", { className: `tag ${V.MACHINE[w.machine][1]}`, textContent: V.MACHINE[w.machine][0] }) : null, w.quiet ? el("span", { className: "tag yours", textContent: V.LABELS.quiet }) : null),
       w.state === "approved" && w.kept ? el("p", { className: "quiet", textContent: `Not started yet: ${w.kept}` }) : null,
       fold(`card-${epic.name}/${w.name}`, "The card", [cardText(epic, w)], V.canApprove(w) && !over))),
     approval(epic, walks),
@@ -258,6 +266,51 @@ function acceptForm(epic, walk, got) {
       make: () => ({ epic: epic.name, walk: walk.name, card: walk.sha256, commit: shown.commit, tip: shown.tip, tree: shown.tree, password: given(`${key}-password`) }) }));
 }
 
+/** What the page asked for beside the record, kept until the record changes. */
+function ask(what, epic, walk, still) {
+  const key = `${what}/${epic.name}/${walk.name}/${still}`;
+  if (!asked.has(key)) {
+    asked.set(key, undefined);
+    fetch(`/api/${what}?epic=${encodeURIComponent(epic.name)}&walk=${encodeURIComponent(walk.name)}`).then(r => r.json()).then(got => {
+      for (const old of asked.keys()) if (old !== key && old.startsWith(`${what}/${epic.name}/${walk.name}/`)) asked.delete(old);
+      asked.set(key, got);
+      drawSoon();
+    }).catch(() => { asked.delete(key); });
+  }
+  return asked.get(key) ?? [...asked].filter(([k, v]) => v && k.startsWith(`${what}/${epic.name}/${walk.name}/`)).map(([, v]) => v).pop();
+}
+
+function output(epic, walk) {
+  // While it is carried out, what the scripts say is asked for every other second.
+  const under = ["applying", "undoing"].includes(walk.machine), got = ask("output", epic, walk, under ? Math.floor(Date.now() / 2000) : S.mark);
+  if (under) { clearTimeout(output.again); output.again = setTimeout(drawSoon, 2000); }
+  if (!got || got.ok === "") return null;
+  return fold(`output-${epic.name}/${walk.name}`, "What its scripts said", [el("p", { className: "text mono output", id: "output", textContent: got.ok ?? got.refused.join("\n") })], under || ["rolled-back", "broken"].includes(walk.machine));
+}
+
+/** What a merged walk does to the machine, and what the owner can do about it. */
+function machine(epic, walk, about) {
+  const key = `${epic.name}/${walk.name}`, got = ask("machine", epic, walk, S.mark), shown = got && got.ok, state = walk.machine;
+  const reason = [...walk.events].reverse().find(e => e.kind !== "noted").reason, out = [el("div", { className: "row" }, el("h2", { textContent: "On the machine" }), el("span", { className: `tag ${V.MACHINE[state][1]}`, textContent: V.MACHINE[state][0] }))];
+  if (reason) out.push(el("section", { className: "card yours" }, text(reason), state === "broken" ? el("p", { textContent: "The machine is in a state that nobody planned. Look at what the scripts said, and put it right by hand." }) : null));
+  if (got && !shown) return [...out, el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
+  if (!shown) return [...out, el("p", { className: "quiet", textContent: "Reading the change…" })];
+  const { cutUp, done } = toRead(shown.package), block = (words, value) => [el("h3", { textContent: words }), el("div", { className: "script" }, cutUp(value, true))];
+  const open = ["to-apply", "rolled-back", "undone", "set-aside"].includes(state);
+  const all = [el("p", { textContent: "These scripts run as root, on this machine." }), ...block("What it touches", shown.touches.join("\n") || "It lists nothing that it touches, so nothing is saved first."),
+    ...block("do", shown.do), ...block("check: is the result healthy?", shown.check), ...block("undo", shown.undo), ...shown.files.flatMap(f => block(`It uses ${f.path}${f.program ? ", a program" : ""}`, f.text || "(empty)"))];
+  done();
+  out.push(fold(`package-${key}`, "The change", all, open), output(epic, walk));
+  const aside = ["to-apply", "rolled-back", "broken"].includes(state) ? form(`aside-${key}`, { words: state === "broken" ? "I have dealt with it" : "Set it aside", action: "set-aside", make: () => about, done: "Set aside." }) : null;
+  if (open) out.push(el("section", { className: "card yours", id: "apply" }, el("h2", { textContent: "Your decision" }), form(`apply-${key}`, { words: "Apply it to the machine", main: true, fields: [pass(`apply-${key}`)], action: "apply",
+    blocked: V.applyProblem(shown, read), make: () => ({ epic: epic.name, walk: walk.name, package: shown.package, password: given(`apply-${key}-password`) }), done: "It is being applied." }), aside));
+  else if (state === "applied") out.push(fold(`undo-${key}`, "Undo it", [
+    shown.changed.length ? el("div", { className: "card yours" }, el("p", { textContent: "These are not as the change left them. To undo it puts back what was there before, and takes out whatever changed them since:" }), el("p", { className: "text mono", textContent: shown.changed.join("\n") })) : null,
+    form(`undo-${key}`, { words: "Undo it on the machine", fields: [pass(`undo-${key}`)], action: "undo", blocked: shown.problem || "", make: () => ({ epic: epic.name, walk: walk.name, changed: shown.changed, password: given(`undo-${key}-password`) }), done: "It is being undone." })].filter(Boolean)));
+  else if (aside) out.push(aside);
+  return out;
+}
+
 function walkScreen(epic, walk) {
   const key = `${epic.name}/${walk.name}`, got = walk.commit ? lookAt(epic, walk) : null, about = { epic: epic.name, walk: walk.name, seen: walk.events.length };
   const last = [...walk.events].reverse().find(e => e.kind !== "noted"), command = `lid-homelab attach ${epic.name} ${walk.name}`;
@@ -273,10 +326,13 @@ function walkScreen(epic, walk) {
   if (["failed", "stopped"].includes(walk.state) && !epic.over) now.push(el("section", { className: "card yours" }, last.reason ? text(last.reason) : null, el("p", {}, "To let it start again, approve it anew on ", link("its epic", epic.name), ".")));
   return [
     el("div", { className: "row" }, el("h1", { textContent: walk.name }), tag(walk.state)), ...now,
+    walk.machine ? el("section", {}, machine(epic, walk, about)) : null,
     V.hasSession(walk) ? el("section", { className: "card" }, el("p", { textContent: "To look at its session, and type in it, run this on the lab machine. All it shows comes from the agents' account, so never type a password there." }),
       el("div", { className: "command" }, el("code", { textContent: command }), el("button", { type: "button", id: `copy-${key}`, textContent: "Copy", onclick: async e => { const b = e.target; await navigator.clipboard.writeText(command); b.textContent = "Copied"; $("said").textContent = "Copied"; } }))) : null,
     fold(`card-${key}`, "The card", [cardText(epic, walk)], true),
-    walk.commit ? el("section", {}, el("h2", { textContent: walk.state === "merged" ? "What it changed" : "What it changes" }), ...changes(epic, walk, got)) : null,
+    // Once a change waits for the owner, what was merged is the past, and is not to stand between them and it.
+    walk.commit && walk.machine ? fold(`changed-${key}`, "What it changed in the repo", changes(epic, walk, got).filter(Boolean))
+    : walk.commit ? el("section", {}, el("h2", { textContent: walk.state === "merged" ? "What it changed" : "What it changes" }), ...changes(epic, walk, got)) : null,
     decide,
     el("h2", { textContent: "What has happened" }), events(walk.events, null),
     note(epic, walk),

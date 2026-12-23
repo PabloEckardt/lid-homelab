@@ -86,7 +86,8 @@ git is always asked to end before it is made to, since a git that is killed leav
 **Returned**, because the session can put it right:
 
 - it has no commit that the branch does not have already, does not descend from where the walk started, or has more than 1,000 commits;
-- a file outside the card's scope is changed;
+- a file outside the card's scope is changed; the walk's own folder `changes/<epic>/<walk>/` is always in it;
+- it ships a change for the machine that is not sound (Apply);
 - it does not merge into the branch as the branch is now. The session is told to `refresh` and merge what that brings.
 
 **Held**, because the owner should look:

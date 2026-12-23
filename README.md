@@ -4,7 +4,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. Still to come are the step that applies merged work to the machine, the risk check, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Still to come are the risk check, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
 
 ## Installing it
 
@@ -33,6 +33,18 @@ It asks what the lab is for, what runs in it, which data must survive and what a
 `lid-homelab page`, run on the lab machine, prints an ssh command to run on the computer you sit at, and the address to open there. The page opens no port on the lab machine and answers only your own login account. The first thing it asks for is a password, which approves work and is stored nowhere.
 
 An agent posts a request as an *epic*, made of *walks* of one change each. Nothing starts until you approve it. A walk that has a question, whose work you should look at, or that failed, stands at the top of the page. `lid-homelab attach <epic> <walk>` shows its session.
+
+## Changing the machine
+
+A walk that has to install or configure something ships three scripts, `do`, `check` and `undo`, with a list of the files they touch. After the merge the page shows you all of it. Your password signs it, and a small program that runs as root carries out what you signed and nothing else:
+
+1. It saves every file on the list.
+2. It runs `do`, then `check`.
+3. When either fails, or the power goes in between, it runs `undo` and puts the saved files back.
+
+You can undo a change later in the same way. Taking lid-homelab off leaves everything you have applied as it is. The [design](docs/intent/apply/apply-design.md) has the details.
+
+If you lose your password and set a new one, run `sudo lid-homelab trust` once, so that the program accepts what the new one signs.
 
 ## Working on it
 

@@ -2,12 +2,16 @@
 import argparse
 import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from lid_homelab import cli, hands
+from lid_homelab.apply import change_of
+from lid_homelab.merge import Lab
 from lid_homelab.record import CARD_KEYS, POST_KEYS, post_problems
+from tests import test_merge
 
 PLUGIN = Path(__file__).resolve().parent.parent / "plugin"
 SKILLS = {path.parent.name: path.read_text(encoding="utf-8") for path in PLUGIN.glob("skills/*/SKILL.md")}
@@ -30,7 +34,7 @@ def commands():
 class Skills(unittest.TestCase):
     # @spec WORK-SKILLS-002
     def test_form(self):
-        self.assertEqual(set(SKILLS), {"post", "walk"})
+        self.assertEqual(set(SKILLS), {"change", "post", "walk"})
         for name, text in SKILLS.items():
             head = re.match(r"---\nname: (.*)\ndescription: (.*)\n---\n", text)
             self.assertEqual(head[1], name)
@@ -72,3 +76,16 @@ class Skills(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Example(test_merge.Base):
+    # @spec APPLY-064
+    def test_the_change_in_the_skill_is_sound(self):
+        text = SKILLS["change"]
+        parts = {name: re.search(rf"`{re.escape(name)}`[^`]*:\n\n```\w+\n(.*?)```", text, re.S)[1] for name in ("change.toml", "do", "check", "undo")}
+        self.commit(self.work, {**{f"changes/films/serve/{name}": part for name, part in parts.items()}, "services/films/films.service": "[Service]\n"})
+        change, problems = change_of(Lab(self.work), "HEAD", "films", "serve")
+        self.assertEqual(problems, [])
+        self.assertEqual((change["touches"], list(change["files"])), (["/etc/systemd/system/films.service"], ["services/films/films.service"]))
+        for name in ("do", "check", "undo"):
+            self.assertEqual(subprocess.run(["bash", "-n"], input=parts[name], text=True, capture_output=True).stderr, "")

@@ -62,7 +62,7 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `handed-in` | walk | `commit` | `running` | `checking` |
 | `returned` | walk | `reason` | `checking`, `held` | `running` |
 | `held` | walk | `reasons`, a list | `checking` | `held` |
-| `merged` | walk | `commit` | `checking`, `held` | `merged` |
+| `merged` | walk | `commit`; `change`, true when the walk ships one for the machine | `checking`, `held` | `merged` |
 | `failed` | walk | `reason` | `approved`, `running`, `waiting`, `checking` | `failed` |
 | `stopped` | walk | | `approved`, `running`, `waiting`, `checking`, `held` | `stopped` |
 | `noted` | epic or walk | `text` | always | no change |
@@ -70,7 +70,9 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `trashed` | epic | | as `closed` | |
 | `restored` | epic | | `trashed` | |
 
-An event that is not allowed in the state the epic is in is refused and not written. Once an epic is closed or trashed only `noted` is accepted, and `restored` for a trashed one. A question, an answer, a reason and a note are text as in a post.
+What becomes of a merged walk's change on the machine has events of its own, which leave the walk `merged`: `docs/intent/apply/apply-design.md` § What the record says.
+
+An event that is not allowed in the state the epic is in is refused and not written. Once an epic is closed or trashed only `noted` is accepted, `restored` for a trashed one, and the events of a change for a closed one. A question, an answer, a reason and a note are text as in a post.
 
 ## States
 
@@ -81,7 +83,7 @@ An **epic** has the first of these that fits:
 | State | When |
 |---|---|
 | `trashed`, `closed` | Its last such event says so |
-| `needs-owner` | A walk is `posted`, `waiting`, `held`, `failed` or `stopped`, or every walk is `merged` and the owner has yet to close it |
+| `needs-owner` | A walk is `posted`, `waiting`, `held`, `failed` or `stopped`, or its change waits for the owner (Apply), or every walk is `merged`, none has a change under way and the owner has yet to close it |
 | `working` | Otherwise |
 
 ## Storage

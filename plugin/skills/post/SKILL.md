@@ -40,7 +40,7 @@ A JSON object, every key required and no other accepted:
 - `done` is what the owner will see when the whole epic works.
 - `change` is one change that can be checked by itself. If you need "and also", it is two walks.
 - `why` is what goes wrong without it.
-- `validate` is what somebody can run or look at. Agents have no rights on the machine, so do not write what only root can run.
+- `validate` is what somebody can run or look at. Agents have no rights on the machine. What only root can do goes in the walk's change, whose own check the owner sees.
 - `scope` lists every path the change must touch, its design documents, specs and tests included; `/**` at the end covers all below a folder. Work outside it is returned, and so is a guess that is too narrow. A scope wider than the change gives the owner more to worry about.
 - `waits_on` names walks of this epic that must be merged first. Walks whose scopes overlap run one after the other in any case.
 - `merge_into` is the branch the work goes into, nearly always the lab repo's main one. It has to exist.
