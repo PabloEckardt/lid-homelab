@@ -269,15 +269,21 @@ class Group:
             return False
         return True
 
+    def folders(self):
+        """The group and those that the script has made in it, the inner ones last."""
+        return [Path(at) for at, _, _ in os.walk(self.folder)]
+
     def signal(self, what):
         with contextlib.suppress(ProcessLookupError):
             os.killpg(self.leader.pid, what)
         if self.folder and what == signal.SIGKILL:
             (self.folder / "cgroup.kill").write_text("1")
         elif self.folder:
-            for pid in (self.folder / "cgroup.procs").read_text().split():
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(int(pid), what)
+            for folder in self.folders():
+                with contextlib.suppress(OSError):  # it is gone, or the process is
+                    for pid in (folder / "cgroup.procs").read_text().split():
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(int(pid), what)
 
     def end(self):
         """End what is left, and give it a moment to end by itself first."""
@@ -292,8 +298,9 @@ class Group:
                 time.sleep(0.02)
         left = self.alive()
         if self.folder:
-            with contextlib.suppress(OSError):
-                self.folder.rmdir()
+            for folder in reversed(self.folders()):
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
         if left:
             raise NotDone("something that the script started cannot be ended")
 

@@ -450,7 +450,7 @@ POST = {"name": "photos", "request": "Back up my photos.", "done": "A copy exist
 CHANGE = {
     "hello.service": "[Unit]\nDescription=Hello\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
     "change.toml": 'touches = ["/etc/systemd/system/hello.service", "/etc/lh-old"]\nuses = ["services/hello.service"]\n',
-    "do": "setsid sh -c 'trap \"\" TERM; sleep 987' &\necho after > /etc/lh-old\nsleep 3\ninstall -m 644 services/hello.service /etc/systemd/system/hello.service\nsystemctl daemon-reload\nsystemctl enable --now hello\n",
+    "do": "setsid sh -c 'trap \"\" TERM; sleep 987' &\ng=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/sub; mkdir $g; setsid sh -c \"echo \\$\\$ > $g/cgroup.procs; exec sleep 988\" &\necho after > /etc/lh-old\nsleep 3\ninstall -m 644 services/hello.service /etc/systemd/system/hello.service\nsystemctl daemon-reload\nsystemctl enable --now hello\n",
     "check": "systemctl is-active hello\n",
     "undo": "systemctl disable --now hello || true\nput-back\ngrep before /etc/lh-old\nsystemctl daemon-reload\n"}
 APPROVE = """
@@ -656,7 +656,8 @@ class Services(OnAMachine):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("the change of photos/one is being carried out", r.stderr)
         self.on_the_machine("applied")
-        self.assertEqual(sh("pgrep", "-x", "sleep", "-a").stdout.count("987"), 0)  # @spec APPLY-042
+        self.assertEqual(sh("pgrep", "-x", "sleep", "-a").stdout.count(" 98"), 0)  # @spec APPLY-042
+        self.assertEqual(sh("sh", "-c", "find /sys/fs/cgroup -name 'script-*'").stdout, "")
         self.assertEqual(self.ok(sh("systemctl", "show", "-p", "Delegate", "--value", "lid-homelab-root")).strip(), "yes")
         self.assertEqual((sh("systemctl", "is-active", "hello").stdout, mode("/etc/systemd/system/hello.service"), old.read_text()), ("active\n", ("0o644", "root"), "after\n"))
         self.assertIn("ok", self.page("/api/undo", {**about, "changed": [], "password": "a good password"}))
