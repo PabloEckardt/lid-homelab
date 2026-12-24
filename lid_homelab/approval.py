@@ -264,14 +264,18 @@ class Approval:
         epic = self.record.epic(name)
         if epic is None or epic.damaged or walk not in epic.walks or epic.walks[walk].state != "held":
             return set()
-        commit = handed_in(epic.walks[walk])
+        return self.answers(name, epic.walks[walk])
+
+    def answers(self, name, walk):
+        """The same for the last hold of a walk, whatever became of it since."""
+        commit = handed_in(walk)
         try:
             numbers = [n[:-5] for n in os.listdir(self.record.path(name) / "approvals") if re.fullmatch(r"[0-9a-f]{32}\.json", n)]
         except FileNotFoundError:
             return set()
-        found = [self.statement(name, n, "accept").get(walk) for n in numbers]
+        found = [self.statement(name, n, "accept").get(walk.name) for n in numbers]
         return {(f["tip"], f["tree"]) for f in found if isinstance(f, dict) and set(f) == {"card", "commit", "tip", "tree", "held"}
-                and commit and (f["card"], f["commit"], f["held"]) == (card_hash(epic.walks[walk].card), commit, hold_of(epic.walks[walk]))}
+                and commit and (f["card"], f["commit"], f["held"]) == (card_hash(walk.card), commit, hold_of(walk))}
 
 
 def hold_of(walk):

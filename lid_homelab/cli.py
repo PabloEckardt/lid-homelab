@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import config, desk, hands, install, interview, page, reader, root, wire
+from . import config, desk, hands, install, interview, page, reader, root, why, wire
 from .record import Refused
 
 
@@ -110,6 +110,9 @@ def main(argv=None):
     look.add_argument("epic")
     look.add_argument("walk")
     look.set_defaults(run=work_command(lambda cfg, args: hands.attach(cfg, args.epic, args.walk)))
+    trail = commands.add_parser("why", help="why something is here: a path, a service, a port, a file of the lab repo, or an epic")
+    trail.add_argument("thing")
+    trail.set_defaults(run=work_command(lambda cfg, args: why.main(cfg, args.thing)))
     commands.add_parser("page", help="how to reach the page from your computer").set_defaults(run=work_command(lambda cfg, args: page.how_to_reach(cfg)))
     commands.add_parser("trust", help="let the root helper know the password you set on the page; needs root").set_defaults(run=work_command(lambda cfg, args: root.trust(cfg)))
     back = commands.add_parser("put-back", help="what an undo script calls to have its files put back")

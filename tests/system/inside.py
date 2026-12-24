@@ -738,6 +738,16 @@ class Services(OnAMachine):
         self.assertEqual((self.unit_of("hello", "LoadState"), old.read_text()), ("not-found", "before\n"))
         self.assertIn("ok", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"}))
         self.on_the_machine("applied")
+        # @spec WHY-001, WHY-011
+        for thing in ("hello", "/etc/systemd/system/hello.service"):
+            said = self.ok(as_account("alex", PROGRAM, "why", thing))
+            for part in ("Changes that touch", "photos/one", "Its change touches", "/etc/systemd/system/hello.service", "By you on", "The change is applied."):
+                self.assertIn(part, said)
+            self.assertNotIn("could not be checked", said)
+        self.assertIn("Nothing in the record", self.ok(as_account("alex", PROGRAM, "why", "/usr/bin/env")))
+        for r in (as_account("lidagent", PROGRAM, "why", "hello"), sh(PROGRAM, "why", "hello")):
+            self.assertEqual((r.returncode, r.stdout), (1, ""))
+            self.assertIn("run this as alex and without sudo", r.stderr)
 
     def unit_of(self, name, key):
         return sh("systemctl", "show", "-p", key, "--value", name).stdout.strip()

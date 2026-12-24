@@ -4,7 +4,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Fixed rules and a model judge the risk of each walk, and what has any waits for you. Still to come are measuring how good that judgement is, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Fixed rules and a model judge the risk of each walk, and what has any waits for you. A command tells you why something is there. Still to come is measuring how good the judgement of risk is, and a test of the whole by somebody who did not write it. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
 
 ## Installing it
 
@@ -51,6 +51,16 @@ A walk that has to install or configure something ships three scripts, `do`, `ch
 You can undo a change later in the same way. Taking lid-homelab off leaves everything you have applied as it is. The [design](docs/intent/apply/apply-design.md) has the details.
 
 Once you have set your password on the page, run `sudo lid-homelab trust` on the machine. It asks for that password, and from then on the program accepts what it signs. After setting a new password because the old one is lost, run it again.
+
+## Why is this here?
+
+```sh
+lid-homelab why jellyfin                      # a service or a program
+lid-homelab why 8096                          # a port
+lid-homelab why /etc/systemd/system/x.service # a file on the machine, or one in your lab repo
+```
+
+It prints the way back from the thing to what you asked for: the request, what you answered on the way, what the risk check said, when you approved it, and what became of it on the machine. It says when a change only names the thing, which is a hint and no proof, and when nothing in the record is about it. Run it as yourself; it reads and changes nothing.
 
 ## Working on it
 

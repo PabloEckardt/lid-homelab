@@ -97,7 +97,7 @@ graph TD
 | Onboarding | `docs/intent/onboarding/`: the first-run interview, which asks the owner about their lab, and the lab repo it writes. Owns `ONBOARD`. | Built |
 | Apply | `docs/intent/apply/`: the change that a walk ships for the machine, reading and signing it on the page, and the root helper that carries it out and takes it back. Owns `APPLY`. | Built |
 | Risk | `docs/intent/risk/`: the rules, the model's reading, the verdicts on a card, on work and on a change, and how good they are on labelled cases. Owns `RISK`. What a good score opens is still to be designed. | Built |
-| Why | The trail from a service or file back to the request behind it | To design |
+| Why | `docs/intent/why/`: the command that tells the trail from a service, a file or a port back to the request behind it. Owns `WHY`. | Built |
 
 They are built in that order.
 
@@ -148,7 +148,7 @@ The first release supports one agent tool on one Linux VM. Each agent tool diffe
 
 ### Design follows building order
 
-A node is designed when it is about to be built, and the tree above names the rest. Designing all eight first would fix decisions about later parts before the earlier ones had tested them.
+A node is designed when it is about to be built, and the tree above names the rest. Designing all of them first would fix decisions about later parts before the earlier ones had tested them.
 
 ## Success Metrics
 
