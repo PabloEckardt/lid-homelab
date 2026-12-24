@@ -89,7 +89,7 @@ def view(desk, name):
     for epic in desk.record.epics():
         walks = [{"name": w.name, "state": w.state, "card": w.card, "sha256": card_hash(w.card), "events": w.events, "commit": handed_in(w), "machine": w.machine,
                   "kept": kept.get((epic.name, w.name)), "quiet": w.state == "running" and (epic.name, w.name) in runner.quiet,
-                  "risk": {"card": runner.risk.on_card(epic.name, w), "change": w.verdict("change"), "waits": runner.risk.problem(epic.name, w.name)}} for w in epic.walks.values()]
+                  "risk": {"card": runner.risk.now(epic.name, w, "card"), "change": runner.risk.now(epic.name, w, "change"), "waits": runner.risk.problem(epic.name, w.name)}} for w in epic.walks.values()]
         epics.append({"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "walks": walks,
                       "request": epic.post and epic.post["request"], "done": epic.post and epic.post["done"], "events": epic.events,
                       "waiting": waiting(epic, runner.blocked, runner.quiet)})

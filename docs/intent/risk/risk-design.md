@@ -38,6 +38,7 @@ A rule belongs to one of these reasons. Any one that is found makes the verdict 
 | opens something to other machines | listening on every address, a container's port that is published on more than the loopback address, tunnels, web servers in front of others |
 | touches backups | backup programs, and folders and timers named so |
 | touches firmware, the kernel or power | firmware, boot loader, kernel, modules, `sysctl`, restarting or switching off |
+| hands out root's rights | a container that is privileged or gets the socket of the container manager |
 | can cost money | the command lines of cloud providers |
 | changes what decides about agents | this package, its config and accounts, Claude Code's settings for the machine |
 | runs what cannot be read here | `eval`, a download that goes into a shell, text that is decoded first |
@@ -46,7 +47,7 @@ A rule belongs to one of these reasons. Any one that is found makes the verdict 
 
 The work is `manual` as well when it changes a file that is not text, or when it is too large to be shown whole: what nobody can read is not low in risk.
 
-The rules look at lines and do not run or parse a script. A command put together from pieces gets past them, and a harmless line can look like a dangerous one. The first is what the model is for, and the second costs the owner a look.
+The rules look at lines and do not run or parse a script. A command put together from pieces gets past them, and a harmless line can look like a dangerous one. The first is what the model is for, and the second costs the owner a look. They look for three seconds at most, since an agent could write lines that take long, and what is left then is for the owner.
 
 ## The reading
 
@@ -75,8 +76,9 @@ The reader hands back what the model answered. The desk checks the form, and tak
 
 | What | Then |
 |---|---|
-| The reader cannot ask: no login, no network, a usage limit | It says why. The page shows it with the walk. It is tried again after 10 seconds, then 40, then 160, then every five minutes |
-| The model was asked three times, and gave no answer in the form or none in time | The verdict is `manual`, with that as its reason |
+| Claude Code fails for a reason that may pass: no login, no network, a usage limit, a wrong name of the model | It says why. The page shows it with the walk. It is tried again after 10 seconds, then 40, then 160, then every five minutes |
+| The model was asked three times, and gave no answer in the form or none in time, or Claude Code refused the text as too long or against its usage policy | The verdict is `manual`, with that as its reason |
+| The lab repo is not there, such as on a disk that is not mounted | Nothing is read, since nobody knows the owner's rules, and no verdict is shown |
 | Work that has waited 10 minutes for a reading | It is held for the owner, with the reason |
 
 A card or a change without a verdict counts as `manual` on the page, which says that it has not been read yet.
@@ -122,7 +124,8 @@ It is written once for the same content. The walk's session is told its card's v
 ### Deferred
 1. **What a good score opens**: changes that are applied without the owner, and signed policies. Both need the root helper to tell for itself that the check in use is one that was good enough.
 2. **A tested undo.** The high-level design calls a walk without one `manual`. Nothing tries an undo before the owner sees it yet, so that reason would stand on every change and tell nothing. It has to be in force before any change is applied without the owner. A rehearsal in a container is the likely way.
-3. Rules of the owner's own that a program checks, beside those in `AGENTS.md` that the model reads.
+3. Asking for a card or a change to be read again, once the model has failed three times on it. The verdict is then `manual`, and the owner can decide otherwise without it.
+4. Rules of the owner's own that a program checks, beside those in `AGENTS.md` that the model reads.
 
 ## Relies on
 

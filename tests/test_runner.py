@@ -64,7 +64,7 @@ class Base(test_merge.Base):
         self.runner.approval.approve(PASSWORD, epic, {w: {"card": card_hash(cards[w]), "mode": m, "verdict": self.verdict_on(epic, w)} for w, m in modes.items()})
 
     def verdict_on(self, epic, walk):
-        return (self.record.epic(epic).walks[walk].verdict("card") or {"verdict": "none"})["verdict"]
+        return (self.runner.risk.now(epic, self.record.epic(epic).walks[walk], "card") or {"verdict": "none"})["verdict"]
 
     def started(self, walk="one", epic="photos"):
         self.runner.started(epic, walk, "session-1", self.base)

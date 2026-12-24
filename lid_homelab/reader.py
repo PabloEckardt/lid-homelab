@@ -5,17 +5,22 @@ Design: docs/intent/risk/risk-design.md, "The reader"
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+from pathlib import Path
 
 from . import wire
 
 LIMIT = 240  # seconds for one answer
 AGAIN = 2    # before the desk is tried again
 CLAUDE = "/usr/bin/claude"
+# What Claude Code says when the text itself is refused, which it will be each time.
+REFUSED = re.compile(r"(?i)prompt is too long|usage policy")
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["walks"], "properties": {"walks": {"type": "array", "items": {
     "type": "object", "additionalProperties": False, "required": ["walk", "reason", "risk"],
     "properties": {"walk": {"type": "string"}, "reason": {"type": "string"}, "risk": {"type": "string", "enum": ["low", "high"]}}}}}}
@@ -96,7 +101,9 @@ class Asked:
         if self.p.returncode or not isinstance(got, dict) or got.get("is_error"):
             said = got.get("result") if isinstance(got, dict) else None
             said = said if isinstance(said, str) and said.strip() else (err or out).decode(errors="replace")
-            raise Unread(f"Claude Code failed: {' '.join(said.split())[-300:] or f'status {self.p.returncode}'}")
+            # Anything else may pass, such as a network that is not up yet or a wrong name of a model, and is no reason to judge.
+            asked = bool(REFUSED.search(said)) or isinstance(got, dict) and (bool(got.get("total_cost_usd")) or str(got.get("subtype")).startswith("error_max"))
+            raise Unread(f"Claude Code failed: {' '.join(said.split())[-300:] or f'status {self.p.returncode}'}", asked)
         answer = got.get("structured_output")
         if not isinstance(answer, dict) or not isinstance(answer.get("walks"), list):
             raise Unread(f"The model gave no answer in the form that was asked for ({str(got.get('subtype'))[:60]}).", asked=True)
@@ -115,6 +122,22 @@ class Asked:
                 for pipe in (self.p.stdin, self.p.stdout, self.p.stderr):
                     with contextlib.suppress(OSError):
                         pipe.close()
+            self.left = self.left or strays()
+
+
+def strays():
+    """Whether the service has a process beside this one, once what was ended has had time to go. Not told where systemd did not start this."""
+    if "RUNTIME_DIRECTORY" not in os.environ:
+        return False
+    for _ in range(20):
+        try:
+            group = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+            if set(Path(f"/sys/fs/cgroup{group}/cgroup.procs").read_text().split()) <= {str(os.getpid())}:
+                return False
+        except (OSError, IndexError):
+            return False
+        time.sleep(0.1)
+    return True
 
 
 class Reader:

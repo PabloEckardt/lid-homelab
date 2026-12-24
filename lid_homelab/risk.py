@@ -47,6 +47,8 @@ class Risk:
         self.wanted = {}    # id: Reading
         self.packages = {}  # merge commit: its package, or None when it cannot be read
         self.owners = {}    # commit: the owner's rules there
+        self.current = {}   # (epic, walk, about): what is judged there now, under the owner's present rules
+        self.began = {}     # (epic, walk, how often it was handed in): since when its work has waited
         self.news = False   # whether something was judged that the page has not been told of
 
     # @spec RISK-009
@@ -55,9 +57,10 @@ class Risk:
         self.news = True
 
     # @spec RISK-029
-    def on_card(self, epic, walk):
-        """The verdict on a walk's card, or None: also while it is read anew, because the owner's rules are others now."""
-        return None if self.problem(epic, walk.name) is not None else walk.verdict("card")
+    def now(self, epic, walk, about):
+        """The verdict on a walk's card or its change as they are now and under the owner's present rules, or None."""
+        of = self.current.get((epic, walk.name, about))
+        return walk.verdict(about, of) if of else None
 
     def problem(self, epic, walk):
         """Why a reading about this walk has not come yet: a reason, "" when it is only on its way, or None when none is wanted."""
@@ -68,14 +71,19 @@ class Risk:
 
     @staticmethod
     def rules_at(lab, commit):
-        """The owner's own rules for agents, or "" where the lab repo has none yet."""
-        code, out = lab.git("cat-file", "blob", f"{commit}:AGENTS.md", ok=(0, 1, 128), most=MOST_TEXT + 1)
-        return out.decode(errors="replace") if code == 0 or len(out) > MOST_TEXT else ""
+        """The owner's own rules for agents, or "" where the lab repo has none yet. NotTaken when they are there and cannot be read."""
+        _, out = lab.git("cat-file", "--batch", "--follow-symlinks", data=f"{commit}:AGENTS.md\n".encode(), most=MOST_TEXT + 200)
+        head, _, text = out.partition(b"\n")
+        if found := re.fullmatch(rb"[0-9a-f]+ blob (\d+)", head):
+            return text[:int(found[1])].decode(errors="replace")
+        if head.endswith(b" missing") and not lab.git("ls-tree", commit, "--", "AGENTS.md")[1]:
+            return ""
+        raise NotTaken("AGENTS.md, which holds the owner's rules, cannot be read")
 
     def rules_now(self):
         """What gives the owner's rules on a branch. An agent can name any number of branches, so git is asked once for all that there are."""
-        code, out = self.lab.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", ok=(0, 1, 128))
-        tips = {name.removeprefix("refs/heads/"): commit for commit, name in (line.split(" ", 1) for line in out.decode(errors="replace").splitlines())} if code == 0 else {}
+        out = self.lab.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")[1]
+        tips = {name.removeprefix("refs/heads/"): commit for commit, name in (line.split(" ", 1) for line in out.decode(errors="replace").splitlines())}
         self.owners = {commit: text for commit, text in self.owners.items() if commit in tips.values()}
 
         def on(branch):
@@ -98,6 +106,9 @@ class Risk:
     def sweep(self):
         """See to it that every card that can be approved and every change that can be applied has a verdict, or that it is wanted."""
         still = set()
+        if not self.lab.is_there():  # such as on a disk that is not mounted yet: nobody knows the owner's rules then  @spec RISK-029
+            self.wanted, self.current = {}, {}
+            return
         try:
             rules_on, epics = self.rules_now(), self.record.epics()
         except (NotTaken, OSError) as e:
@@ -118,6 +129,8 @@ class Risk:
                 still |= {r.id for r in self.wanted.values() if r.epic == epic.name}
                 print(f"the risk of {epic.name} cannot be judged now: {e}", file=sys.stderr)
         self.wanted = {i: r for i, r in self.wanted.items() if i in still}
+        checking = {(e.name, w.name) for e in epics for w in e.walks.values() if w.state == "checking"}
+        self.began = {key: since for key, since in self.began.items() if key[:2] in checking}
 
     def cards(self, epic, rules_on):
         asked = {}
@@ -126,6 +139,7 @@ class Risk:
                 continue
             into = walk.card["merge_into"]
             of = digest(epic.post["request"], epic.post["done"], card_hash(walk.card), rules_on(into))
+            self.current[epic.name, walk.name, "card"] = of
             if walk.verdict("card", of):
                 continue
             if found := rules.of_card(walk.card, self.own):
@@ -145,6 +159,7 @@ class Risk:
         if package is None:
             return set()
         of = digest(package, owners)
+        self.current[epic.name, walk.name, "change"] = of
         if walk.verdict("change", of):
             return set()
         change = json.loads(package)
@@ -163,7 +178,10 @@ class Risk:
 
     def standing(self, lab, walk, diff, cut):
         """What is known against this work now, for the owner to see. Asks for nothing, and is done without the desk's lock."""
-        known = walk.verdict("work", self.subject(lab, walk, diff)[0])
+        try:
+            known = walk.verdict("work", self.subject(lab, walk, diff)[0])
+        except NotTaken as e:  # the owner can see the work all the same
+            return [*self.found_in_work(diff, cut), f"Its risk cannot be told: {e}."]
         return self.found_in_work(diff, cut) or (known["reasons"] if known and known["verdict"] == "manual" else [])
 
     # @spec RISK-003, RISK-012, RISK-015
@@ -184,9 +202,9 @@ class Risk:
         if not before and held:
             return []
         if not before:
-            # The branch may have moved, and this then is another reading. The session has waited since the first.
-            earlier = [r.since for r in self.wanted.values() if r.about == "work" and r.epic == epic.name and walk.name in r.names]
-            reading = self.want("work", epic, {walk.name: of}, owners, [("the diff", diff)], min(earlier, default=None))
+            # The branch may have moved, and this then is another reading. The session has waited since it handed the work in.
+            since = self.began.setdefault((epic.name, walk.name, sum(e["kind"] == "handed-in" for e in walk.events)), self.clock())
+            reading = self.want("work", epic, {walk.name: of}, owners, [("the diff", diff)], since)
             if reading and self.clock() - reading.since < LATE:
                 return None
             if reading:

@@ -2,6 +2,7 @@
 import contextlib
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -150,6 +151,21 @@ class Cards(Base):
             self.assertIsNone(self.runner.take("photos", "one", f)["risk"])
 
     # @spec RISK-029
+    def test_rules_that_change_back(self):
+        self.commit(self.repo, {"AGENTS.md": "A.\n"})
+        self.post()
+        self.answer("high")
+        self.commit(self.repo, {"AGENTS.md": "B.\n"})
+        self.answer("low")
+        self.commit(self.repo, {"AGENTS.md": "A.\n"})
+        self.assertIsNone(self.judge.offer())
+        self.assertEqual(self.verdict_on("photos", "one"), "manual")
+        self.approve("photos", one="auto")
+        self.assertEqual(self.last()["verdict"], "manual")
+        with open(self.top / "out", "w+b") as f:
+            self.assertEqual(self.runner.take("photos", "one", f)["risk"]["verdict"], "manual")
+
+    # @spec RISK-029
     def test_a_rule_of_a_moment_ago(self):
         self.post()
         self.answer()
@@ -179,6 +195,38 @@ class Cards(Base):
         with mock.patch.object(self.runner.lab, "git", wraps=self.runner.lab.git) as git:
             self.judge.sweep()
         self.assertEqual([c.args[0] for c in git.call_args_list], ["for-each-ref"])
+
+    # @spec RISK-020
+    def test_rules_that_cannot_be_read_for_once(self):
+        """They are not taken for none, and are there again afterwards."""
+        self.commit(self.repo, {"AGENTS.md": "No films.\n"})
+        blob = self.git(self.repo, "rev-parse", "main:AGENTS.md")
+        path = self.repo / ".git/objects" / blob[:2] / blob[2:]
+        path.rename(self.top / "away")
+        with contextlib.redirect_stderr(None):
+            self.post()
+            self.assertIsNone(self.judge.offer())
+        (self.top / "away").rename(path)
+        self.assertIn("No films.", self.judge.offer()["text"])
+        self.git(self.repo, "rm", "-q", "AGENTS.md")
+        self.commit(self.repo, {"CLAUDE.md": "No songs.\n", "AGENTS.md": ("link", "CLAUDE.md")})
+        self.assertIn("No songs.", self.judge.offer()["text"])
+
+    # @spec RISK-029
+    def test_a_repo_that_is_not_there(self):
+        """Nothing is read without the owner's rules, and no verdict from before is shown."""
+        self.commit(self.repo, {"AGENTS.md": "No films.\n"})
+        self.post()
+        self.answer()
+        self.post(name="mail")
+        self.repo.rename(self.top / "away")
+        self.assertIsNone(self.judge.offer())
+        self.assertEqual(self.verdict_on("photos", "one"), "none")
+        self.restart()
+        self.assertIsNone(self.judge.offer())
+        (self.top / "away").rename(self.repo)
+        self.assertIn("No films.", self.judge.offer()["text"])
+        self.assertEqual(self.verdict_on("photos", "one"), "auto")
 
     # @spec RISK-026
     def test_nobody_waits_for_a_trashed_epic(self):
@@ -338,6 +386,21 @@ class Work(Base):
         self.assertIn({"do": "start", "epic": "other", "walk": "one"}, jobs)
 
     # @spec RISK-008
+    def test_rules_that_lead_nowhere(self):
+        """The owner's own AGENTS.md is a link to nothing. The work is held, and they can still look at it and accept it."""
+        self.commit(self.repo, {"AGENTS.md": ("link", "/nonexistent/rules")})
+        self.git(self.work, "pull", "-q", self.repo, "main")
+        self.base = self.git(self.work, "rev-parse", "HEAD")
+        with contextlib.redirect_stderr(None):
+            self.running()
+            self.hand({"services/a": "new\n"})
+            self.assertEqual(self.state_of(), "held")
+            shown = self.runner.look("photos", "one")
+            self.assertIn("cannot be read", shown["reasons"][-1])
+            self.runner.accept(PASSWORD, "photos", "one", test_runner.card_hash(self.record.epic("photos").walks["one"].card), shown["commit"], shown["tip"], shown["tree"])
+        self.assertEqual(self.state_of(), "merged")
+
+    # @spec RISK-008
     def test_the_same_file_is_changed_elsewhere(self):
         lines = [f"line {n}\n" for n in range(60)]
         self.commit(self.repo, {"services/long": "".join(lines)})
@@ -355,12 +418,16 @@ class Work(Base):
     def test_moving_the_branch_does_not_start_the_time_anew(self):
         self.running()
         self.hand({"services/a": "new\n"})
-        for n in range(2):
-            self.now += LATE - 1 if n == 0 else 1
+        for n in range(4):  # each time an answer comes for what the branch no longer is
+            self.assertEqual(self.state_of(), "checking")
+            got = self.judge.offer()
+            self.now += LATE / 4
             self.commit(self.repo, {"AGENTS.md": f"Rule {n}.\n"})
-            self.judge.wanted = dict(self.judge.wanted)
-            self.runner.settle("photos", "one")
-        self.assertEqual(self.state_of(), "held")
+            self.judge.read(got["id"], [{"walk": "one", "risk": "low", "reason": "x"}], "m")
+            self.runner.take_up()
+        self.assertEqual((self.state_of(), self.last()["reasons"]), ("held", ["Its risk could not be read in time."]))
+        self.judge.sweep()
+        self.assertEqual(self.judge.began, {})
 
     # @spec RISK-002, RISK-003, RISK-005
     def test_what_a_rule_finds_is_held_unread(self):
@@ -485,6 +552,12 @@ class Changes(Base):
         self.assertEqual((walk.verdict("change")["verdict"], walk.machine), ("auto", "to-apply"))
         self.restart()
         self.assertIsNone(self.judge.offer())
+        # @spec RISK-029
+        on = lambda: page.view(mock.Mock(runner=self.runner, record=self.record), "Alex")["epics"][0]["walks"][0]["risk"]  # noqa: E731
+        self.assertEqual(on()["change"]["verdict"], "auto")
+        self.commit(self.repo, {"AGENTS.md": "Nothing new.\n"})
+        self.judge.sweep()
+        self.assertEqual((on()["change"], on()["waits"]), (None, ""))
 
     # @spec RISK-004, RISK-005, RISK-013
     def test_a_rule_finds_something(self):
@@ -510,6 +583,7 @@ class Asking(unittest.TestCase):
     # @spec RISK-001
     def test_a_post_is_seen_to_at_once(self):
         with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp + "/lab"], check=True)
             desk = Desk(tmp, tmp + "/lab", 1, 2, 3)
             self.addCleanup(desk.record.close)
             desk.post("agent", json.dumps(post("photos", walks=[card(), card("two", scope=["services/photo-backup/**"])])))

@@ -25,7 +25,7 @@ class Runner:
 
     def __init__(self, record, approval, lab, own=()):
         self.record, self.approval, self.lab, self.risk = record, approval, lab, Risk(record, lab, own)
-        approval.verdict_on = self.risk.on_card
+        approval.verdict_on = lambda epic, walk: self.risk.now(epic, walk, "card")
         self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
         self.waiting = {}    # (epic, walk): how many commands wait on the desk now
         self.blocked = {}    # (epic, walk): what the owner has to put right before it can start
@@ -80,7 +80,8 @@ class Runner:
         base = Lab(self.lab.repo).give(walk.card["merge_into"], file)
         mode = walk.last("approved")["mode"]
         # What the owner was shown when they approved it, and not what a later rule of theirs has made of it.
-        judged = walk.verdict("card") if walk.last("approved")["verdict"] != "none" else None
+        before = walk.events[:walk.events.index(walk.last("approved"))]
+        judged = next((e for e in reversed(before) if e["kind"] == "judged" and e["about"] == "card" and e["verdict"] == walk.last("approved")["verdict"]), None)
         return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": mode, "base": base,
                 "risk": judged and {"verdict": judged["verdict"], "reasons": judged["reasons"]}}
 

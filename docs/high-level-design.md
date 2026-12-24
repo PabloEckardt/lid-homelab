@@ -22,7 +22,7 @@ Every walk gets a *verdict*: `auto`, where an agent carries it through, or `manu
 
 A verdict is reached three times, each on firmer evidence: on the walk's card when it is posted, on the actual diff before it merges, and on the exact commands before they are applied. A walk whose risk rises on the way stops and waits for the owner.
 
-Fixed rules come first. A walk is `manual` when it deletes data, or touches storage, the network or remote access, secrets or logins, public exposure, backups, firmware or power, or money; when it has no tested undo; or when it changes the rules themselves. A model then reads what the rules passed, under an account of its own that can do nothing else, and it can only raise the risk. When it is unsure, fails or cannot be reached, the verdict is `manual`.
+Fixed rules come first. A walk is `manual` when it deletes data, or touches storage, the network or remote access, secrets or logins, root's rights, public exposure, backups, firmware or power, or money; when it has no tested undo; or when it changes the rules themselves. A model then reads what the rules passed, under an account of its own that can do nothing else, and it can only raise the risk. When it is unsure, fails or cannot be reached, the verdict is `manual`.
 
 ### Applying is a step of its own
 

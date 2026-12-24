@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lid_homelab import reader
 from lid_homelab.reader import Asked, Reader, Unread
@@ -63,7 +64,11 @@ class Asks(Base):
         with self.assertRaisesRegex(Unread, "cannot be started"):
             Asked("m", "/nonexistent/claude").ask("x")
         # Whether the model was asked, which costs the owner something: the desk does not try that without end.
-        for does, asked in ((says({"is_error": True, "result": "Not logged in"}, 1), False), (says({"structured_output": None, "subtype": "error_max_structured_output_retries"}), True)):
+        for does, asked in ((says({"is_error": True, "result": "Not logged in"}, 1), False), (says({"structured_output": None, "subtype": "error_max_structured_output_retries"}), True),
+                            (says({"is_error": True, "subtype": "error_max_structured_output_retries", "result": ""}, 1), True), (says({"is_error": True, "result": "It appears to violate our Usage Policy"}, 1), True),
+                            (says({"is_error": True, "result": "Prompt is too long"}, 1), True), (says({"is_error": True, "result": "API Error: 529 overloaded"}, 1), False), (says({"is_error": True, "result": "You have hit your limit"}, 1), False),
+                            (says({"is_error": True, "result": "Connection error", "total_cost_usd": 0.01}, 1), True), ("sys.exit('broken')", False),
+                            (says({"is_error": True, "result": "getaddrinfo EAI_AGAIN", "total_cost_usd": 0}, 1), False), (says({"is_error": True, "result": "There's an issue with the selected model"}, 1), False)):
             with self.assertRaises(Unread) as e:
                 self.asked(does).ask("x")
             self.assertIs(e.exception.asked, asked)
@@ -92,6 +97,14 @@ class Asks(Base):
         self.assertTrue(asked.left)
         it = Reader(asked, str(self.top / "nowhere"))
         it.serve()  # which ends at once
+
+    # @spec RISK-041
+    def test_something_that_runs_on_unseen(self):
+        asked = self.asked(says({"structured_output": GOOD}))
+        with mock.patch.object(reader, "strays", return_value=True):
+            self.assertEqual(asked.ask("x"), GOOD["walks"])
+        self.assertTrue(asked.left)
+        self.assertFalse(reader.strays())  # systemd did not start this
 
     @staticmethod
     def reads(path):

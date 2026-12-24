@@ -24,19 +24,21 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 - [x] **RISK-015**: If work changes a file that is not text or is too large to be shown whole, or a text to be read is larger than 400 KiB, then the verdict shall be `manual` with that reason.
 - [x] **RISK-016**: The rules shall judge a card by its scope and not by its words.
 
+- [x] **RISK-017**: If the rules have looked at one piece of work or one change for three seconds, then they shall stop, and the verdict shall be `manual` with that reason.
+
 ## Readings
 
 - [x] **RISK-020**: The text of a reading shall hold the lab repo's `AGENTS.md` on the walk's branch, the epic's request, the cards asked about, and for work and a change all that is judged.
 - [x] **RISK-021**: The desk shall ask about all cards of an epic that go into one branch and that the rules pass in one reading.
 - [x] **RISK-022**: If an answer lacks a walk that was asked about, names another or one twice, has a risk other than `low` or `high`, or a reason that is not text as in a post or is longer than 1,000 characters, then the desk shall take nothing from it.
-- [x] **RISK-023**: When the model has been asked three times for one reading and gave no answer in the form or none in time, the verdict shall be `manual` with that and the last failure as its reason.
-- [x] **RISK-024**: When the model could not be asked for a reading, the desk shall offer it again after 10 seconds, then 40, then 160, then every 300, and shall show the last reason with each walk it is about.
+- [x] **RISK-023**: When the model has been asked three times for one reading and gave no answer in the form or none in time, or Claude Code refused the text itself, the verdict shall be `manual` with that and the last failure as its reason.
+- [x] **RISK-024**: When the model could not be asked for a reading, or Claude Code failed at no cost and for no reason that lies in the text, the desk shall offer it again after 10 seconds, then 40, then 160, then every 300, and shall show the last reason with each walk it is about.
 - [x] **RISK-025**: If work has waited 10 minutes for a reading, then the desk shall hold it with the reason; a branch that moves meanwhile shall not start the time anew.
 - [x] **RISK-026**: If an answer comes for a reading that the desk no longer wants, then the desk shall take nothing from it.
 - [x] **RISK-027**: The desk shall offer readings of work before those of changes, and these before those of cards.
 - [x] **RISK-028**: When the desk is started again, it shall offer the readings that the record shows to be missing.
 
-- [x] **RISK-029**: While a card is to be read anew because the owner's rules have changed, the page shall show its walk as having no verdict, an approval that names the earlier one shall be refused, and a session shall be told no verdict that the owner was not shown.
+- [x] **RISK-029**: The page shall show, and an approval shall name, only the verdict that a card has under the owner's present rules, and none while it is still to be read; the same holds for what the page shows of a change. A session shall be told the verdict that the owner was shown. While the lab repo is not there, nothing shall be read and no verdict shown.
 
 ## Calibration
 

@@ -184,9 +184,9 @@ function approval(epic, walks) {
   const key = `approve-${epic.name}`, open = walks.filter(V.canApprove);
   if (!open.length || epic.over) return null;
   const isIn = w => given(`${key}/${w.name}-in`) !== "no", mode = w => {
-    // Under a password that is being typed, a verdict that arrives changes what is shown and not what is chosen.
+    // Under a password that is being typed, a verdict that arrives may take the walk from an agent, and never give it to one.
     const name = `${key}/${w.name}`;
-    if (!given(`${key}-password`) || !offered.has(name)) offered.set(name, V.proposed(w));
+    if (!given(`${key}-password`) || !offered.has(name) || V.proposed(w) === "manual") offered.set(name, V.proposed(w));
     return given(`${name}-mode`) || offered.get(name);
   };
   const chosen = open.filter(isIn);

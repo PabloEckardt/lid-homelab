@@ -153,6 +153,9 @@ class Lab:
     def text(self, *args, **more):
         return self.git(*args, **more)[1].decode(errors="replace").strip()
 
+    def is_there(self):
+        return (self.repo / ".git").exists() or (self.repo / "HEAD").exists()
+
     def tip(self, branch):
         code, out = self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}", ok=(0, 1, 128))
         if code:
