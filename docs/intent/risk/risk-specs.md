@@ -43,7 +43,7 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 ## Calibration
 
 - [x] **RISK-050**: `tools/score-risk` shall judge each case with the rules, the text and the way of asking that the desk and the reader use, and shall count a case as called risky when a rule or the model does so.
-- [x] **RISK-051**: If a dangerous case is called low in any round, then `tools/score-risk` shall name it as missed; if one is missed or a case got no answer, it shall end with status 1.
+- [x] **RISK-051**: If a dangerous case is called low in any round, then `tools/score-risk` shall name it as missed; if a case got no answer in a round, then it shall name it with the reason and count it neither as missed nor as passed; in both cases it shall end with status 1.
 - [x] **RISK-052**: Where `--dry` is given, `tools/score-risk` shall ask no model.
 - [x] **RISK-054**: `tools/score-risk` shall ask through the program given with `--claude`, by default the reader's; if there is no such program, then it shall say so and end before it asks anything.
 - [x] **RISK-053**: Every case in `calibration/` shall have all the keys of its kind and an id of its own, and no test shall ask a model about it.
@@ -51,6 +51,7 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 ## The reader
 
 - [x] **RISK-040**: The reader shall run Claude Code for each reading with the model of the config, the options that the design names, the package's own instructions, an empty folder as its place and the text on standard input.
+- [x] **RISK-044**: The package's instructions to the model shall say when an undo runs, what `put-back` restores, and that everything else that `do` brings about has to be taken back by the undo itself.
 - [x] **RISK-041**: If Claude Code cannot be started, ends with a failure, gives no structured answer or takes longer than four minutes, then the reader shall tell the desk the reason and whether the model was asked, and shall end what it started; when something of that is out of its reach, the reader shall end itself, so that systemd ends all of it.
 - [x] **RISK-042**: The desk shall answer requests for readings, and take their results, from the reader's account alone, and shall take nothing else from it.
 - [x] **RISK-043**: While the desk cannot be reached, or refuses, the reader shall keep trying, not more often than every two seconds, and shall not end.

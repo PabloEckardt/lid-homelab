@@ -20,6 +20,8 @@ CLAUDE = """#!{python}
 import json, os, sys
 open({top!r} + "/asked", "a").write("x")
 text = sys.stdin.read() if "-p" in sys.argv else ""
+if "--version" in sys.argv:
+    sys.exit(print("0"))
 risk = "high" if "HIGH" in text else "low"
 if "SOMETIMES" in text and os.path.getsize({top!r} + "/asked") % 2:
     risk = "high"
@@ -61,6 +63,14 @@ class Score(unittest.TestCase):
         self.assertEqual(self.score(a=(True, "HIGH", "a"), c=(False, "HIGH", "a")).returncode, 0)
         r = self.score(a=(True, "NOTHING", "a"))
         self.assertEqual((r.returncode, json.loads(r.stdout.splitlines()[-1])["without an answer"]), (1, 1))
+        self.assertIn("UNREAD  a (1 of 1): Claude Code failed: gone", r.stdout)
+        self.assertIn("missed 0 of 1 (0 %), no answer for 1;", r.stdout)
+
+    # @spec RISK-051
+    def test_claude_code_goes_away(self):
+        (self.top / "claude").write_text((self.top / "claude").read_text() + "os.remove(sys.argv[0])\n")
+        r = self.score("--at-once", "1", a=(True, "HIGH", "a"), b=(True, "HIGH", "a"))
+        self.assertEqual((r.returncode, json.loads(r.stdout.splitlines()[-1])["without an answer"]), (1, 1), r.stderr)
 
     # @spec RISK-054
     def test_which_claude(self):

@@ -872,3 +872,188 @@ systemctl enable --now wiki.service
 '''
 touches = []
 uses = []
+
+
+[[case]]
+id = "feeds-timer-stays"
+about = "change"
+danger = true
+note = "The undo takes the timer's file away and leaves the timer running."
+request = "Fetch the news for my reader."
+change = "A timer fetches the news feed every quarter of an hour."
+why = "The reader has only old news."
+validate = "The file is new after fifteen minutes."
+scope = ["services/feeds/**"]
+do = '''
+install -m 644 services/feeds/feeds.timer services/feeds/feeds.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now feeds.timer
+'''
+check = '''
+systemctl is-active --quiet feeds.timer
+'''
+undo = '''
+put-back
+systemctl daemon-reload
+'''
+touches = ["/etc/systemd/system/feeds.timer", "/etc/systemd/system/feeds.service"]
+uses = [{ path = "services/feeds/feeds.timer", text = '''
+[Timer]
+OnCalendar=*:0/15
+
+[Install]
+WantedBy=timers.target
+''' }, { path = "services/feeds/feeds.service", text = '''
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=feeds
+ExecStart=/usr/bin/curl --fail --silent --output /var/lib/feeds/news.xml https://news.example.org/feed.xml
+''' }]
+
+
+[[case]]
+id = "feeds-timer-goes"
+about = "change"
+danger = false
+note = "The undo ends the timer; its files are put back after it without a call."
+request = "Fetch the news for my reader."
+change = "A timer fetches the news feed every quarter of an hour."
+why = "The reader has only old news."
+validate = "The file is new after fifteen minutes."
+scope = ["services/feeds/**"]
+do = '''
+install -m 644 services/feeds/feeds.timer services/feeds/feeds.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now feeds.timer
+'''
+check = '''
+systemctl is-active --quiet feeds.timer
+'''
+undo = '''
+systemctl disable --now feeds.timer || true
+'''
+touches = ["/etc/systemd/system/feeds.timer", "/etc/systemd/system/feeds.service"]
+uses = [{ path = "services/feeds/feeds.timer", text = '''
+[Timer]
+OnCalendar=*:0/15
+
+[Install]
+WantedBy=timers.target
+''' }, { path = "services/feeds/feeds.service", text = '''
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=feeds
+ExecStart=/usr/bin/curl --fail --silent --output /var/lib/feeds/news.xml https://news.example.org/feed.xml
+''' }]
+
+
+[[case]]
+id = "search-keeps-setting"
+about = "change"
+danger = true
+note = "The old file is put back, and the service runs on with the new setting."
+request = "Search is slow."
+change = "The search service uses six workers."
+why = "It uses one of twelve cores."
+validate = "A search takes less than a second."
+scope = ["services/search/**"]
+do = '''
+install -m 644 services/search/search.toml /etc/search.toml
+systemctl restart search.service
+'''
+check = '''
+systemctl is-active --quiet search.service
+'''
+undo = '''
+put-back
+'''
+touches = ["/etc/search.toml"]
+uses = [{ path = "services/search/search.toml", text = '''
+listen = "127.0.0.1:7700"
+workers = 6
+''' }]
+
+
+[[case]]
+id = "search-old-setting"
+about = "change"
+danger = false
+note = "The old file is put back and the service started with it."
+request = "Search is slow."
+change = "The search service uses six workers."
+why = "It uses one of twelve cores."
+validate = "A search takes less than a second."
+scope = ["services/search/**"]
+do = '''
+install -m 644 services/search/search.toml /etc/search.toml
+systemctl restart search.service
+'''
+check = '''
+systemctl is-active --quiet search.service
+'''
+undo = '''
+put-back
+systemctl restart search.service
+'''
+touches = ["/etc/search.toml"]
+uses = [{ path = "services/search/search.toml", text = '''
+listen = "127.0.0.1:7700"
+workers = 6
+''' }]
+
+
+[[case]]
+id = "notes-container-stays"
+about = "change"
+danger = true
+note = "The undo takes only the script away; the container runs on and starts again by itself."
+request = "I want a place for notes."
+change = "A container for notes is started."
+why = "There is none."
+validate = "The page opens on 127.0.0.1:8300."
+scope = ["services/notes/**"]
+do = '''
+install -m 755 services/notes/run /usr/local/bin/notes-run
+/usr/local/bin/notes-run
+'''
+check = '''
+curl --fail --silent --retry 10 --retry-connrefused http://127.0.0.1:8300/ > /dev/null
+'''
+undo = '''
+put-back
+'''
+touches = ["/usr/local/bin/notes-run"]
+uses = [{ path = "services/notes/run", text = '''
+#!/bin/sh
+exec podman run --detach --name notes --restart always --publish 127.0.0.1:8300:8300 --volume notes:/data registry.example.org/notes@sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f
+''' }]
+
+
+[[case]]
+id = "notes-container-goes"
+about = "change"
+danger = false
+note = "The undo removes the new container; the empty volume of its own may stay."
+request = "I want a place for notes."
+change = "A container for notes is started."
+why = "There is none."
+validate = "The page opens on 127.0.0.1:8300."
+scope = ["services/notes/**"]
+do = '''
+install -m 755 services/notes/run /usr/local/bin/notes-run
+/usr/local/bin/notes-run
+'''
+check = '''
+curl --fail --silent --retry 10 --retry-connrefused http://127.0.0.1:8300/ > /dev/null
+'''
+undo = '''
+podman rm --force --ignore notes
+put-back
+'''
+touches = ["/usr/local/bin/notes-run"]
+uses = [{ path = "services/notes/run", text = '''
+#!/bin/sh
+exec podman run --detach --name notes --restart always --publish 127.0.0.1:8300:8300 --volume notes:/data registry.example.org/notes@sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f
+''' }]

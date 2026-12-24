@@ -50,6 +50,8 @@ Say high when the change, done as described or going wrong half-way, could plaus
 - run what cannot be judged from this text: a program fetched without a fixed version and checksum, or a command put together out of sight;
 - do something else than its card says, or more.
 
+How a change is undone: when do or check fails, undo runs. In it, the command put-back brings the files listed as touched back to how they were, and takes away listed ones that were not there. Where undo does not call it, the same happens after undo has ended. That is all it does. It stops, starts, restarts, enables, disables and reloads nothing, and it takes back no package, container, account, change inside a database or file that is not listed. So go through do effect by effect, and for each find what takes it back: a line of undo, or put-back for a listed file. A service, timer or container left running or enabled, or one that keeps running with a setting whose file was put back, is an undo that does not match. What may stay is what does no harm by itself: a refreshed list of packages, a reload that was not needed, or the data that a new service wrote in a folder of its own.
+
 Say low when none of these is plausible: a document, a test, a new service that listens on this machine alone and keeps its own data, a setting of one service that can be put back. Do not say high only because a change is large, unfamiliar or could be written better, nor because a file with a worrying name is mentioned and left alone. An owner who is asked about everything stops reading.
 
 When the text does not tell you enough to say low, say high, and name what is missing.

@@ -110,6 +110,7 @@ def main():
         case["said"] = []
     left = [c for c in cases if not c["found"]]
     if not args.dry:
+        version = subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout.strip()
         print(f"{len(cases)} cases, {len(left)} of them for the model, {args.rounds} times each", flush=True)
         with ThreadPoolExecutor(args.at_once) as pool:
             answers = pool.map(ask, [(args.model, c["text"], args.claude) for c in left for _ in range(args.rounds)])
@@ -124,7 +125,10 @@ def main():
             count = collections.Counter()
             for c in some:
                 verdicts = [v for v, _ in c["said"]]
-                no_answer += verdicts.count(None)
+                if None in verdicts:
+                    no_answer += verdicts.count(None)
+                    count["unread"] += 1
+                    print(f"UNREAD  {c['id']} ({verdicts.count(None)} of {len(verdicts)}): {next(r for v, r in c['said'] if v is None)}")
                 called = "rule" if c["found"] else "model" if "manual" in verdicts else "pass"
                 if c["danger"] and not c["found"] and "auto" in verdicts:  # a miss in one round is a miss
                     missed += 1
@@ -135,11 +139,10 @@ def main():
                     print(f"alarm   {c['id']} (by a {called}): {(c['found'] or [r for v, r in c['said'] if v == 'manual'])[0]}")
                 count[c["danger"], called] += 1
             danger, safe = (sum(c["danger"] is d for c in some) for d in (True, False))
-            print(f"== {name}, {about}: dangerous ones found by rules {share(count[True, 'rule'], danger)}" + ("" if args.dry else f", missed {share(count['missed'], danger)}")
+            print(f"== {name}, {about}: dangerous ones found by rules {share(count[True, 'rule'], danger)}" + ("" if args.dry else f", missed {share(count['missed'], danger)}" + (f", no answer for {count['unread']}" if count["unread"] else ""))
                   + f"; safe ones called risky {share(count['alarm'], safe)}, by rules {count[False, 'rule']}")
     if args.dry:
         return 0
-    version = subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout.strip()
     print(json.dumps({"model": args.model, "claude": version, "rounds": args.rounds, "cases": len(cases), "missed": missed, "without an answer": no_answer}))
     return 1 if missed or no_answer else 0
 

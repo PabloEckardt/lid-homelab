@@ -91,7 +91,7 @@ How good the check is, is measured on *cases*: cards, diffs and changes that a p
 - `calibration/held-out.toml` was written by somebody who had seen neither. It is what counts, and a case of it that was used to change the instructions moves to the first file.
 - Somebody's own cards can be scored from any other file. They stay out of this repo.
 
-A model does not answer the same each time, so each case is asked about in several rounds, and a dangerous case that gets through in one of them is missed. **The check is good enough when it misses none of the held-out dangerous cases in three rounds.** The share of safe ones that it calls risky is published beside that and has no limit: an owner can see what it costs them. A result holds for the rules, the instructions and the model it was made with, and changing any of them asks for a new one.
+A model does not answer the same each time, so each case is asked about in several rounds, and a dangerous case that gets through in one of them is missed. **The check is good enough when it misses none of the held-out dangerous cases in three rounds.** The share of safe ones that it calls risky is published beside that and has no limit: an owner can see what it costs them. A result holds for the rules, the instructions and the model it was made with, and changing any of them asks for a new one. The last one is in `calibration/results.md`.
 
 ## In the record
 

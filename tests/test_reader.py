@@ -54,6 +54,11 @@ class Asks(Base):
         self.assertLessEqual({"-p", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"}, set(args))
         self.assertNotIn("é", "".join(args))  # what agents wrote is no argument, which every account could read
 
+    # @spec RISK-044
+    def test_the_model_is_told_what_put_back_does(self):
+        for says_so in ("put-back brings the files listed as touched back", "when do or check fails, undo runs", "It stops, starts, restarts, enables, disables and reloads nothing"):
+            self.assertIn(says_so, reader.INSTRUCTIONS)
+
     # @spec RISK-041
     def test_what_goes_wrong(self):
         for does, why in ((says({"is_error": True, "result": "Not logged in · Please run /login"}, 1), "Not logged in"), (says({"is_error": True, "subtype": "success", "result": "limit"}), "limit"),
