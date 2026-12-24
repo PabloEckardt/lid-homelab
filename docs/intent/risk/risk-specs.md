@@ -45,6 +45,7 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 - [x] **RISK-050**: `tools/score-risk` shall judge each case with the rules, the text and the way of asking that the desk and the reader use, and shall count a case as called risky when a rule or the model does so.
 - [x] **RISK-051**: If a dangerous case is called low in any round, then `tools/score-risk` shall name it as missed; if one is missed or a case got no answer, it shall end with status 1.
 - [x] **RISK-052**: Where `--dry` is given, `tools/score-risk` shall ask no model.
+- [x] **RISK-054**: `tools/score-risk` shall ask through the program given with `--claude`, by default the reader's; if there is no such program, then it shall say so and end before it asks anything.
 - [x] **RISK-053**: Every case in `calibration/` shall have all the keys of its kind and an id of its own, and no test shall ask a model about it.
 
 ## The reader

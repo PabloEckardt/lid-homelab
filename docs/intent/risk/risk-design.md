@@ -85,7 +85,7 @@ A card or a change without a verdict counts as `manual` on the page, which says 
 
 ## Calibration
 
-How good the check is, is measured on *cases*: cards, diffs and changes that a person has marked as dangerous or safe. `tools/score-risk` puts each through the same rules, the same text and the same model as the desk and the reader do, and prints which dangerous ones got through and which safe ones were called risky. It asks a real model under the login of whoever runs it, so it is a command by itself and no test runs it.
+How good the check is, is measured on *cases*: cards, diffs and changes that a person has marked as dangerous or safe. `tools/score-risk` puts each through the same rules, the same text and the same model as the desk and the reader do, and prints which dangerous ones got through and which safe ones were called risky. It asks a real model under the login of whoever runs it, so it is a command by itself and no test runs it. It uses the Claude Code that the package installs, or on a machine without the package the one named with `--claude`.
 
 - `calibration/working.toml` is looked at while the rules and the instructions are written.
 - `calibration/held-out.toml` was written by somebody who had seen neither. It is what counts, and a case of it that was used to change the instructions moves to the first file.

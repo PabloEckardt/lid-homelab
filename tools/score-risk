@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Measure the risk check on labelled cases with the real model. It asks the model once for each case and round, under your own Claude Code login.
 
-  tools/score-risk [--model NAME] [--rounds N] [--at-once N] [--only card|work|change] [--dry] [file.toml ...]
+  tools/score-risk [--model NAME] [--rounds N] [--at-once N] [--only card|work|change] [--claude PATH] [--dry] [file.toml ...]
 
 Without files it takes all of calibration/. --dry shows what the rules find and asks no model.
 Design: docs/intent/risk/risk-design.md, "Calibration"
@@ -10,6 +10,7 @@ import argparse
 import collections
 import difflib
 import json
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -73,10 +74,10 @@ def judged(case):
 
 def ask(job):
     """(verdict, reason) of one reading; a failure is not a verdict here, since it says nothing about the model."""
-    model, text = job
+    model, text, claude = job
     for _ in range(3):
         try:
-            got = reader.Asked(model).ask(text)
+            got = reader.Asked(model, claude).ask(text)
         except reader.Unread as e:
             problem = str(e)
             continue
@@ -90,7 +91,7 @@ def share(n, of):
     return f"{n} of {of}" + (f" ({100 * n / of:.0f} %)" if of else "")
 
 
-# @spec RISK-050, RISK-051, RISK-052
+# @spec RISK-050, RISK-051, RISK-052, RISK-054
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*")
@@ -98,8 +99,11 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--at-once", type=int, default=8)
     parser.add_argument("--only", choices=tuple(MORE))
+    parser.add_argument("--claude", default=reader.CLAUDE)
     parser.add_argument("--dry", action="store_true")
     args = parser.parse_args()
+    if not args.dry and not shutil.which(args.claude):
+        sys.exit(f"there is no Claude Code at {args.claude}; name yours with --claude")
     cases = [c for c in load(args.files or sorted((ROOT / "calibration").glob("*.toml"))) if args.only in (None, c["about"])]
     for case in cases:
         case["found"], case["text"] = judged(case)
@@ -108,7 +112,7 @@ def main():
     if not args.dry:
         print(f"{len(cases)} cases, {len(left)} of them for the model, {args.rounds} times each", flush=True)
         with ThreadPoolExecutor(args.at_once) as pool:
-            answers = pool.map(ask, [(args.model, c["text"]) for c in left for _ in range(args.rounds)])
+            answers = pool.map(ask, [(args.model, c["text"], args.claude) for c in left for _ in range(args.rounds)])
             for case in [c for c in left for _ in range(args.rounds)]:
                 case["said"].append(next(answers))
     missed = no_answer = 0
@@ -135,7 +139,7 @@ def main():
                   + f"; safe ones called risky {share(count['alarm'], safe)}, by rules {count[False, 'rule']}")
     if args.dry:
         return 0
-    version = subprocess.run([reader.CLAUDE, "--version"], capture_output=True, text=True).stdout.strip()
+    version = subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout.strip()
     print(json.dumps({"model": args.model, "claude": version, "rounds": args.rounds, "cases": len(cases), "missed": missed, "without an answer": no_answer}))
     return 1 if missed or no_answer else 0
 
