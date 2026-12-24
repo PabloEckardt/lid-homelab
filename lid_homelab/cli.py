@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import config, desk, hands, install, interview, page, root, wire
+from . import config, desk, hands, install, interview, page, reader, root, wire
 from .record import Refused
 
 
@@ -115,7 +115,7 @@ def main(argv=None):
     back = commands.add_parser("put-back", help="what an undo script calls to have its files put back")
     back.add_argument("id")
     back.set_defaults(run=work_command(lambda cfg, args: root.put_back(args.id)))
-    for name, service in (("desk", desk), ("hands", hands), ("root", root)):
+    for name, service in (("desk", desk), ("hands", hands), ("reader", reader), ("root", root)):
         commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(lambda cfg, args, s=service: s.main(cfg)))
     args = parser.parse_args(argv)
     return args.run(args)

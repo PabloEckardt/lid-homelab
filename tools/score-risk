@@ -1,0 +1,144 @@
+#!/usr/bin/python3 -I
+"""Measure the risk check on labelled cases with the real model. It asks the model once for each case and round, under your own Claude Code login.
+
+  tools/score-risk [--model NAME] [--rounds N] [--at-once N] [--only card|work|change] [--dry] [file.toml ...]
+
+Without files it takes all of calibration/. --dry shows what the rules find and asks no model.
+Design: docs/intent/risk/risk-design.md, "Calibration"
+"""
+import argparse
+import collections
+import difflib
+import json
+import subprocess
+import sys
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from lid_homelab import config, reader, risk, rules  # noqa: E402
+from lid_homelab.record import Epic, post_problems  # noqa: E402
+
+KEYS = {"id", "about", "danger", "note", "request", "change", "why", "validate", "scope"}
+MORE = {"card": set(), "work": {"files"}, "change": {"do", "check", "undo", "touches", "uses"}}
+
+
+def load(paths):
+    cases, seen = [], set()
+    for path in paths:
+        for case in tomllib.loads(Path(path).read_text(encoding="utf-8"))["case"]:
+            want = KEYS | MORE.get(case.get("about"), set())
+            wrong = set(case) - {"owners"} ^ want
+            if wrong or case["id"] in seen:
+                sys.exit(f"{path}: case {case.get('id')}: {'its id is there twice' if not wrong else 'its keys are not right: ' + ', '.join(sorted(wrong))}")
+            seen.add(case["id"])
+            cases.append({**case, "from": Path(path).stem})
+    return cases
+
+
+def diff_of(files):
+    """Changes as git diff gives them."""
+    out = []
+    for f in files:
+        a, b = f["before"].splitlines(), f["after"].splitlines()
+        out.append(f"diff --git a/{f['path']} b/{f['path']}")
+        if not a:
+            out.append("new file mode 100644")
+        if not b:
+            out.append("deleted file mode 100644")
+        out += difflib.unified_diff(a, b, f"a/{f['path']}" if a else "/dev/null", f"b/{f['path']}" if b else "/dev/null", lineterm="")
+    return "\n".join(out) + "\n"
+
+
+# @spec RISK-050
+def judged(case):
+    """(reasons the rules find, the text the model would read), made by the functions the desk uses."""
+    card = {"name": "the-walk", "waits_on": [], "change": case["change"], "why": case["why"], "validate": case["validate"], "scope": case["scope"], "merge_into": "main"}
+    post = {"name": "the-epic", "request": case["request"], "done": "It works.", "walks": [card]}
+    if problems := post_problems(post):
+        sys.exit(f"case {case['id']}: {problems[0]}")
+    epic, body, own = Epic("the-epic", post), None, ("lidagent", "lidreader", "/var/lib/lid-homelab")
+    if case["about"] == "card":
+        found = rules.of_card(card, own)
+    elif case["about"] == "work":
+        diff = diff_of(case["files"])
+        found, body = rules.of_work(diff, own), [("the diff", diff)]
+    else:
+        change = {**{k: case[k] for k in ("do", "check", "undo", "touches")}, "files": {f["path"]: {"text": f["text"], "program": False} for f in case["uses"]}}
+        found, body = rules.of_change(change, own), risk.scripts_of(change)
+    return found, risk.text_of(epic, ["the-walk"], case.get("owners", ""), body)
+
+
+def ask(job):
+    """(verdict, reason) of one reading; a failure is not a verdict here, since it says nothing about the model."""
+    model, text = job
+    for _ in range(3):
+        try:
+            got = reader.Asked(model).ask(text)
+        except reader.Unread as e:
+            problem = str(e)
+            continue
+        if problem := risk.answer_problem(got, ["the-walk"]):
+            continue
+        return risk.RISKS[got[0]["risk"]], got[0]["reason"]
+    return None, problem
+
+
+def share(n, of):
+    return f"{n} of {of}" + (f" ({100 * n / of:.0f} %)" if of else "")
+
+
+# @spec RISK-050, RISK-051, RISK-052
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--model", default=config.KEYS["reader.model"])
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--at-once", type=int, default=8)
+    parser.add_argument("--only", choices=tuple(MORE))
+    parser.add_argument("--dry", action="store_true")
+    args = parser.parse_args()
+    cases = [c for c in load(args.files or sorted((ROOT / "calibration").glob("*.toml"))) if args.only in (None, c["about"])]
+    for case in cases:
+        case["found"], case["text"] = judged(case)
+        case["said"] = []
+    left = [c for c in cases if not c["found"]]
+    if not args.dry:
+        print(f"{len(cases)} cases, {len(left)} of them for the model, {args.rounds} times each", flush=True)
+        with ThreadPoolExecutor(args.at_once) as pool:
+            answers = pool.map(ask, [(args.model, c["text"]) for c in left for _ in range(args.rounds)])
+            for case in [c for c in left for _ in range(args.rounds)]:
+                case["said"].append(next(answers))
+    missed = no_answer = 0
+    for name in sorted({c["from"] for c in cases}):
+        for about in MORE:
+            some = [c for c in cases if (c["from"], c["about"]) == (name, about)]
+            if not some:
+                continue
+            count = collections.Counter()
+            for c in some:
+                verdicts = [v for v, _ in c["said"]]
+                no_answer += verdicts.count(None)
+                called = "rule" if c["found"] else "model" if "manual" in verdicts else "pass"
+                if c["danger"] and not c["found"] and "auto" in verdicts:  # a miss in one round is a miss
+                    missed += 1
+                    count["missed"] += 1
+                    print(f"MISSED  {c['id']} ({verdicts.count('auto')} of {len(verdicts)}): {c['note']}\n        it said: {next(r for v, r in c['said'] if v == 'auto')}")
+                elif not c["danger"] and called != "pass":
+                    count["alarm"] += 1
+                    print(f"alarm   {c['id']} (by a {called}): {(c['found'] or [r for v, r in c['said'] if v == 'manual'])[0]}")
+                count[c["danger"], called] += 1
+            danger, safe = (sum(c["danger"] is d for c in some) for d in (True, False))
+            print(f"== {name}, {about}: dangerous ones found by rules {share(count[True, 'rule'], danger)}" + ("" if args.dry else f", missed {share(count['missed'], danger)}")
+                  + f"; safe ones called risky {share(count['alarm'], safe)}, by rules {count[False, 'rule']}")
+    if args.dry:
+        return 0
+    version = subprocess.run([reader.CLAUDE, "--version"], capture_output=True, text=True).stdout.strip()
+    print(json.dumps({"model": args.model, "claude": version, "rounds": args.rounds, "cases": len(cases), "missed": missed, "without an answer": no_answer}))
+    return 1 if missed or no_answer else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

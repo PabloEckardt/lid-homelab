@@ -27,7 +27,7 @@ CLAUDE_FOLDER = "/etc/claude-code"
 SETTINGS = CLAUDE_FOLDER + "/managed-settings.d/50-lid-homelab.json"
 LIST = config.FOLDER + "/installed.json"
 DESK, HANDS = "/etc/systemd/system/lid-homelab-desk.service", "/etc/systemd/system/lid-homelab-hands.service"
-ROOT = "/etc/systemd/system/lid-homelab-root.service"
+ROOT, READER = "/etc/systemd/system/lid-homelab-root.service", "/etc/systemd/system/lid-homelab-reader.service"
 SUDOERS = "/etc/sudoers.d/lid-homelab"
 BOOTED = "/run/systemd/system"  # there while systemd runs the machine
 
@@ -57,8 +57,9 @@ gpgkey=file://{DNF_KEY}
 SOURCE = Path(__file__).resolve().parent.parent
 ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LC_ALL": "C",
        "DEBIAN_FRONTEND": "noninteractive", "GIT_TERMINAL_PROMPT": "0"}
-AGENT_COMMENT = "lid-homelab agent"
-SETTLED = ("owner.account", "agent.account", "paths.lab", "paths.state", "paths.work")
+COMMENT = "made by lid-homelab"  # by which an account is known whose number was not written down yet
+OURS = ("agent.account", "reader.account")  # the accounts that the installer makes
+SETTLED = ("owner.account", *OURS, "paths.lab", "paths.state", "paths.work")
 SHARED_FOLDERS = ("/tmp", "/var/tmp", "/dev/shm", "/var/mail", "/var/spool/mail", "/var/spool/cron", "/var/spool/at",
                   "/var/spool/atjobs")
 
@@ -110,8 +111,8 @@ def makings(settings):
     """{path: kind} of everything the installer can make for these settings. A `program` goes with uninstall, `data` only
     with --with-data, and a `folder`, which merely holds them, when nothing is left in it."""
     things = {config.SYSTEM_PATH: "data", settings["paths.state"]: "data", settings["paths.work"]: "data",
-              home_of(settings["agent.account"]): "data", LIB: "program", PROGRAM: "program", SETTINGS: "program",
-              DESK: "program", HANDS: "program", ROOT: "program", root.STATE: "data", SUDOERS: "program"}
+              **{home_of(settings[key]): "data" for key in OURS}, LIB: "program", PROGRAM: "program", SETTINGS: "program",
+              DESK: "program", HANDS: "program", READER: "program", ROOT: "program", root.STATE: "data", SUDOERS: "program"}
     folders = {str(above): "folder" for path in things for above in Path(path).parents}
     return folders | things
 
@@ -141,7 +142,7 @@ class Made:
             possible = makings(settings)
             sound = (len(doc["settings"]) == len(SETTLED) and made.paths
                      and all(possible.get(path) == kind for path, kind in made.paths.items())
-                     and set(made.accounts) <= {settings["agent.account"]}
+                     and set(made.accounts) <= {settings[key] for key in OURS}
                      and all(uid is None or type(uid) is int and uid > 0 for uid in made.accounts.values()))
         except (KeyError, TypeError, AttributeError, config.Invalid):
             sound = False
@@ -166,7 +167,7 @@ class Made:
         if who is None or name not in self.accounts:
             return False
         uid = self.accounts[name]
-        return who.pw_uid == uid if uid is not None else who.pw_gecos == AGENT_COMMENT  # None: stopped just after making it
+        return who.pw_uid == uid if uid is not None else who.pw_gecos == COMMENT  # None: stopped just after making it
 
 
 def put(path, text, mode=0o644):
@@ -196,11 +197,11 @@ def system_family(os_release, machine):
 
 
 def config_text(owner, name, settings=None):
-    """A config file for a new lab; with settings, one that spells out the agent account and the folders as well."""
+    """A config file for a new lab; with settings, one that spells out the other accounts and the folders as well."""
     text = (f"# lid-homelab's config. Every key: {APP}/config.example.toml\n"
             f"format = 1\n\n[owner]\nname = {json.dumps(name, ensure_ascii=False)}\naccount = {json.dumps(owner)}\n")
     if settings:
-        text += f"[agent]\naccount = {json.dumps(settings['agent.account'])}\n[paths]\n"
+        text += "".join(f"[{key.split('.')[0]}]\naccount = {json.dumps(settings[key])}\n" for key in OURS) + "[paths]\n"
         text += "".join(f"{key} = {json.dumps(settings['paths.' + key])}\n" for key in ("lab", "state", "work"))
     return text
 
@@ -262,21 +263,21 @@ def check_the_way(cfg, owner, made):
         if changed:
             raise Refused(*changed, "Accounts and folders stay as they were installed. Put the old value back, or uninstall "
                                     "with --with-data and install again")
-    agent = cfg["agent.account"]
-    home = home_of(agent)
+    homes = [home_of(cfg[key]) for key in OURS]
     listed = made.paths if made else {}
     problems = []
-    if account(agent) and not (made and made.has_account(agent)):
-        problems.append(f"the account {agent} is there already, and this did not make it")
-    elif not account(agent):
-        with contextlib.suppress(KeyError):
-            grp.getgrnam(agent)
-            problems.append(f"there is a group {agent} already, which the agent account needs for itself")
-    for path in (home, cfg["paths.state"], cfg["paths.work"], LIB, PROGRAM, SETTINGS, DESK, HANDS, ROOT, root.STATE, SUDOERS):
+    for name in (cfg[key] for key in OURS):
+        if account(name) and not (made and made.has_account(name)):
+            problems.append(f"the account {name} is there already, and this did not make it")
+        elif not account(name):
+            with contextlib.suppress(KeyError):
+                grp.getgrnam(name)
+                problems.append(f"there is a group {name} already, which the account of that name needs for itself")
+    for path in (*homes, cfg["paths.state"], cfg["paths.work"], LIB, PROGRAM, SETTINGS, DESK, HANDS, READER, ROOT, root.STATE, SUDOERS):
         if os.path.lexists(path) and path not in listed:
             problems.append(f"{path} is there already, and this did not make it")
     for key in ("paths.state", "paths.work"):
-        for what, place in (("the agent account's home", home), ("the programs", LIB), ("the program", PROGRAM),
+        for what, place in (*(("the home of an account this makes", home) for home in homes), ("the programs", LIB), ("the program", PROGRAM),
                             ("Claude Code's settings", CLAUDE_FOLDER), ("the root helper's folder", root.STATE), ("the owner's home", owner.pw_dir)):
             if overlap(cfg[key], place):
                 problems.append(f"{key}, {cfg[key]}, overlaps {what}, {place}")
@@ -286,11 +287,11 @@ def check_the_way(cfg, owner, made):
             if not only_roots(above):
                 problems.append(f"{above}, above {key}, has to be a real folder that belongs to root and that only root can write")
                 break
-    for what, place in (("the agent account's home", home), ("the programs", LIB), ("the program", PROGRAM),
+    for what, place in (*(("the home of an account this makes", home) for home in homes), ("the programs", LIB), ("the program", PROGRAM),
                         ("Claude Code's settings", CLAUDE_FOLDER), ("the root helper's folder", root.STATE)):
         if overlap(cfg["paths.lab"], place):
             problems.append(f"paths.lab, {cfg['paths.lab']}, overlaps {what}, {place}")
-    for path in (home, LIB, PROGRAM, SETTINGS, DESK, HANDS, ROOT, root.STATE, SUDOERS):  # @spec INSTALL-017
+    for path in (*homes, LIB, PROGRAM, SETTINGS, DESK, HANDS, READER, ROOT, root.STATE, SUDOERS):  # @spec INSTALL-017
         above = bad_place(path)
         if above:
             problems.append(f"{above}, above {path}, has to be a real folder of root's that not everyone can write")
@@ -425,28 +426,28 @@ def key():
     return (SOURCE / "lid_homelab" / "claude-code.asc").read_bytes()
 
 
-# @spec INSTALL-020
-def make_account(made, agent):
-    home = home_of(agent)
-    if account(agent) is None:
-        number = made.accounts.get(agent)  # of an earlier account, whose files are in the folders still
+# @spec INSTALL-020, INSTALL-070
+def make_account(made, name):
+    home = home_of(name)
+    if account(name) is None:
+        number = made.accounts.get(name)  # of an earlier account, whose files are in the folders still
         if number is not None:
             with contextlib.suppress(KeyError):
-                raise Failed(f"{agent} was account number {number}, which {pwd.getpwuid(number).pw_name} has now")
-        made.accounts.setdefault(agent, None)
+                raise Failed(f"{name} was account number {number}, which {pwd.getpwuid(number).pw_name} has now")
+        made.accounts.setdefault(name, None)
         made.add(home, "data")
         made.write()
         try:
             run("useradd", *(() if number is None else ("--uid", str(number))), "--create-home", "--home-dir", home,
-                "--user-group", "--shell", "/bin/bash", "--comment", AGENT_COMMENT, agent)
+                "--user-group", "--shell", "/bin/bash", "--comment", COMMENT, name)
         finally:
-            if account(agent) is None and number is None:
-                del made.accounts[agent]
+            if account(name) is None and number is None:
+                del made.accounts[name]
                 if not os.path.lexists(home):
                     del made.paths[home]
                 made.write()
-    who = account(agent)
-    made.accounts[agent] = who.pw_uid
+    who = account(name)
+    made.accounts[name] = who.pw_uid
     made.write()
     folder(made, home, "data", who.pw_uid, who.pw_gid, 0o700)
 
@@ -535,16 +536,16 @@ def write_settings(made):
     put(SETTINGS, settings_text())
 
 
-def as_agent(agent, *command):
-    return run("runuser", "-u", agent, "--", "env", f"HOME={home_of(agent)}", f"USER={agent}", *command, timeout=180)
+def as_account(name, *command):
+    return run("runuser", "-u", name, "--", "env", f"HOME={home_of(name)}", f"USER={name}", *command, timeout=180)
 
 
 # @spec INSTALL-024
 def register_lid(agent):
-    as_agent(agent, CLAUDE, "plugin", "marketplace", "add", LID)
+    as_account(agent, CLAUDE, "plugin", "marketplace", "add", LID)
     for plugin in (*LID_PLUGINS, OWN_PLUGIN):
-        as_agent(agent, CLAUDE, "plugin", "install", f"{plugin}@{MARKETPLACE}")
-        as_agent(agent, CLAUDE, "plugin", "update", f"{plugin}@{MARKETPLACE}")
+        as_account(agent, CLAUDE, "plugin", "install", f"{plugin}@{MARKETPLACE}")
+        as_account(agent, CLAUDE, "plugin", "update", f"{plugin}@{MARKETPLACE}")
 
 
 def swap(new, path):
@@ -577,20 +578,23 @@ def remove(path):
         run("rm", "-rf", "--one-file-system", "--", str(path))
 
 
-# @spec INSTALL-026
+# @spec INSTALL-026, INSTALL-071
 def check_result(cfg):
-    agent = cfg["agent.account"]
-    decisive = [config.FOLDER, config.SYSTEM_PATH, LIST, cfg["paths.state"], PROGRAM, SETTINGS, LIB, DESK, HANDS, ROOT, root.STATE, SUDOERS]
+    decisive = [config.FOLDER, config.SYSTEM_PATH, LIST, cfg["paths.state"], PROGRAM, SETTINGS, LIB, DESK, HANDS, READER, ROOT, root.STATE, SUDOERS]
     decisive += [os.path.join(top, name) for top, folders, files in os.walk(LIB) for name in folders + files]
     paths = sorted({p for path in decisive for p in (path, os.path.dirname(path))})
     # One shell for all of them: it prints each path the account can write.
     script = 'for p; do [ -w "$p" ] && printf "%s\\n" "$p"; done; exit 0'
-    problems = [f"{agent} can write {path}" for path in as_agent(agent, "sh", "-c", script, "sh", *paths).stdout.splitlines()]
-    if "is not allowed to run sudo" not in run("sudo", "-n", "-l", "-U", agent, ok=(0, 1)).stdout:
-        problems.append(f"sudo lets {agent} run commands as another account")
-    groups = run("id", "-Gn", agent).stdout.split()
-    if len(groups) != 1:
-        problems.append(f"{agent} is in more groups than its own: {' '.join(groups)}")
+    problems = []
+    for key in OURS:
+        name = cfg[key]
+        others = [home_of(cfg[other]) for other in OURS if other != key] + ([cfg["paths.work"]] if key == "reader.account" else [])
+        problems += [f"{name} can write {path}" for path in as_account(name, "sh", "-c", script, "sh", *paths, *others).stdout.splitlines()]
+        if "is not allowed to run sudo" not in run("sudo", "-n", "-l", "-U", name, ok=(0, 1)).stdout:
+            problems.append(f"sudo lets {name} run commands as another account")
+        groups = run("id", "-Gn", name).stdout.split()
+        if len(groups) != 1:
+            problems.append(f"{name} is in more groups than its own: {' '.join(groups)}")
     problems += services_down()
     if problems:
         raise Failed("\n".join(problems))
@@ -599,12 +603,12 @@ def check_result(cfg):
 # ---- sudo and the services ----
 
 # @spec INSTALL-061
-def write_sudoers(made, agent):
+def write_sudoers(made, names):
     folder(made, os.path.dirname(SUDOERS), mode=0o750)
     made.add(SUDOERS, "program")
     new = SUDOERS + ".check"  # sudo passes over a name with a dot in it
-    put(new, f"# By lid-homelab: what runs as {agent} gets a terminal of its own, so that it cannot type into yours.\n"
-             f"Defaults>{agent} use_pty\n", 0o440)
+    put(new, f"# By lid-homelab: what runs as {' or '.join(names)} gets a terminal of its own, so that it cannot type into yours.\n"
+             + "".join(f"Defaults>{name} use_pty\n" for name in names), 0o440)
     run("visudo", "-c", "-q", "-f", new)
     os.replace(new, SUDOERS)
 
@@ -631,12 +635,13 @@ WantedBy=multi-user.target
 """
 
 
-# @spec INSTALL-062, INSTALL-063
-def write_services(made, owner, agent):
+# @spec INSTALL-062, INSTALL-063, INSTALL-072
+def write_services(made, owner, agent, reader):
     folder(made, os.path.dirname(DESK))
     units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
              # Sessions outlive a restart of the hands, which find them again.
              HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\n")),
+             READER: unit_text("the reader, which has a model read for risk", reader, "reader", (f"After={name_of(DESK)}\n", "UMask=0077\nRuntimeDirectory=lid-homelab-reader\nRuntimeDirectoryMode=0700\n")),
              # What it runs is the owner's, so nothing that root may do is taken from it. A change that a stop cuts short is taken back at the next start,
              # when what it may need is up.
              ROOT: unit_text("the root helper, which carries out what the owner signed", "root", "root",
@@ -658,48 +663,52 @@ def services_down():
         return []
     time.sleep(3)
     problems = []
-    for unit in map(name_of, (DESK, HANDS, ROOT)):
+    for unit in map(name_of, (DESK, HANDS, READER, ROOT)):
         state = run("systemctl", "show", "-p", "ActiveState,NRestarts", "--value", unit).stdout.split()
         if state != ["active", "0"] and state != ["0", "active"]:
-            log = run("journalctl", "-u", unit, "-n", "5", "-o", "cat", "--no-pager", ok=(0, 1)).stdout.strip()
+            # What the service said itself, and not what systemd says of it, which may be the last five lines by now.
+            log = next((said for which in (f"_SYSTEMD_UNIT={unit}", f"--unit={unit}")
+                        if (said := run("journalctl", which, "-n", "5", "-o", "cat", "--quiet", "--no-pager", ok=(0, 1)).stdout.strip())), "")
             problems.append(f"{unit} does not stay up. Its log ends with:\n{log}" if log else
                             f"{unit} does not stay up, and the journal has nothing from it; see: systemctl status {unit}")
     return problems
 
 
 def stop_services(made):
-    there = [name_of(p) for p in (HANDS, DESK, ROOT) if p in made.paths and os.path.exists(p)]
+    there = [name_of(p) for p in (HANDS, READER, DESK, ROOT) if p in made.paths and os.path.exists(p)]
     if there and os.path.isdir(BOOTED):
         run("systemctl", "disable", "--quiet", "--now", *there, timeout=120)
-        if account(made.settings["agent.account"]):
-            run("systemctl", "stop", manager(made.settings["agent.account"]), ok=(0, 5), timeout=120)
+        for name in (made.settings[key] for key in OURS):
+            if account(name):
+                run("systemctl", "stop", manager(name), ok=(0, 5), timeout=120)
     return there if os.path.isdir(BOOTED) else []
 
 
-def its_own(agent):
-    """Processes that uninstall ends itself: the hands' service, and the manager systemd starts for an account when sudo is used."""
+def its_own(name):
+    """Processes that uninstall ends itself: the hands' service, all of the reader's, and the manager systemd starts for an account when sudo is used."""
     if not os.path.isdir(BOOTED):
         return set()
     found = {run("systemctl", "show", "-p", "MainPID", "--value", name_of(HANDS)).stdout.strip()}
-    with contextlib.suppress(OSError):
-        group = run("systemctl", "show", "-p", "ControlGroup", "--value", manager(agent)).stdout.strip()
-        found |= set(Path(f"/sys/fs/cgroup{group}/init.scope/cgroup.procs").read_text().split()) if group else set()
+    for unit, below in ((manager(name), "/init.scope"), (name_of(READER), "")):
+        group = run("systemctl", "show", "-p", "ControlGroup", "--value", unit).stdout.strip()
+        with contextlib.suppress(OSError):
+            found |= set(Path(f"/sys/fs/cgroup{group}{below}/cgroup.procs").read_text().split()) if group else set()
     return found
 
 
-def manager(agent):
-    return f"user@{account(agent).pw_uid}.service"
+def manager(name):
+    return f"user@{account(name).pw_uid}.service"
 
 
-def running(agent, option, hands):
-    """Names of the agent account's processes. While its hands run, which start short ones all the time, those that are there
+def running(name, option, hands):
+    """Names of the processes of one of the two accounts. While its hands run, which start short ones all the time, those that are there
     on two looks; and after that, any that is there on one of ten."""
     looks = []
     for _ in range(2 if hands else 10):
-        looks.append(set(run("pgrep", option, agent, ok=(0, 1)).stdout.split()))
+        looks.append(set(run("pgrep", option, name, ok=(0, 1)).stdout.split()))
         time.sleep(0.3 if hands else 0.05)
     names = set()
-    for pid in (set.intersection if hands else set.union)(*looks) - its_own(agent):
+    for pid in (set.intersection if hands else set.union)(*looks) - its_own(name):
         try:
             names.add(Path(f"/proc/{pid}/comm").read_text().strip())
         except OSError:
@@ -720,7 +729,7 @@ def install(args):
     made = Made.read()
     check_nothing_runs()
     cfg, text = settle_config(args)
-    owner, agent = owner_account(cfg["owner.account"]), cfg["agent.account"]
+    owner, agent, reader = owner_account(cfg["owner.account"]), cfg["agent.account"], cfg["reader.account"]
     check_the_way(cfg, owner, made)
     missing = missing_packages(family)
     made = made or Made({key: cfg[key] for key in SETTLED})
@@ -729,6 +738,7 @@ def install(args):
   config file      {config.SYSTEM_PATH}{'' if text else ' (there already; kept as it is)'}
   packages         {', '.join(missing) or 'all there already'}{" (from Anthropic's repository)" if 'claude-code' in missing else ''}
   agent account    {agent}, with its home in {home_of(agent)}
+  reader account   {reader}, with its home in {home_of(reader)}: a model judges risk there, and can do nothing else
   the record       {cfg['paths.state']}, for {owner.pw_name} only
   agents' work     {cfg['paths.work']}
   programs         {PROGRAM}, {APP}
@@ -737,8 +747,9 @@ def install(args):
                    beside any LID an account has of its own
   services         {name_of(DESK)}, as {owner.pw_name}: the record and the page
                    {name_of(HANDS)}, as {agent}: agents' sessions
+                   {name_of(READER)}, as {reader}: asks the model
                    {name_of(ROOT)}, as root: carries out what you have signed on the page
-  sudo             {SUDOERS}: a terminal of its own for whatever is run as {agent}""")
+  sudo             {SUDOERS}: a terminal of its own for whatever is run as {agent} or {reader}""")
     # @spec INSTALL-010
     if os.path.isdir(owner.pw_dir) and os.stat(owner.pw_dir).st_mode & 0o001:
         print(f"Warning: every account can enter {owner.pw_dir}, {agent} among them. To close it: chmod o-rwx {owner.pw_dir}")
@@ -747,10 +758,10 @@ def install(args):
 
     os.umask(0o022)
     steps = (("the config file", lambda: write_config(made, text)), ("packages", lambda: install_packages(family, missing)),
-             ("the agent account", lambda: make_account(made, agent)), ("folders", lambda: make_folders(made, cfg, owner)),
+             ("the agent account", lambda: make_account(made, agent)), ("the reader's account", lambda: make_account(made, reader)), ("folders", lambda: make_folders(made, cfg, owner)),
              ("LID", lambda: fetch_lid(made)), ("programs", lambda: install_programs(made)),
              ("Claude Code's settings", lambda: write_settings(made)), ("LID for the agent account", lambda: register_lid(agent)),
-             ("sudo", lambda: write_sudoers(made, agent)), ("services", lambda: write_services(made, owner.pw_name, agent)),
+             ("sudo", lambda: write_sudoers(made, (agent, reader))), ("services", lambda: write_services(made, owner.pw_name, agent, reader)),
              ("checking the result", lambda: check_result(cfg)))
     # @spec INSTALL-029
     done = []
@@ -764,10 +775,15 @@ def install(args):
         done.append(name)
     print("\nDone.")
     # @spec INSTALL-028
-    if not os.path.lexists(home_of(agent) + "/.claude/.credentials.json"):
-        print(f"""One thing is left for you: log the agent account in to Claude Code.
-  cd {cfg['paths.work']} && sudo -u {agent} -H {CLAUDE}
-Then type /login and follow it. It needs a browser, on any machine, and your own plan or API key.
+    # @spec INSTALL-073
+    logins = [name for name in (agent, reader) if not os.path.lexists(home_of(name) + "/.claude/.credentials.json")]
+    if logins:
+        print("Log in to Claude Code for " + ("the two accounts that use it:" if len(logins) > 1 else "this account:"))
+        for name in logins:
+            # Not a folder that others can write to: Claude Code obeys what it finds where it is started.
+            print(f"  cd {cfg['paths.work'] if name == agent else '/'} && sudo -u {name} -H {CLAUDE}"
+                  + ("    (for agents' sessions)" if name == agent else "    (for judging risk; until then every walk counts as risky)"))
+        print(f"""Then type /login and follow it. It needs a browser, on any machine, and your own plan or API key.
 Never type your own password into a session of {agent}'s.""")
     # @spec INSTALL-068
     if not os.path.lexists(cfg["paths.lab"]) or is_empty(cfg["paths.lab"]):
@@ -786,11 +802,11 @@ def uninstall(args):
     made = Made.read()
     if not made:
         raise Refused("nothing is installed here")
-    agent = made.settings["agent.account"]
-    here = made.has_account(agent)
-    if args.with_data and account(agent) and not here:  # @spec INSTALL-058
-        raise Refused(f"the account {agent} here is not the one that was made by the installer, so its files may be somebody's "
-                      "own. Remove that account yourself, or uninstall without --with-data")
+    here = [name for name in (made.settings[key] for key in OURS) if made.has_account(name)]
+    for name in (made.settings[key] for key in OURS):
+        if args.with_data and account(name) and name not in here:  # @spec INSTALL-058
+            raise Refused(f"the account {name} here is not the one that was made by the installer, so its files may be somebody's "
+                          "own. Remove that account yourself, or uninstall without --with-data")
     data = [p for p, kind in made.paths.items() if kind == "data"]
     # The data first and the programs last, so that a removal that failed can be run again.
     going = (data if args.with_data else []) + [p for p, kind in made.paths.items() if kind == "program"]
@@ -801,10 +817,10 @@ def uninstall(args):
     check_removal(made, going, hands=os.path.isdir(BOOTED) and os.path.exists(HANDS))
 
     print("This removes:")
-    for line in going + [f"{path}, which is empty" for path in empty] + [f"the account {agent}"] * (here and args.with_data):
+    for line in going + [f"{path}, which is empty" for path in empty] + [f"the account {name}" for name in here if args.with_data]:
         print(f"  {line}")
     print("This stays:")
-    for line in staying + [f"the account {agent}"] * (here and not args.with_data):
+    for line in staying + [f"the account {name}" for name in here if not args.with_data]:
         print(f"  {line}")
     print("  your lab repo, every package, and Claude Code's package repository", flush=True)
     agree(args.yes)
@@ -821,10 +837,10 @@ def uninstall(args):
         if args.with_data:
             for path in data:
                 take_off(made, path)
-            if here:
+            for name in here:
                 shared = [p for p in SHARED_FOLDERS if os.path.isdir(p) and not os.path.islink(p)]
-                run("find", *shared, "-xdev", "-depth", "-user", str(account(agent).pw_uid), "-delete", ok=(0, 1))
-                run("userdel", agent)
+                run("find", *shared, "-xdev", "-depth", "-user", str(account(name).pw_uid), "-delete", ok=(0, 1))
+                run("userdel", name)
             made.accounts = {}
             made.write()
             for path in empty:
@@ -862,11 +878,9 @@ def take_off(made, path):
 def check_removal(made, going, hands=False):
     check_nothing_runs()
     problems = []
-    agent = made.settings["agent.account"]
-    if account(agent):
-        names = running(agent, "-u", hands) | running(agent, "-U", hands)  # by effective and by real account
-        if names:
-            problems = [f"{agent} still has a process running ({', '.join(sorted(names))}); end its sessions first"]
+    for name in (made.settings[key] for key in OURS):
+        if account(name) and (names := running(name, "-u", hands) | running(name, "-U", hands)):  # by effective and by real account
+            problems.append(f"{name} still has a process running ({', '.join(sorted(names))}); end its sessions first")
     for path in going:
         if overlap(path, made.settings["paths.lab"]):
             problems.append(f"{path} overlaps your lab folder, {made.settings['paths.lab']}")

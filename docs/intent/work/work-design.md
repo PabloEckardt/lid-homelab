@@ -13,7 +13,7 @@ Two failures shape it. An agent that makes up work and starts on it is stopped, 
 
 ## The line between the two accounts
 
-The owner's account and the agent account share a machine and nothing else. Everything below follows from keeping it so.
+The owner's account and the agent account share a machine and nothing else. A third account runs the model that reads for risk, and is held apart from both in the same way (Risk). Everything below follows from keeping it so.
 
 - **One program of the owner's writes the record.** The *desk*, a service that runs as the owner, holds the record, serves the page and merges finished work. An agent asks it for things over a local socket, where the system itself tells the desk which account is asking. What an agent may ask for is a short list, and none of it approves, starts or merges.
 - **Work crosses the line as data.** A session never works in the owner's repo. The desk gives it the branch as a git bundle, a file of commits. The session works in a clone of its own and hands its commits back as another bundle. Git runs programs named in a repo's own settings, so the desk never runs git in a folder an agent can write.
@@ -27,7 +27,7 @@ Because of this there is no program that watches an agent's every command. What 
 ## Terms
 
 - A *card* is what a walk is to do: its change, why, how it is validated, its scope, and the branch it goes into.
-- A walk's *mode* is `auto`, run by an agent on its own, or `manual`, driven by the owner, who attends the session. The owner sets the mode when approving. The verdict (Risk) recommends it.
+- A walk's *mode* is `auto`, run by an agent on its own, or `manual`, driven by the owner, who attends the session. The owner sets the mode when approving. The verdict on the card (Risk) proposes it.
 - An *approval* is a statement, signed with the owner's password, that names an epic, its walks, each walk's card and each walk's mode.
 
 ## Leaves

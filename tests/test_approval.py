@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
         self.record.post(json.dumps(post(walks=list(self.cards.values()))).encode(), "agent")
 
     def chosen(self, **modes):
-        return {walk: {"card": card_hash(self.cards[walk]), "mode": mode} for walk, mode in modes.items()}
+        return {walk: {"card": card_hash(self.cards[walk]), "mode": mode, "verdict": "none"} for walk, mode in modes.items()}
 
     def approve(self, password=PASSWORD, epic="photo-backup", **modes):
         return self.approval.approve(password, epic, self.chosen(**modes))
@@ -196,9 +196,9 @@ class Approving(Base):
     # @spec WORK-APPROVAL-021, WORK-APPROVAL-022
     def test_all_or_none(self):
         good = self.chosen(one="auto")
-        other = {"card": card_hash({**self.cards["two"], "change": "x"}), "mode": "auto"}
+        other = {"card": card_hash({**self.cards["two"], "change": "x"}), "mode": "auto", "verdict": "none"}
         for chosen in ({}, {**good, "three": good["one"]}, {**good, "two": {**self.chosen(two="auto")["two"], "mode": "fast"}},
-                       {**good, "two": other}, {**good, "two": {"mode": "auto"}}, {**good, "two": None}, None):
+                       {**good, "two": other}, {**good, "two": {"mode": "auto"}}, {"one": {**good["one"], "verdict": "auto"}}, {**good, "two": None}, None):
             with self.subTest(chosen), self.assertRaises(Refused):
                 self.approval.approve(PASSWORD, "photo-backup", chosen)
         with self.assertRaises(Refused):
@@ -326,7 +326,7 @@ class Holding(Base):
         self.record.post(json.dumps(post("other", walks=list(self.cards.values()))).encode(), "agent")
         name = self.approve(one="auto")
         shutil.copytree(self.folder(), self.folder("other"))
-        self.record.add("other", {"kind": "approved", "by": "owner", "walk": "one", "mode": "auto", "approval": name})
+        self.record.add("other", {"kind": "approved", "by": "owner", "walk": "one", "mode": "auto", "approval": name, "verdict": "none"})
         self.assertIsNone(self.approval.holds("other", "one"))
 
 

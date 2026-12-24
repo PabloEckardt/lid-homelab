@@ -16,7 +16,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from .record import is_commit, text_problem
+from .record import MARKS, is_commit, marks, text_problem
 
 SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true",
         "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "submodule.recurse=false", "-c", "gc.auto=0",
@@ -423,6 +423,7 @@ def plain(text, most=80):
     """A name from the work, as one line that can be shown anywhere."""
     text = text.encode(errors="surrogateescape").decode(errors="backslashreplace")
     text = "".join(c if c.isprintable() and not text_problem(f".{c}") else c.encode("unicode_escape").decode() for c in text)
+    text = "".join(c for c, n in zip(text, marks(text)) if n <= MARKS)
     return re.sub(r"\s{2,}", " ", text)[:most]
 
 

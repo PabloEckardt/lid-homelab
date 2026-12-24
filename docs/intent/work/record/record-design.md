@@ -55,7 +55,7 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | Kind | About | Adds | Allowed when | The walk becomes |
 |---|---|---|---|---|
 | `posted` | epic | | first event, once | `posted` |
-| `approved` | walk | `mode`, `approval` (its id) | `posted`, `failed`, `stopped` | `approved` |
+| `approved` | walk | `mode`, `approval` (its id), `verdict` (the one the owner was shown) | `posted`, `failed`, `stopped` | `approved` |
 | `started` | walk | `session`, `base` (the commit it starts from) | `approved` | `running` |
 | `asked` | walk | `question` | `running` | `waiting` |
 | `answered` | walk | `answer` | `waiting` | `running` |
@@ -66,6 +66,7 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `failed` | walk | `reason` | `approved`, `running`, `waiting`, `checking` | `failed` |
 | `stopped` | walk | | `approved`, `running`, `waiting`, `checking`, `held` | `stopped` |
 | `noted` | epic or walk | `text` | always | no change |
+| `judged` | walk | a verdict on its risk: `docs/intent/risk/risk-design.md` § In the record | the epic is not trashed | no change |
 | `closed` | epic | | no walk is `running`, `waiting`, `checking` or `held` | |
 | `trashed` | epic | | as `closed` | |
 | `restored` | epic | | `trashed` | |

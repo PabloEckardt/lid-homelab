@@ -230,7 +230,7 @@ class Story(OnAMachine):
         made = [p for p in differences(self.before, picture()) if p not in self.before and p not in accounts]
         for path in made:
             self.assertTrue(any(path == e or path.startswith(e + "/") for e in [*listed["paths"], I.LIST]), path)
-        self.assertEqual(listed["accounts"], {"lidagent": pwd.getpwnam("lidagent").pw_uid})
+        self.assertEqual(listed["accounts"], {name: pwd.getpwnam(name).pw_uid for name in ("lidagent", "lidreader")})
 
     # ---- the install ----
 
@@ -241,9 +241,10 @@ class Story(OnAMachine):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout + r.stderr, r"every account can enter /home/alex")
         self.assertRegex(r.stdout, r"(?i)log.*in")
-        self.assertIn("systemctl enable --now lid-homelab-desk.service lid-homelab-hands.service lid-homelab-root.service", r.stdout)  # no systemd runs this container
+        self.assertIn("systemctl enable --now lid-homelab-desk.service lid-homelab-hands.service lid-homelab-reader.service lid-homelab-root.service", r.stdout)  # no systemd runs this container
         self.assertTrue(os.path.exists(I.DESK) and os.path.exists(I.HANDS))
-        self.assertIn("sudo -u lidagent -H /usr/bin/claude", r.stdout)
+        self.assertIn("cd /srv/lid-homelab/work && sudo -u lidagent -H /usr/bin/claude", r.stdout)
+        self.assertIn("cd / && sudo -u lidreader -H /usr/bin/claude", r.stdout)  # @spec INSTALL-073
         self.assertRegex(r.stdout, r"as alex and without sudo:\n  lid-homelab interview")  # @spec INSTALL-068
         self.assertIn("sudo lid-homelab trust", r.stdout)  # @spec INSTALL-069
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
@@ -252,13 +253,21 @@ class Story(OnAMachine):
             self.assertEqual(as_account("alex", "test", "-x", program).returncode, 0, program)
         os.chmod("/home/alex", 0o700)
 
-    # @spec INSTALL-020
-    def test_12_the_account(self):
-        who = pwd.getpwnam("lidagent")
-        self.assertEqual(mode(who.pw_dir), ("0o700", "lidagent"))
-        self.assertEqual(sh("id", "-Gn", "lidagent").stdout.split(), ["lidagent"])
-        password = [x for x in Path("/etc/shadow").read_text().splitlines() if x.startswith("lidagent:")][0].split(":")[1]
-        self.assertTrue(password.startswith(("!", "*")), password)
+    # @spec INSTALL-020, INSTALL-070
+    def test_12_the_accounts(self):
+        for name in ("lidagent", "lidreader"):
+            who = pwd.getpwnam(name)
+            self.assertEqual(mode(who.pw_dir), ("0o700", name))
+            self.assertEqual(sh("id", "-Gn", name).stdout.split(), [name])
+            password = [x for x in Path("/etc/shadow").read_text().splitlines() if x.startswith(name + ":")][0].split(":")[1]
+            self.assertTrue(password.startswith(("!", "*")), password)
+
+    # @spec RISK-040, RISK-041
+    def test_12_the_reader_asks_the_real_program(self):
+        """It takes every option it is given, and says what is missing: a login. So nothing is sent to a model."""
+        ask = ("import sys; sys.path.insert(0, '/usr/local/lib/lid-homelab/app')\nfrom lid_homelab.reader import *\n"
+               "try: print(Asked('claude-sonnet-5-6').ask('x'))\nexcept Unread as e: print('unread:', e)")
+        self.assertRegex(as_account("lidreader", sys.executable, "-c", ask).stdout, r"^unread: Claude Code failed: .*(Not logged in|/login)")
 
     # @spec INSTALL-021, INSTALL-066
     def test_13_the_folders(self):
@@ -306,6 +315,18 @@ class Story(OnAMachine):
             self.assertIn(version, part)
             self.assertIn(str(I.LIB), part)
             self.assertIn("enabled", part)
+
+    # @spec INSTALL-071
+    def test_16_what_the_reader_cannot_do(self):
+        def reader(command):
+            return as_account("lidreader", "sh", "-c", command).returncode
+        for path in (CONFIG, I.LIST, I.LIB, SETTINGS, STATE, R.STATE, PROGRAM, WORK, "/home/lidagent", LAB):
+            self.assertNotEqual(reader(f"[ -w '{path}' ]"), 0, path)
+        for path in (STATE, WORK, "/home/lidagent"):
+            self.assertNotEqual(reader(f"ls {path}"), 0, path)
+        self.assertNotEqual(reader("sudo -n true"), 0)
+        for who in ("lidagent", "alex"):
+            self.assertNotEqual(as_account(who, "ls", "/home/lidreader").returncode, 0)
 
     # @spec INSTALL-025
     def test_16_what_the_agent_cannot_write(self):
@@ -361,7 +382,8 @@ class Story(OnAMachine):
         r = self.install("--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([p for p in differences(want, picture()) if not p.startswith("/home/lidagent/.")], [])
-        self.assertNotIn("/usr/bin/claude", r.stdout)  # logged in, as far as can be told
+        self.assertNotIn("sudo -u lidagent -H", r.stdout)  # logged in, as far as can be told
+        self.assertIn("sudo -u lidreader -H", r.stdout)
         shutil.rmtree("/home/lidagent")
         self.assertEqual(self.install("--yes").returncode, 0)
         self.assertEqual(mode("/home/lidagent"), ("0o700", "lidagent"))
@@ -404,9 +426,10 @@ class Story(OnAMachine):
         self.assertEqual((LAB / "why.md").read_text(), "the lab")
         shutil.chown(LAB, "nobody")
         LAB.chmod(0o700)
-        for path in (STATE, WORK, CONFIG.parent, "/home/lidagent", I.LIB, PROGRAM, "/etc/claude-code"):
+        for path in (STATE, WORK, CONFIG.parent, "/home/lidagent", "/home/lidreader", I.LIB, PROGRAM, "/etc/claude-code"):
             self.assertFalse(os.path.lexists(path), path)
-        self.assertNotEqual(sh("id", "lidagent").returncode, 0)
+        for name in ("lidagent", "lidreader"):
+            self.assertNotEqual(sh("id", name).returncode, 0)
         self.assertIsNotNone(shutil.which("claude"))
         self.assertIsNotNone(shutil.which("tmux"))
 
@@ -439,6 +462,15 @@ import os, pathlib, sys, time
 args = sys.argv[1:]
 if args[0] == "plugin":  # the installer asks this of the real one
     os.execv("/usr/bin/claude.real", ["claude", *args])
+if "-p" in args:  # the reader asks: nothing here has a risk but what says so
+    import json
+    text = sys.stdin.read()
+    if "SLOWLY" in text:
+        os.fork() or time.sleep(600)
+        time.sleep(600)
+    walks = text.rsplit("Walks to judge: ", 1)[1].strip().split(", ")
+    print(json.dumps({"is_error": False, "structured_output": {"walks": [{"walk": w, "risk": "low", "reason": "A stand-in says so."} for w in walks]}}))
+    sys.exit()
 folder = pathlib.Path(os.path.expanduser("~/.claude/projects/x"))
 folder.mkdir(parents=True, exist_ok=True)
 (folder / (args[args.index("--resume" if "--resume" in args else "--session-id") + 1] + ".jsonl")).touch()
@@ -461,7 +493,7 @@ from lid_homelab.record import Record, card_hash
 with Record("/var/lib/lid-homelab") as rec:
     a = Approval(rec)
     a.set_password("a good password")
-    a.approve("a good password", "photos", {"one": {"card": card_hash(rec.epic("photos").walks["one"].card), "mode": "auto"}})
+    a.approve("a good password", "photos", {"one": {"card": card_hash(rec.epic("photos").walks["one"].card), "mode": "auto", "verdict": rec.epic("photos").walks["one"].verdict("card")["verdict"]}})
 """
 
 
@@ -483,9 +515,20 @@ class Services(OnAMachine):
     def unit(self, name, key):
         return sh("systemctl", "show", "-p", key, "--value", f"lid-homelab-{name}").stdout.strip()
 
-    def walk(self):
+    def shown(self, epic="photos"):
         return json.loads(self.ok(as_account("alex", sys.executable, "-c", "import sys; sys.path.insert(0, '/usr/local/lib/lid-homelab/app')\n"
-                                                     "from lid_homelab import wire; import json; print(json.dumps(wire.ask('show', epic='photos')))")))["epics"][0]["walks"][0]["state"]
+                                                     f"from lid_homelab import wire; import json; print(json.dumps(wire.ask('show', epic='{epic}')))")))["epics"][0]
+
+    def walk(self, epic="photos"):
+        return self.shown(epic)["walks"][0]["state"]
+
+    def verdicts(self, epic="photos"):
+        return [(e["about"], e["verdict"], e["model"]) for e in self.shown(epic)["events"] if e["kind"] == "judged"]
+
+    def post(self, name, change="Write a word."):
+        card = {**POST["walks"][0], "change": change, "scope": ["docs/word"]}
+        Path("/tmp/post.json").write_text(json.dumps({**POST, "name": name, "walks": [card]}))
+        self.assertIn("draft", self.ok(as_account("lidagent", PROGRAM, "post", "/tmp/post.json")))
 
     def sessions(self):
         return as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-sessions", "-F", "#{session_name}").stdout.split()
@@ -493,7 +536,7 @@ class Services(OnAMachine):
     # @spec INSTALL-062, WORK-DESK-016
     def test_01_install(self):
         self.ok(self.install("--yes", "--owner", "alex"))
-        for name, who in (("desk", "alex"), ("hands", "lidagent")):
+        for name, who in (("desk", "alex"), ("hands", "lidagent"), ("reader", "lidreader")):  # @spec INSTALL-072
             pid = self.unit(name, "MainPID")
             self.assertEqual((self.unit(name, "ActiveState"), self.unit(name, "UnitFileState")), ("active", "enabled"))
             self.assertEqual(pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name, who)
@@ -560,7 +603,8 @@ class Services(OnAMachine):
         Path("/tmp/post.json").write_text(json.dumps(POST))
         self.assertIn("draft", self.ok(as_account("lidagent", PROGRAM, "post", "/tmp/post.json")))
         self.assertNotEqual(as_account("nobody", PROGRAM, "post", "/tmp/post.json").returncode, 0)
-        time.sleep(1)
+        self.until(self.verdicts, "its card was not judged")  # @spec RISK-001, RISK-040, RISK-042
+        self.assertEqual(self.verdicts(), [("card", "auto", "claude-sonnet-5-6")])
         self.assertEqual((self.walk(), self.sessions()), ("posted", []))
         self.ok(sh("systemctl", "stop", "lid-homelab-desk"))  # one writer at a time
         self.ok(as_account("alex", sys.executable, "-c", APPROVE))
@@ -600,6 +644,22 @@ class Services(OnAMachine):
         self.assertEqual([self.unit(n, "ActiveState") for n in ("desk", "hands")], ["active", "active"])
         self.assertTrue(os.path.exists(I.DESK))
 
+    # @spec RISK-002
+    def test_06_a_low_risk(self):
+        self.post("word")
+        self.until(lambda: self.verdicts("word"), "its card was not judged")
+        walk = self.walk_on_page("word")
+        self.assertEqual(walk["risk"]["card"]["verdict"], "auto")
+        self.assertIn("ok", self.page("/api/approve", {"epic": "word", "password": "a good password", "walks": {"one": {"card": walk["sha256"], "mode": "auto", "verdict": "auto"}}}))
+        self.until(lambda: "word_one" in self.sessions(), "the walk did not start")
+        folder = WORK / "word/one"
+        self.assertIn('"verdict": "auto"', self.ok(agent(f"cd {folder} && {PROGRAM} walk card")))
+        self.assertIn("merged as", self.ok(agent(f"cd {folder} && echo hello > docs/word && git add -A && git commit -qm word && {PROGRAM} walk hand-in")))
+        self.assertEqual([v[:2] for v in self.verdicts("word")], [("card", "auto"), ("work", "auto")])
+
+    def walk_on_page(self, epic):
+        return next(e for e in self.page("/api/record")["ok"]["view"]["epics"] if e["name"] == epic)["walks"][0]
+
     def test_06_the_work_comes_back(self):
         folder = WORK / "photos/one"
         for name, text in CHANGE.items():
@@ -608,8 +668,12 @@ class Services(OnAMachine):
             path.write_text(text)
         script = (f"cd {folder} && mkdir -p services changes/photos/one && echo x > services/b && cp /tmp/change/hello.service services/ && cp /tmp/change/[cdu]* changes/photos/one/ && "
                   f"git add -A && git commit -qm work && {PROGRAM} walk hand-in")
-        self.assertIn("merged as", self.ok(agent(script)))
+        self.assertRegex(self.ok(agent(script)), r"held for the owner(.|\n)*It touches firmware, the kernel or power: /sys/ \(added to changes/photos/one/do, line 2")  # @spec RISK-003
+        self.assertFalse((LAB / "services/b").exists())
+        walk, work = self.walk_on_page("photos"), self.page("/api/changes?epic=photos&walk=one")["ok"]
+        self.assertIn("ok", self.page("/api/accept", {"epic": "photos", "walk": "one", "card": walk["sha256"], "password": "a good password", **{k: work[k] for k in ("commit", "tip", "tree")}}))
         self.assertEqual((LAB / "services/b").read_text(), "x\n")
+        self.until(lambda: ("change", "manual", None) in self.verdicts(), "its change was not judged")  # @spec RISK-004
         self.assertEqual([mode(LAB / p)[0] for p in ("services", "services/b")], ["0o755", "0o644"])  # @spec WORK-RUNNER-061
         self.assertEqual([p for p in STATE.rglob("*") if os.lstat(p).st_mode & 0o077 and p.name != "approval.pub"], [])  # @spec WORK-RECORD-040
         self.assertEqual(os.stat(LAB / "services/b").st_uid, pwd.getpwnam("alex").pw_uid)
@@ -622,8 +686,7 @@ class Services(OnAMachine):
 
     def on_the_machine(self, state):
         def look():
-            walk = next(e for e in self.page("/api/record")["ok"]["view"]["epics"] if e["name"] == "photos")["walks"][0]
-            return walk["machine"] == state
+            return self.walk_on_page("photos")["machine"] == state
         self.until(look, f"the change is not {state}: " + str(self.page("/api/output?epic=photos&walk=one")))
 
     # @spec APPLY-030, APPLY-036, APPLY-060, APPLY-061, APPLY-062
@@ -717,8 +780,11 @@ class Services(OnAMachine):
 
     # @spec INSTALL-050, INSTALL-051
     def test_09_uninstall(self):
+        self.post("slow", "Write a word SLOWLY.")  # @spec INSTALL-072
+        self.until(lambda: not sh("pgrep", "-u", "lidreader", "-f", "claude").returncode, "the reader does not read")
         self.ok(sh(PROGRAM, "uninstall", "--yes", "--with-data"))
-        for path in (I.DESK, I.HANDS, I.SUDOERS, "/run/lid-homelab", "/etc/systemd/system/multi-user.target.wants/lid-homelab-desk.service"):
+        self.assertNotEqual(sh("pgrep", "-f", "output-format json").returncode, 0)
+        for path in (I.DESK, I.HANDS, I.READER, I.SUDOERS, "/home/lidreader", "/run/lid-homelab", "/etc/systemd/system/multi-user.target.wants/lid-homelab-desk.service"):
             self.assertFalse(os.path.lexists(path), path)
         self.assertEqual(self.unit("desk", "LoadState"), "not-found")
         self.assertTrue((LAB / "services/b").exists())
@@ -839,7 +905,7 @@ class Hazards(OnAMachine):
     def test_11_a_changed_config(self):
         good = CONFIG.read_text()
         sh("useradd", "bob")
-        for text, key in ((config_with(owner="bob"), "owner.account"), (config_with(agent_account="bot"), "agent.account"),
+        for text, key in ((config_with(owner="bob"), "owner.account"), (config_with(agent_account="bot"), "agent.account"), (config_with() + '[reader]\naccount = "bot"\n', "reader.account"),
                           (config_with(owner="lidagent", agent_account="bot"), "owner.account"),
                           (config_with('state = "/srv/other"'), "paths.state"), (config_with('work = "/srv/lid-homelab"\nlab = "/srv/x"'), "paths.work"),
                           (config_with('lab = "/srv/other/lab"'), "paths.lab")):
@@ -876,27 +942,28 @@ class Hazards(OnAMachine):
 
     # @spec INSTALL-040, INSTALL-058
     def test_13_the_account_made_again(self):
-        uid = pwd.getpwnam("lidagent").pw_uid
-        agent("echo mine > ~/note")
-        sh("userdel", "lidagent")
-        for name in ("eve", "lidagent"):
-            self.assertEqual(sh("useradd", "--no-create-home", name).returncode, 0)
-        self.assertEqual(pwd.getpwnam("eve").pw_uid, uid)
-        self.refused("--yes", says="lidagent")
-        self.removal_refused("lidagent")
-        sh("userdel", "lidagent")
-        r = self.install("--yes")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(str(uid), r.stderr)
-        sh("userdel", "eve")
-        Path("/etc/passwd.lock").write_text("1")
-        self.assertEqual(self.install("--yes").returncode, 1)
-        os.unlink("/etc/passwd.lock")
-        self.assertEqual(json.loads(Path(I.LIST).read_text())["accounts"], {"lidagent": uid})
-        r = self.install("--yes")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(pwd.getpwnam("lidagent").pw_uid, uid)
-        self.assertEqual(agent("cat ~/note && touch ~/note").stdout, "mine\n")
+        numbers = {name: pwd.getpwnam(name).pw_uid for name in ("lidagent", "lidreader")}
+        for name, uid in numbers.items():
+            as_account(name, "sh", "-c", "echo mine > ~/note")
+            sh("userdel", name)
+            for other in (("--uid", str(uid), "eve"), (name,)):
+                self.assertEqual(sh("useradd", "--no-create-home", *other).returncode, 0)
+            self.assertEqual(pwd.getpwnam("eve").pw_uid, uid)
+            self.refused("--yes", says=name)
+            self.removal_refused(name)
+            sh("userdel", name)
+            r = self.install("--yes")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(str(uid), r.stderr)
+            sh("userdel", "eve")
+            Path("/etc/passwd.lock").write_text("1")
+            self.assertEqual(self.install("--yes").returncode, 1)
+            os.unlink("/etc/passwd.lock")
+            self.assertEqual(json.loads(Path(I.LIST).read_text())["accounts"], numbers)
+            r = self.install("--yes")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(pwd.getpwnam(name).pw_uid, uid)
+            self.assertEqual(as_account(name, "sh", "-c", "cat ~/note && touch ~/note").stdout, "mine\n")
 
     # ---- taking it off, against what the agent account may have left ----
 
@@ -996,7 +1063,7 @@ class Hazards(OnAMachine):
         shutil.chown(mail, "lidagent")
         r = sh(PROGRAM, "uninstall", "--yes", "--with-data")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for path in (STATE, WORK, "/home/lidagent", I.LIB, PROGRAM, SETTINGS, CONFIG.parent, "/var/tmp/s", "/tmp/mine", mail):
+        for path in (STATE, WORK, "/home/lidagent", "/home/lidreader", I.LIB, PROGRAM, SETTINGS, CONFIG.parent, "/var/tmp/s", "/tmp/mine", mail):
             self.assertFalse(os.path.lexists(path), path)
         for path in (LAB / "why", SETTINGS.parent, "/tmp/of-alex", "/data/films/film"):
             self.assertTrue(os.path.exists(path), path)

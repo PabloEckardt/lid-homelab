@@ -8,14 +8,16 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/cli.py`,
 - [x] **CONFIG-002**: If a config file lacks `format`, `owner.name` or `owner.account`, then the config loader shall refuse the file and name each missing key.
 - [x] **CONFIG-003**: If a config file holds a key or table that is not in the design's key table, at any level, a quoted key such as `"owner.name"` outside its table included, then the config loader shall refuse the file and name it.
 - [x] **CONFIG-004**: If a config file's `format` is present and is not the whole number 1, then the config loader shall refuse the file and report that as the only problem.
-- [x] **CONFIG-005**: If `owner.account` or `agent.account` is not a string made of a lower-case letter or underscore followed by at most 31 lower-case letters, digits, underscores or hyphens, or is `root`, then the config loader shall refuse the file and name the key.
-- [x] **CONFIG-006**: If the owner's account and the agent account, defaults included, are the same, then the config loader shall refuse the file.
+- [x] **CONFIG-005**: If `owner.account`, `agent.account` or `reader.account` is not a string made of a lower-case letter or underscore followed by at most 31 lower-case letters, digits, underscores or hyphens, or is `root`, then the config loader shall refuse the file and name the key.
+- [x] **CONFIG-006**: If any two of the owner's, the agent and the reader's account, defaults included, are the same, then the config loader shall refuse the file.
 - [x] **CONFIG-007**: If a value under `paths` is not a string holding an absolute path at least two folders deep with no `.` or `..` segment, doubled slash, trailing slash or control character, then the config loader shall refuse the file and name the key.
 - [x] **CONFIG-008**: If any two of the lab path, the work path, the state path (defaults included) and the folder `/etc/lid-homelab` are the same, or one lies inside the other, then the config loader shall refuse the file and name both.
 - [x] **CONFIG-009**: If `page.port` is not a whole number from 1024 to 65535, then the config loader shall refuse the file and name the key.
 - [x] **CONFIG-010**: If `owner.name` is not a string of 1 to 100 characters, is blank, or holds a control character, then the config loader shall refuse the file and name the key.
 - [x] **CONFIG-011**: When a config file with `format` 1 has several problems, the config loader shall report all of them together.
 - [x] **CONFIG-012**: If a config file is not valid UTF-8 or not valid TOML, then the config loader shall refuse the file and say so, a number too long for Python to read included.
+
+- [x] **CONFIG-013**: If `reader.model` is not a string of 1 to 100 letters, digits, dots, hyphens, underscores, colons, slashes, `@` or square brackets that starts with a letter or digit, then the config loader shall refuse the file and name the key.
 
 ## Loading the system file
 

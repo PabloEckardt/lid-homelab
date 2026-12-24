@@ -46,7 +46,7 @@ class Base(unittest.TestCase):
         return self.record.add(name, event)
 
     def go(self, walk, *kinds, name="photo-backup"):
-        more = {"approved": {"mode": "auto", "approval": "0" * 32}, "started": {"session": "s", "base": COMMIT},
+        more = {"approved": {"mode": "auto", "approval": "0" * 32, "verdict": "auto"}, "started": {"session": "s", "base": COMMIT},
                 "asked": {"question": "Which disk?"}, "answered": {"answer": "The second."}, "handed-in": {"commit": COMMIT},
                 "returned": {"reason": "It does not merge."}, "held": {"reasons": ["It changes .claude."]}, "merged": {"commit": COMMIT},
                 "failed": {"reason": "It stopped."}, "stopped": {}}
@@ -229,8 +229,8 @@ class Events(Base):
 
     # @spec WORK-RECORD-021
     def test_events_of_the_wrong_shape(self):
-        good = {"kind": "approved", "by": "owner", "walk": "one", "mode": "auto", "approval": "0" * 32}
-        for change in ({"mode": "fast"}, {"mode": None}, {"approval": "x"}, {"extra": 1}, {"walk": "three"}, {"walk": None}, {"by": "x"},
+        good = {"kind": "approved", "by": "owner", "walk": "one", "mode": "auto", "approval": "0" * 32, "verdict": "none"}
+        for change in ({"mode": "fast"}, {"verdict": "x"}, {"verdict": None}, {"mode": None}, {"approval": "x"}, {"extra": 1}, {"walk": "three"}, {"walk": None}, {"by": "x"},
                        {"kind": "approve"}, {"kind": "posted"}):
             event = {k: v for k, v in {**good, **change}.items() if v is not None}
             with self.subTest(change):

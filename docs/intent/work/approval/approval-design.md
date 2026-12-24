@@ -30,7 +30,7 @@ The password is 8 to 200 characters, not blank, with no control characters. It r
 What is signed is one line of JSON with sorted keys and nothing between them:
 
 ```json
-{"at":"2026-12-23T10:00:00Z","epic":"photo-backup","format":1,"id":"4f0c…","kind":"approve","walks":{"add-timer":{"card":"<sha256>","mode":"auto"}}}
+{"at":"2026-12-23T10:00:00Z","epic":"photo-backup","format":1,"id":"4f0c…","kind":"approve","walks":{"add-timer":{"card":"<sha256>","mode":"auto","verdict":"auto"}}}
 ```
 
 | Key | Holds |
@@ -40,7 +40,7 @@ What is signed is one line of JSON with sorted keys and nothing between them:
 | `id` | 32 random hexadecimal digits, which name the approval |
 | `at` | When it was signed |
 | `epic` | The epic's name |
-| `walks` | One or more walks. For `approve`, each with its card's SHA-256 and its mode. For `accept`, each with its card's SHA-256, the commit that was held, the commit its branch stood at (`tip`), the tree the merge gives the branch (`tree`), and which of the walk's events holds the work (`held`). For `apply`, the package's SHA-256 (`package`); for `undo`, the id of the `apply` it undoes and the files that were not as it left them (`changed`). Both are for one walk, and are judged by the root helper (Apply). |
+| `walks` | One or more walks. For `approve`, each with its card's SHA-256, its mode, and the verdict on the card that the owner was shown (`verdict`): `auto`, `manual` or `none` (Risk). For `accept`, each with its card's SHA-256, the commit that was held, the commit its branch stood at (`tip`), the tree the merge gives the branch (`tree`), and which of the walk's events holds the work (`held`). For `apply`, the package's SHA-256 (`package`); for `undo`, the id of the `apply` it undoes and the files that were not as it left them (`changed`). Both are for one walk, and are judged by the root helper (Apply). |
 
 A card's SHA-256 is taken over the card as JSON in UTF-8 with sorted keys, no spaces and no escapes. The signature is made with the namespace `lid-homelab`, so that it cannot pass for a signature made for something else, nor the other way round.
 
@@ -52,7 +52,7 @@ An `approve` holds for a walk when all of these are true:
 
 - its signature verifies against `approval.pub`;
 - it names this epic and this walk, with the SHA-256 of the card in the post;
-- the walk's last `approved` event names its id and the same mode.
+- the walk's last `approved` event names its id, the same mode and the same verdict.
 
 The runner asks at the moment it starts a walk. An `accept` holds in the same way, for the commit the walk's last `handed-in` event names, and for the one merge whose `tip` and `tree` it names. The runner asks at the moment it merges. The owner thus accepts what they were shown and not whatever the same work would do to a branch that has moved since. An acceptance also answers one hold and ends with it. It can be signed and the merge then fail, because the owner's own git is at work for one; when the owner returns or stops the walk after that, their no is the last word, and the same work handed in again is held again.
 

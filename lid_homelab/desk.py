@@ -20,14 +20,14 @@ from pathlib import Path
 from . import page, wire
 from .apply import Applier
 from .approval import Approval
-from .merge import Lab, NotTaken
+from .merge import Lab, NotTaken, plain
 from .record import Record, Refused, is_name
 from .runner import Runner
 
 LINE_LIMIT, BUNDLE_LIMIT = 30, 600
 MAX_OPEN = 32
 WAIT, WAIT_NEXT = 60, 15
-OWNER, AGENT = "owner", "agent"
+OWNER, AGENT, READER = "owner", "agent", "reader"
 WALK = {"epic": str, "walk": str}
 # verb: (who may ask, {key: type})
 VERBS = {
@@ -40,19 +40,22 @@ VERBS = {
     "ask": ((AGENT,), {**WALK, "question": str}),
     "hand-in": ((AGENT,), {**WALK, "bundle": int}),
     "wait": ((AGENT,), WALK),
+    "to-read": ((READER,), {}),
+    "read": ((READER,), {"id": str, "found": list, "model": str}),
+    "unread": ((READER,), {"id": str, "problem": str, "asked": str, "model": str}),
     "note": ((OWNER,), {"epic": str, "walk": (str, type(None)), "text": str}),
 }
 
 
 class Desk:
-    def __init__(self, state, lab, owner, agent):
-        """owner and agent are the accounts' numbers."""
+    def __init__(self, state, lab, owner, agent, reader=None, own=()):
+        """owner, agent and reader are the accounts' numbers; own is what else decides here (Risk)."""
         self.state = Path(state)
         self.record = Record(state)
         self.approval = Approval(self.record)
-        self.runner = Runner(self.record, self.approval, Lab(lab))
+        self.runner = Runner(self.record, self.approval, Lab(lab), own)
         self.applier = Applier(self.runner)
-        self.who = {agent: AGENT, owner: OWNER}
+        self.who = {agent: AGENT, owner: OWNER, **({} if reader is None else {reader: READER})}  # None is every stranger
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
         self.ending = False
         self.page = None
@@ -69,17 +72,31 @@ class Desk:
                 raise Refused("the desk is ending; ask again shortly")
             try:
                 yield
+                self.see_to_risk()
             finally:
                 self.changed.notify_all()
+
+    # @spec RISK-001, RISK-004
+    def see_to_risk(self):
+        """Whatever has just changed may be there to judge. It is done already, so no fault in this undoes it."""
+        try:
+            self.runner.risk.sweep()
+        except (Refused, OSError) as e:
+            print(f"what is to be judged for risk cannot be told now: {e}", file=sys.stderr)
 
     # @spec WORK-DESK-009, WORK-DESK-010
     def until(self, look, seconds):
         """What look() gives as soon as it gives something, or None after so many seconds."""
         end = time.monotonic() + seconds
         with self.changed:
-            while not (got := look()) and not self.ending and (left := end - time.monotonic()) > 0:
+            while True:
+                got = look()
+                if self.runner.risk.news:  # looking can judge something, which others wait to hear of
+                    self.runner.risk.news = False
+                    self.changed.notify_all()
+                if got or self.ending or (left := end - time.monotonic()) <= 0:
+                    return got
                 self.changed.wait(left)
-            return got
 
     # ---- The verbs ----
 
@@ -158,6 +175,22 @@ class Desk:
             self.record.add(epic, {"kind": "noted", "by": who, "text": text, **({} if walk is None else {"walk": walk})})
         return {}
 
+    # @spec RISK-042
+    def to_read(self, who):
+        return {"reading": self.until(self.runner.risk.offer, WAIT_NEXT)}
+
+    def read(self, who, id, found, model):
+        with self.change():
+            self.runner.risk.read(id, found, plain(model).strip() or "unknown")
+            self.runner.take_up()
+        return {}
+
+    def unread(self, who, id, problem, asked, model):
+        with self.change():
+            self.runner.risk.unread(id, plain(problem, 500).strip() or "The reader gave no reason.", asked == "yes", plain(model).strip() or "unknown")
+            self.runner.take_up()
+        return {}
+
     # @spec WORK-DESK-018
     def take_up(self):
         """Finish what a stop cut short. The desk answers meanwhile, and no fault in this ends it."""
@@ -187,6 +220,7 @@ class Desk:
 
     def approve(self, epic, walks, password):
         with self.change():
+            self.runner.risk.sweep()  # the owner may have changed their rules a moment ago
             self.approval.approve(password, epic, walks)
 
     def accept(self, epic, walk, card, commit, tip, tree, password):
@@ -341,11 +375,11 @@ def tell_systemd(word):
 # @spec WORK-DESK-012, WORK-DESK-016
 def main(config, path=wire.SOCKET, page_path=page.SOCKET):
     """Run the desk until it is told to stop."""
-    owner, agent = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account"))
+    owner, agent, reader = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account", "reader.account"))
     if os.getuid() != owner:
         raise Refused(f"the desk runs as {config['owner.account']}")
     os.umask(0o022)  # for the lab repo, whose files services read; what is the desk's own is made private by itself
-    desk = Desk(config["paths.state"], config["paths.lab"], owner, agent)
+    desk = Desk(config["paths.state"], config["paths.lab"], owner, agent, reader, [config[key] for key in ("agent.account", "reader.account", "paths.state")])
     desk.listen(path)
     page.serve(desk, page_path, owner, config["page.port"], config["owner.name"])
     tell_systemd("READY=1")

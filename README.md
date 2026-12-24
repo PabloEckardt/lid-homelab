@@ -4,7 +4,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Still to come are the risk check, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Fixed rules and a model judge the risk of each walk, and what has any waits for you. Still to come are measuring how good that judgement is, and the command that tells you why something is there. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
 
 ## Installing it
 
@@ -14,11 +14,11 @@ On a Debian 12 or later, or Fedora 43 or later, machine that you can afford to s
 sudo ./install.sh          # says what it will do, and asks first
 ```
 
-It makes an account for agents, with no root access, and installs Claude Code and LID for it. Nothing that decides about agents can be written by that account. The [installer's design](docs/intent/install/install-design.md) lists every file, folder and account it makes.
+It makes an account for agents, with no root access, and installs Claude Code and LID for it. Nothing that decides about agents can be written by that account. A second account runs the model that judges risk, and can do nothing else. The [installer's design](docs/intent/install/install-design.md) lists every file, folder and account it makes.
 
-It never asks for a password or a key. At the end it tells you how to log the agent account in to Claude Code yourself. If you mean to use a personal Claude plan for that, check that its terms allow it.
+It never asks for a password or a key. At the end it tells you how to log the two accounts in to Claude Code yourself. If you mean to use a personal Claude plan for that, check that its terms allow it.
 
-`sudo lid-homelab uninstall` takes the programs and settings off and keeps your data. With `--with-data` it removes the agent account and the record too. It never removes your lab repo.
+`sudo lid-homelab uninstall` takes the programs and settings off and keeps your data. With `--with-data` it removes the two accounts and the record too. It never removes your lab repo.
 
 ## Describing your lab
 
@@ -33,6 +33,12 @@ It asks what the lab is for, what runs in it, which data must survive and what a
 `lid-homelab page`, run on the lab machine, prints an ssh command to run on the computer you sit at, and the address to open there. The page opens no port on the lab machine and answers only your own login account. The first thing it asks for is a password, which approves work and is stored nowhere.
 
 An agent posts a request as an *epic*, made of *walks* of one change each. Nothing starts until you approve it. A walk that has a question, whose work you should look at, or that failed, stands at the top of the page. `lid-homelab attach <epic> <walk>` shows its session.
+
+## Risk
+
+Each walk is judged three times: its card when it is posted, its work before it is merged, and its scripts before you apply them. Fixed rules look for what always needs you, such as deleting data, touching disks, the network or passwords, or opening a port to other machines. What they let through, a model reads, together with the rules you gave in the interview. It can find a risk and never clear one.
+
+The page proposes that you drive a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. How often it is wrong has not been measured yet, so **you apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
 
 ## Changing the machine
 
@@ -56,6 +62,7 @@ python3 -m unittest discover -s tests -t .                # the tests
 node --test tests/page.test.mjs                           # what the page works out; Node 22 or later
 tests/browser/run                                         # the page in a real browser, cut off from the network
 bin/lid-homelab config check --file config.example.toml
+tools/score-risk                                          # how good the risk check is; asks a real model under your own login
 tests/system/run                                          # the installer and the services, as root in throwaway podman containers
 ```
 

@@ -34,7 +34,7 @@ test("what can be done in each state", () => {
 
 test("events in words", () => {
   assert.deepEqual(V.told({ kind: "asked", by: "agent", question: "Which?" }, "Alex"), ["The agent asked", "Which?"]);
-  assert.deepEqual(V.told({ kind: "approved", by: "owner", mode: "manual" }, "Alex"), ["Alex approved, manual", ""]);
+  assert.deepEqual(V.told({ kind: "approved", by: "owner", mode: "manual", verdict: "manual" }, "Alex"), ["Alex approved, manual", ""]);
   assert.deepEqual(V.told({ kind: "held", by: "desk", reasons: ["a", "b"] }, "Alex"), ["The desk held the work", "a\nb"]);
 });
 
@@ -89,4 +89,20 @@ test("what stands in the way of applying and undoing is said", () => {
   assert.equal(V.undoProblem(shown), "");
   assert.match(V.undoProblem({ ...shown, above: "a/b" }), /a\/b was applied later/);
   assert.equal(V.undoProblem({ ...shown, problem: "sudo lid-homelab trust" }), "sudo lid-homelab trust");
+});
+
+// @spec WORK-PAGE-040
+test("what a verdict proposes and says", () => {
+  const at = (card, waits = null) => ({ risk: { card, change: null, waits } }), low = { verdict: "auto", reasons: ["a"] }, high = { verdict: "manual", reasons: ["a", "b"] };
+  assert.deepEqual([at(null), at(low), at(high)].map(V.proposed), ["manual", "auto", "manual"]);
+  assert.deepEqual([at(null), at(low), at(high)].map(V.verdict), ["none", "auto", "manual"]);
+  assert.deepEqual(V.risk(at(low), "card"), ["Low risk", "a"]);
+  assert.deepEqual(V.risk(at(high), "card"), ["Drive this one yourself", "a\nb"]);
+  assert.match(V.risk(at(null, ""), "card")[0], /being read/);
+  assert.deepEqual(V.risk(at(null, "no login"), "card"), ["Its risk could not be read yet, so take it for risky", "no login"]);
+  const said = (mode, verdict) => V.told({ kind: "approved", by: "owner", mode, verdict }, "Alex")[0];
+  assert.equal(said("auto", "auto"), "Alex approved, auto");
+  assert.equal(said("auto", "manual"), "Alex approved, auto, against the verdict manual");
+  assert.equal(said("manual", "none"), "Alex approved, manual, before its risk was judged");
+  assert.deepEqual(V.told({ kind: "judged", by: "desk", about: "card", verdict: "auto", reasons: ["a"] }, "Alex"), ["The desk judged its risk: its card is auto", "a"]);
 });

@@ -21,7 +21,7 @@ NAMES_FILE = Path("~/.config/lid-homelab/private-names")
 ALLOW_FILE = ".privacy-allow"
 KINDS = ("ipv4", "ipv6", "mac", "email", "home", "host", "secret", "name", "binary")
 NEVER_ALLOWED = ("name", "secret")
-MADE_UP_ACCOUNTS = ("alex", "lidagent")
+MADE_UP_ACCOUNTS = ("alex", "lidagent", "lidreader")
 SCISSORS = re.compile(r"\S+ -{24} >8 -{24}")
 
 

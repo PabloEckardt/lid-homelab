@@ -31,7 +31,7 @@ Used by the session the hands start. It relies on LID's own skill for how a phas
 
 **In `auto` mode** nobody attends, and LID stops for its user at every phase. The owner's approval of the walk as `auto` is what LID calls an authorization to consolidate those stops, for the change on the card and no other. In their place:
 
-- The design and specs are reviewed before tests are written, and the whole change before it is handed in. The reviewer is a fresh agent that is given the card, the files and the diff, and not the walk's own account of them.
+- The design and specs are reviewed before tests are written, and the whole change before it is handed in. The reviewer is a fresh agent that is given the card, the files and the diff, and not the walk's own account of them. When the verdict on the card is `auto`, the first of the two is left out: low risk costs fewer tokens.
 - The session weighs each finding. It mends what would make the change wrong, unsafe or other than what the card says, and leaves the rest with a reason. A third round that still finds such a thing ends the walk with `fail`.
 
 **In `manual` mode** the owner attends in the session itself, and LID's stops stay as they are.

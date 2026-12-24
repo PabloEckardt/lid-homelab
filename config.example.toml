@@ -10,6 +10,10 @@ account = "alex"     # your login account
 [agent]
 account = "lidagent" # the account agent sessions run as; never yours
 
+[reader]
+account = "lidreader"        # the account the model that reads for risk runs as; neither yours nor the agents'
+model = "claude-sonnet-5-6"  # that model
+
 [paths]
 lab = "/srv/lid-homelab/lab"      # your lab repo
 work = "/srv/lid-homelab/work"    # where agents work

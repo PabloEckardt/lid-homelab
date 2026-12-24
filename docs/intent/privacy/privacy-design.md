@@ -21,7 +21,7 @@ It blocks and lets a person make an exception, because the other order publishes
 | `ipv6` | Global, unique-local and link-local addresses | The documentation ranges, and the bare base addresses of those three blocks and of `fd00::/8` |
 | `mac` | Six to fifteen pairs joined by colons or hyphens, as a firewall's log joins two addresses. A longer run is a key's fingerprint | All zeros, all ones, and the documentation range, when the run is one address |
 | `email` | Email addresses, with `%40` for the `@` too | `example` domains and the reserved test domains, GitHub's no-reply addresses, `git@github.com`, `noreply@anthropic.com`, and systemd unit names such as `backup@home.service` |
-| `home` | A folder under a `home` or `Users` folder in an absolute path or one that starts with a variable, its slashes escaped or not, and under a drive's `\Users` | The made-up accounts `alex` and `lidagent`; web addresses and relative paths, where `home` is a page |
+| `home` | A folder under a `home` or `Users` folder in an absolute path or one that starts with a variable, its slashes escaped or not, and under a drive's `\Users` | The made-up accounts `alex`, `lidagent` and `lidreader`; web addresses and relative paths, where `home` is a page |
 | `host` | Dotted names with `lan`, or `ts.net`, anywhere after the first label, so that `box.ts.net.crt` counts | — |
 | `secret` | The first line of a private key (PEM, OpenSSH, SSH2, PuTTY), and tokens that start `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk-`, `AKIA`, `ASIA`, `xox` and a letter, `xapp-`, `tskey-` or `AGE-SECRET-KEY-` and are as long as real ones | — |
 | `name` | Any entry of the private names list | — |

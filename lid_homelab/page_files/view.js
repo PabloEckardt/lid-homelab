@@ -18,7 +18,7 @@ export const LABELS = {
 };
 const DID = {
   posted: "posted", approved: "approved", started: "started", asked: "asked", answered: "answered", "handed-in": "handed in its work", returned: "returned the work",
-  held: "held the work", merged: "merged the work", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
+  held: "held the work", merged: "merged the work", judged: "judged its risk", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
   applying: "applied its change to the machine", "not-applied": "could not begin to apply it", applied: "saw the change applied and healthy", "rolled-back": "saw the change fail and be taken back",
   undoing: "undid its change", "not-undone": "could not begin to undo it", undone: "saw the change undone", broken: "saw the change fail and not be taken back whole", "set-aside": "set its change aside",
   trashed: "moved the epic to the trash", restored: "took the epic out of the trash",
@@ -54,6 +54,21 @@ export const hasSession = walk => ["running", "waiting", "checking"].includes(wa
 export const canStop = walk => ["approved", "running", "waiting", "checking", "held"].includes(walk.state);
 export const isBusy = epic => epic.walks.some(w => ["running", "waiting", "checking", "held"].includes(w.state) || ["applying", "undoing"].includes(w.machine));
 export const isDone = epic => epic.walks.every(w => w.state === "merged" && !["to-apply", "applying", "undoing", "rolled-back", "broken"].includes(w.machine));
+
+/** What becomes of a walk unless the owner chooses otherwise: what the verdict on its card proposes, and `manual` without one. */
+export const proposed = walk => walk.risk.card ? walk.risk.card.verdict : "manual";
+export const verdict = walk => walk.risk.card ? walk.risk.card.verdict : "none";
+
+/** What the owner is told of a verdict on a card or a change, as [words, reasons]. */
+export function risk(walk, about) {
+  const got = walk.risk[about], drive = about === "card";
+  if (got) return [got.verdict === "auto" ? "Low risk" : drive ? "Drive this one yourself" : "Look closely", got.reasons.join("\n")];
+  if (walk.risk.waits === null) return ["Its risk has not been judged", ""];
+  return walk.risk.waits ? ["Its risk could not be read yet, so take it for risky", walk.risk.waits] : ["Its risk is being read", ""];
+}
+
+/** Whether an event is beside a walk's course, and changes nothing about it. */
+export const isBeside = event => ["noted", "judged"].includes(event.kind);
 
 /** Which card has been read: another card under the same name is another card. */
 export const cardKey = (epic, walk) => `${epic.name}/${walk.name}/${walk.sha256}`;
@@ -103,7 +118,7 @@ export function count(n, one, more) {
 export function told(event, owner) {
   const who = { owner, agent: "The agent", desk: "The desk" }[event.by];
   const said = event.question ?? event.answer ?? event.reason ?? event.text ?? (event.reasons ? event.reasons.join("\n") : "");
-  const more = event.kind === "approved" ? `, ${event.mode}` : ["handed-in", "merged"].includes(event.kind) ? `, ${event.commit.slice(0, 10)}` : "";
+  const more = event.kind === "approved" ? `, ${event.mode}${event.verdict === event.mode ? "" : event.verdict === "none" ? ", before its risk was judged" : `, against the verdict ${event.verdict}`}` : event.kind === "judged" ? `: its ${event.about} is ${event.verdict}` : ["handed-in", "merged"].includes(event.kind) ? `, ${event.commit.slice(0, 10)}` : "";
   return [`${who} ${DID[event.kind] ?? event.kind}${more}`, said];
 }
 

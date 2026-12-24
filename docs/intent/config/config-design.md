@@ -23,6 +23,8 @@ A program that cannot be sure what the file means does not start. A misspelt key
 | `owner.name` | What the page and the agents call the owner | required |
 | `owner.account` | The owner's login account | required |
 | `agent.account` | The account agent sessions run as | `lidagent` |
+| `reader.account` | The account that the model which reads for risk runs as (`docs/intent/risk/risk-design.md` § The reader) | `lidreader` |
+| `reader.model` | That model, by the name Claude Code takes | `claude-sonnet-5-6` |
 | `paths.lab` | The owner's lab repo | `/srv/lid-homelab/lab` |
 | `paths.work` | Where walks' working trees are made, the one folder of the three that the agent account writes | `/srv/lid-homelab/work` |
 | `paths.state` | The record, approvals and verdicts | `/var/lib/lid-homelab` |
@@ -30,9 +32,10 @@ A program that cannot be sure what the file means does not start. A misspelt key
 
 ## What makes a value valid
 
-- **Accounts** are Linux account names: a lower-case letter or underscore, then up to 31 lower-case letters, digits, underscores or hyphens. Neither may be `root`, and the two must differ, because an agent sharing the owner's account can approve its own work.
+- **Accounts** are Linux account names: a lower-case letter or underscore, then up to 31 lower-case letters, digits, underscores or hyphens. None may be `root`, and the three must differ: an agent sharing the owner's account can approve its own work, and one sharing the reader's can judge it.
 - **Paths** are absolute, at least two folders deep, and written plainly: no `.` or `..`, no doubled or trailing slash, no control characters. None of the three, nor the config file's own folder, is the same as another or lies inside it, so that a folder the agent account may write never holds the record, the lab repo or this file. This is judged on the text. Whether a path passes through a link on the real machine is for the program that creates the folders.
 - **The name** is 1 to 100 characters with no control characters and is not blank.
+- **The model** is 1 to 100 letters, digits, dots, hyphens, underscores, colons, slashes, `@` or square brackets, and starts with a letter or digit.
 - **The port** is a whole number from 1024 to 65535.
 - **No other key** is accepted, at any level.
 

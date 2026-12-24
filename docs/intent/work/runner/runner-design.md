@@ -20,7 +20,7 @@ The desk offers a walk to the hands when it is ready (Record), its approval hold
 
 The hands then:
 
-1. `take` the walk: its card, its epic's request, its mode, and a bundle of the branch it goes into.
+1. `take` the walk: its card, its epic's request, its mode, the verdict on its card, and a bundle of the branch it goes into.
 2. Make `<paths.work>/<epic>/<walk>/`, a clone of the bundle with the branch `walk/<walk>` checked out, and beside it `<walk>.json`, which holds what `take` gave and the session's ID. What is there from an earlier try is moved aside to `<walk>.<n>` and never reused.
 3. Mark the folder as trusted in the agent account's `~/.claude.json`, the way Claude Code documents, so that no question about it waits at the start.
 4. Report `started` with the session ID and the commit it starts from. The desk refuses a commit that is not on the branch.
@@ -52,7 +52,7 @@ A session speaks to the desk through one command, `lid-homelab walk`:
 
 | Command | Does |
 |---|---|
-| `card` | Prints the walk's card, its epic's request and its mode |
+| `card` | Prints the walk's card, its epic's request, its mode and the verdict on its card |
 | `ask <question>` | Asks the owner, then waits for the answer and prints it |
 | `hand-in` | Bundles the branch's commits, hands them in, then waits for what became of them and prints it |
 | `wait` | Takes up a wait that was cut off |
@@ -93,6 +93,7 @@ git is always asked to end before it is made to, since a git that is killed leav
 **Held**, because the owner should look:
 
 - the walk's mode is `manual`;
+- the verdict on what the merge changes is `manual` (Risk);
 - it changes a file that tools run or obey when a repo is opened: a path with a part named `.claude`, `.vscode`, `.idea`, `.devcontainer`, `.husky` or `.githooks`, or whose last part is `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.envrc`, `.gitattributes`, `.gitmodules` or `.gitconfig`, whatever the case of its letters;
 - it adds a submodule, or a symbolic link that is absolute, leads out of the repo or into its `.git`, or has a `..` after a name, which may stand for another link;
 - the files it writes come to more than 200 MiB, each counted under every name it has;
@@ -103,6 +104,8 @@ git is always asked to end before it is made to, since a git that is killed leav
 Every reason that applies is given at once. Work that has both kinds of reason is returned, and nothing of returned work has reached the lab repo. For the rest, `handed-in` is written, the one branch is fetched to `refs/lid-homelab/in/<epic>/<walk>`, and the work is judged once more where it now is, since the owner may have done something meanwhile.
 
 Work that cannot be judged after that, because git fails, is held with git's reason.
+
+Work that no reason holds waits, `checking`, until its risk has been read (Risk). It is then judged once more, since the branch may have moved.
 
 ## Merging
 

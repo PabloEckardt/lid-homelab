@@ -58,4 +58,4 @@ lid-homelab post <file>
 
 If it is refused, it says everything that is wrong at once. Put that right and post again. If the `request` is refused for a character in it, ask the owner before you change their words.
 
-Then tell the owner in a few lines: the epic's name, its walks, anything you were unsure of, and which walks you would rather they drove themselves, because they delete data or touch storage, the network, remote access, secrets, backups or money. The owner chooses that when approving.
+Then tell the owner in a few lines: the epic's name, its walks and anything you were unsure of. Each card is then read for risk by somebody else, and the page proposes which walks the owner drives. The owner chooses that when approving. So name plainly in the card what a walk does to data, storage, the network, remote access, secrets, backups or money.

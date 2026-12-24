@@ -26,6 +26,9 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-023**: The page shall empty a password's field after every try, and the desk shall write no password to its log.
 - [x] **WORK-PAGE-024**: While any part of the card of a walk that is chosen for approval has not been on the screen, its button to approve shall not work and shall say which card is unread.
 - [x] **WORK-PAGE-025**: While the changes of held work have not been shown, or were cut and the owner has not said that they looked at the rest, the page's button to accept shall not work and shall say why.
+- [x] **WORK-PAGE-040**: Beside each walk that can be approved, the page shall show the verdict on its card with the reasons, or why there is none yet, and shall choose the verdict's mode beforehand, and `manual` while there is none.
+- [x] **WORK-PAGE-041**: When a verdict arrives after the owner has chosen a mode for that walk or has begun to type the password, the page shall leave the mode as it is.
+- [x] **WORK-PAGE-042**: The page shall show the verdict on a change that can be applied, with its reasons, above the change's scripts.
 - [x] **WORK-PAGE-039**: When merging held work would change something else than the page first showed for that hold, the page shall say so, and its button to accept shall not work until the owner has said that they looked again.
 
 ## What the page shows

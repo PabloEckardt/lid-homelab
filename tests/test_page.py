@@ -239,7 +239,7 @@ class Acting(Base):
     # @spec WORK-PAGE-020, WORK-PAGE-022
     def test_approve(self):
         self.record.post(json.dumps(post("photos", walks=[card(scope=["services/**"])])).encode(), "agent")
-        walks = {"one": {"card": card_hash(self.record.epic("photos").walks["one"].card), "mode": "auto"}}
+        walks = {"one": {"card": card_hash(self.record.epic("photos").walks["one"].card), "mode": "auto", "verdict": "none"}}
         status, got = self.do("approve", epic="photos", walks=walks, password="not the password")
         self.assertEqual((status, got["wrong_password"], self.kinds()), (409, True, []))
         status, got = self.do("approve", epic="photos", walks={"one": {**walks["one"], "card": "0" * 64}}, password=PASSWORD)

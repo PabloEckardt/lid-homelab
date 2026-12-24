@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import wire
 from .approval import WrongPassword, handed_in
 from .merge import NotTaken, plain
-from .record import MACHINE_BUSY, MACHINE_WAITS, MARKS, Refused, card_hash, marks, text_problem
+from .record import BESIDE, MACHINE_BUSY, MACHINE_WAITS, MARKS, Refused, card_hash, marks, text_problem
 
 SOCKET = "/run/lid-homelab/page.sock"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
@@ -64,7 +64,7 @@ def waiting(epic, blocked, quiet):
         return []
     found = []
     for walk in epic.walks.values():
-        last = next((e for e in reversed(walk.events) if e["kind"] != "noted"), {})
+        last = next((e for e in reversed(walk.events) if e["kind"] not in BESIDE), {})
         key = (epic.name, walk.name)
         label, text = {"posted": ("approve", ""), "waiting": ("question", last.get("question")), "held": ("look", "\n".join(last.get("reasons", []))),
                        "failed": ("failed", last.get("reason")), "stopped": ("stopped", "")}.get(walk.state, (None, None))
@@ -88,7 +88,8 @@ def view(desk, name):
     epics = []
     for epic in desk.record.epics():
         walks = [{"name": w.name, "state": w.state, "card": w.card, "sha256": card_hash(w.card), "events": w.events, "commit": handed_in(w), "machine": w.machine,
-                  "kept": kept.get((epic.name, w.name)), "quiet": w.state == "running" and (epic.name, w.name) in runner.quiet} for w in epic.walks.values()]
+                  "kept": kept.get((epic.name, w.name)), "quiet": w.state == "running" and (epic.name, w.name) in runner.quiet,
+                  "risk": {"card": runner.risk.on_card(epic.name, w), "change": w.verdict("change"), "waits": runner.risk.problem(epic.name, w.name)}} for w in epic.walks.values()]
         epics.append({"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "walks": walks,
                       "request": epic.post and epic.post["request"], "done": epic.post and epic.post["done"], "events": epic.events,
                       "waiting": waiting(epic, runner.blocked, runner.quiet)})

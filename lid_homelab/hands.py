@@ -277,7 +277,7 @@ class Session:
         return wire.ask(verb, path=self.path, epic=self.epic, walk=self.walk, **more)
 
     def card(self):
-        return json.dumps({k: self.told[k] for k in ("epic", "mode", "request", "done", "card")}, indent=1, ensure_ascii=False)
+        return json.dumps({k: self.told.get(k) for k in ("epic", "mode", "risk", "request", "done", "card")}, indent=1, ensure_ascii=False)
 
     # @spec WORK-RUNNER-020, WORK-RUNNER-021, WORK-RUNNER-032
     def wait(self):

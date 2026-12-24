@@ -20,6 +20,8 @@ KEYS = {
     "owner.name": REQUIRED,
     "owner.account": REQUIRED,
     "agent.account": "lidagent",
+    "reader.account": "lidreader",
+    "reader.model": "claude-sonnet-5-6",
     "paths.lab": "/srv/lid-homelab/lab",
     "paths.work": "/srv/lid-homelab/work",
     "paths.state": "/var/lib/lid-homelab",
@@ -27,6 +29,7 @@ KEYS = {
 }
 TABLES = {key.split(".")[0] for key in KEYS if "." in key}
 PATHS = [key for key in KEYS if key.startswith("paths.")]
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")
 ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 
 
@@ -134,14 +137,20 @@ def parse(data):
 def _judge(values):
     problems = []
 
-    accounts = {key: values[key] for key in ("owner.account", "agent.account") if key in values}
+    accounts = {key: values[key] for key in ("owner.account", "agent.account", "reader.account") if key in values}
     for key, account in accounts.items():
         if not (isinstance(account, str) and ACCOUNT.fullmatch(account)):
             problems.append(f"{key} is not a Linux account name")
         elif account == "root":
             problems.append(f"{key} may not be root")
-    if len(accounts) == 2 and accounts["owner.account"] == accounts["agent.account"]:
-        problems.append("owner.account and agent.account are the same; an agent with your account could approve its own work")
+    for one, two, why in (("owner.account", "agent.account", "an agent with your account could approve its own work"),
+                          ("owner.account", "reader.account", "what agents write would be read by a program with all your rights"),
+                          ("agent.account", "reader.account", "an agent could judge its own work")):
+        if one in accounts and accounts[one] == accounts[two]:
+            problems.append(f"{one} and {two} are the same; {why}")
+
+    if not (isinstance(values["reader.model"], str) and MODEL.fullmatch(values["reader.model"])):  # @spec CONFIG-013
+        problems.append("reader.model must be a model's name as Claude Code takes it, such as claude-sonnet-5-6")
 
     sound = [key for key in PATHS if _plain_path(values[key])]
     problems += [f"{key} must be a plain absolute path at least two folders deep, such as {KEYS[key]}"

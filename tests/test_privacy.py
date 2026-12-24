@@ -122,7 +122,7 @@ class Finds(Repo):
                             "'" + S + "home/alexander'", S + "home/alexé/x", S + "home/élodie", S + "home//sam", S + "var/home/sam",
                             S + "mnt/disk/home/sam", "$ROOT" + S + "home/sam", "C:\\Users" + "\\Élodie", "c:\\users" + "\\sam",
                             "file://" + S + "home/sam", '"' + "\\/home" + '\\/sam\\/x"', "s/" + "\\/home" + "\\/sam//"],
-                   ["/home/alex", "/home/alex/lab", "/Users/alex.", "/home/lidagent/x", "/home/<you>", "/home/$USER", "/home",
+                   ["/home/alex", "/home/alex/lab", "/Users/alex.", "/home/lidagent/x", "/home/lidreader", "/home/<you>", "/home/$USER", "/home",
                     "https://example.com/home/page", "src/pages/home/view.js"])
 
     # @spec PRIVACY-006

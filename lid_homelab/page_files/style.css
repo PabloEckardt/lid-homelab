@@ -57,6 +57,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--run); outline-offset: 2px; }
 .form { display: grid; gap: 12px; justify-items: start; margin-top: 12px; }
 .form > div { width: 100%; }
+.risk { border-left: 4px solid var(--owner); background: var(--owner-bg); padding: 8px 12px; margin: 8px 0 0; border-radius: 0 7px 7px 0; }
+.risk.low { border-color: var(--good); background: var(--good-bg); }
+.risk p { margin: 0; }
 .picks { display: grid; gap: 8px; width: 100%; margin: 0; padding: 0; border: 0; }
 .picks > .row { padding: 8px 0; border-top: 1px solid var(--line); }
 .told { margin: 0; }

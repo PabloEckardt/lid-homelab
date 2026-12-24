@@ -23,6 +23,8 @@ POST_KEYS = ("name", "request", "done", "walks")
 CARD_KEYS = ("name", "waits_on", "change", "why", "validate", "scope", "merge_into")
 WHO = ("owner", "agent", "desk")
 MODES = ("auto", "manual")
+VERDICTS = (*MODES, "none")
+BESIDE = ("noted", "judged")  # kinds of event that change nothing about a walk
 
 
 class Refused(Exception):
@@ -189,7 +191,8 @@ def is_commit(value):
 RUNNING = ("running", "waiting", "checking", "held")
 # kind: (what it adds, the walk's states it is allowed in, the state it gives)
 WALK_EVENTS = {
-    "approved": ({"mode": lambda v: v in MODES, "approval": lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{32}", v)},
+    "approved": ({"mode": lambda v: v in MODES, "approval": lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{32}", v),
+                  "verdict": lambda v: v in VERDICTS},
                  ("posted", "failed", "stopped"), "approved"),
     "started": ({"session": lambda v: is_text(v) and "\n" not in v and len(v) <= 200, "base": is_commit}, ("approved",), "running"),
     "asked": ({"question": is_text}, ("running",), "waiting"),
@@ -222,12 +225,22 @@ MACHINE_EVENTS = {
 MACHINE_WAITS, MACHINE_BUSY = ("to-apply", "rolled-back", "broken"), ("applying", "undoing")
 EPIC_EVENTS = {"posted": {}, "closed": {}, "trashed": {}, "restored": {}}
 NOTE = {"text": is_text}
+# @spec RISK-009
+JUDGED = {"about": lambda v: v in ("card", "work", "change"), "of": lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v), "verdict": lambda v: v in MODES,
+          "reasons": lambda v: isinstance(v, list) and v and all(map(is_text, v)), "model": lambda v: v is None or is_text(v) and len(v) <= 200}
 
 
 class Walk:
     def __init__(self, card):
         self.name, self.card, self.state, self.events = card["name"], card, "posted", []
         self.machine = None  # how its change stands on the machine, once it is merged and has one
+
+    def last(self, kind):
+        return next((e for e in reversed(self.events) if e["kind"] == kind), None)
+
+    def verdict(self, about, of=None):
+        """The last verdict on its card, its work or its change, or None; with `of`, the one on exactly that content."""
+        return next((e for e in reversed(self.events) if e["kind"] == "judged" and e["about"] == about and of in (None, e["of"])), None)
 
 
 class Epic:
@@ -259,10 +272,10 @@ class Epic:
     def problem(self, event):
         """Why this event cannot come next, or None."""
         kind, name = event.get("kind"), event.get("walk")
-        if not isinstance(kind, str) or kind not in {*WALK_EVENTS, *MACHINE_EVENTS, *EPIC_EVENTS, "noted"}:
+        if not isinstance(kind, str) or kind not in {*WALK_EVENTS, *MACHINE_EVENTS, *EPIC_EVENTS, *BESIDE}:
             return "there is no such kind of event"
-        about_walk = kind in WALK_EVENTS or kind in MACHINE_EVENTS or kind == "noted" and "walk" in event
-        adds = WALK_EVENTS[kind][0] if kind in WALK_EVENTS else MACHINE_EVENTS[kind][0] if kind in MACHINE_EVENTS else NOTE if kind == "noted" else EPIC_EVENTS[kind]
+        about_walk = kind in WALK_EVENTS or kind in MACHINE_EVENTS or kind == "judged" or kind == "noted" and "walk" in event
+        adds = WALK_EVENTS[kind][0] if kind in WALK_EVENTS else MACHINE_EVENTS[kind][0] if kind in MACHINE_EVENTS else {"noted": NOTE, "judged": JUDGED}.get(kind) or EPIC_EVENTS[kind]
         keys = {"at", "kind", "by", *adds, *(["walk"] if about_walk else [])}
         if set(event) - ({"change"} if kind == "merged" and event.get("change") is True else set()) != keys:
             return f"a {kind} event has the keys {', '.join(sorted(keys))}"
@@ -278,6 +291,8 @@ class Epic:
             return "posted comes first, and once"
         if kind in ("noted", "posted"):
             return None
+        if kind == "judged":
+            return f"{self.name} is trashed" if self.over == "trashed" else None
         if kind == "restored":
             return None if self.over == "trashed" else f"{self.name} is not trashed"
         if self.over and not (self.over == "closed" and kind in MACHINE_EVENTS):

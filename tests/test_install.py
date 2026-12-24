@@ -63,7 +63,7 @@ class Decisions(unittest.TestCase):
     # @spec INSTALL-034
     def test_agent_commands_have_a_limit(self):
         with mock.patch.object(install, "run") as run:
-            install.as_agent("lidagent", "true")
+            install.as_account("lidagent", "true")
         self.assertEqual(run.call_args.kwargs["timeout"], 180)
 
     # @spec INSTALL-056

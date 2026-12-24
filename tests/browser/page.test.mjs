@@ -107,6 +107,23 @@ test("the password comes first", async () => {
 // @spec WORK-PAGE-024, WORK-PAGE-022, WORK-PAGE-023, WORK-PAGE-031
 test("approving takes the whole card on the screen, and the right password", async () => {
   await go("#/photo-backup");
+  // @spec WORK-PAGE-040, WORK-PAGE-041
+  const chosen = () => run("return ['nightly-timer', 'mail-on-failure'].map(w => document.getElementById(`p-approve-photo-backup/${w}-auto`).checked)");
+  await sees("Its risk is being read.");
+  assert.deepEqual(await chosen(), [false, false]);
+  await tell("unread", "Claude Code failed: Not logged in");
+  await sees("Its risk could not be read yet, so take it for risky:");
+  await sees("Not logged in");
+  await run("document.getElementById('p-approve-photo-backup/mail-on-failure-auto').click()");
+  await type("f-approve-photo-backup-password", "half");
+  await tell("read", { "nightly-timer": "low", "mail-on-failure": "high" }, `A mail could carry a password. ${EVIL}`);
+  await sees("Drive this one yourself:");
+  await sees("Low risk:");
+  assert.deepEqual(await chosen(), [false, true], "the mode changed under a password that was being typed");
+  await run("const e = document.getElementById('f-approve-photo-backup-password'); e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true }))");
+  await tell("event", "photo-backup", "nightly-timer", "noted", { text: "So that it is drawn anew." });
+  await sleep(1200);
+  assert.deepEqual(await chosen(), [true, true], "the verdict's mode is not chosen, or the owner's own choice was lost");
   await until("/Read the whole card first: .*mail-on-failure/.test(document.querySelector('main').innerText)", "it does not say what is unread");
   assert.ok(await run("return document.getElementById('b-approve-photo-backup').disabled"));
   await picture("3-epic");
@@ -215,6 +232,9 @@ test("held work is looked at and merged", async () => {
 test("a change is read, applied to the machine and undone", async () => {
   await sees("On the machine");
   await sees("ready to apply");
+  await sees("Look closely:");  // @spec WORK-PAGE-042
+  await sees("It touches backups: ");
+  assert.ok(await run("const e = document.querySelector('.risk.high'); return Boolean(e.compareDocumentPosition(document.querySelector('.script')) & Node.DOCUMENT_POSITION_FOLLOWING)"), "the verdict comes after the scripts");
   await sees("services/hello.txt");
   await sees("does not know your password yet");
   assert.ok(await run("return document.getElementById('b-apply-photo-backup/nightly-timer').disabled"));

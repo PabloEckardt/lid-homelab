@@ -76,7 +76,7 @@ Times are shown in the time zone of the owner's browser.
 
 **On the machine.** Where a merged walk ships a change, its screen shows that change, what became of it and what can be done about it, above all else, with what was merged folded away: `docs/intent/apply/apply-design.md` § On the page.
 
-**Approving.** Every walk that can be approved is listed with its mode, `auto` chosen beforehand, and can be left out. The button names how many walks it approves. While any part of a card has not been on the screen, the button says to read it first. Going to the end of a long card is not enough: an approval of what was never opened is no approval.
+**Approving.** Every walk that can be approved is listed with the verdict on its card and the reasons, and with its mode, and can be left out. The verdict's mode is chosen beforehand, and `manual` while there is no verdict. The owner may choose the other one, and what they sign names the verdict they were shown (Risk). The button names how many walks it approves. While any part of a card has not been on the screen, the button says to read it first. Going to the end of a long card is not enough: an approval of what was never opened is no approval.
 
 **An action is about what was shown.** Each sends what the owner had in front of them: the card's SHA-256, the held commit with the merge that was shown, or how many events the walk had. When that has changed, the desk refuses, and the page shows the new state.
 

@@ -86,6 +86,7 @@ class Approval:
     def __init__(self, record):
         self.record = record
         self.folder = record.folder.parent / "key"
+        self.verdict_on = lambda epic, walk: walk.verdict("card")  # what the owner is shown of a walk's risk; the runner knows better
         self.checked = {}  # what has been verified: ssh-keygen takes a while, and is asked often
 
     def has_key(self):
@@ -132,7 +133,7 @@ class Approval:
 
     # @spec WORK-APPROVAL-020, WORK-APPROVAL-021, WORK-APPROVAL-022
     def approve(self, password, name, chosen):
-        """chosen: {walk: {"card": the SHA-256 of the card the owner saw, "mode": ...}}. Returns the approval's id."""
+        """chosen: {walk: {"card": the SHA-256 of the card the owner saw, "mode": ..., "verdict": the one they saw on it, or "none"}}. Returns the approval's id."""
         epic = self.record.sound(name)
         if not isinstance(chosen, dict) or not chosen:
             raise Refused("name at least one walk to approve")
@@ -141,12 +142,14 @@ class Approval:
         for walk, choice in chosen.items():
             if walk not in epic.walks:
                 problems.append(f"{name} has no walk {str(walk)[:60]}")
-            elif not isinstance(choice, dict) or set(choice) != {"card", "mode"} or choice["mode"] not in MODES:
+            elif not isinstance(choice, dict) or set(choice) != {"card", "mode", "verdict"} or choice["mode"] not in MODES:
                 problems.append(f"{walk}: choose auto or manual")
             elif choice["card"] != card_hash(epic.walks[walk].card):
                 problems.append(f"{walk}: its card is not the one you were shown; read it again")
+            elif choice["verdict"] != (self.verdict_on(name, epic.walks[walk]) or {"verdict": "none"})["verdict"]:  # @spec WORK-APPROVAL-024
+                problems.append(f"{walk}: the verdict on its risk is not the one you were shown; look at it again")
             else:
-                event = {"kind": "approved", "by": "owner", "walk": walk, "mode": choice["mode"], "approval": number}
+                event = {"kind": "approved", "by": "owner", "walk": walk, "mode": choice["mode"], "approval": number, "verdict": choice["verdict"]}
                 why = epic.problem({"at": now(), **event})
                 problems += [why] if why else []
                 events.append(event)
@@ -251,7 +254,7 @@ class Approval:
         if not approved:
             return None
         mode = approved[-1]["mode"]
-        want = {"card": card_hash(epic.walks[walk].card), "mode": mode}
+        want = {"card": card_hash(epic.walks[walk].card), "mode": mode, "verdict": approved[-1]["verdict"]}
         return mode if self.statement(name, approved[-1]["approval"], "approve").get(walk) == want else None
 
     # @spec WORK-APPROVAL-032

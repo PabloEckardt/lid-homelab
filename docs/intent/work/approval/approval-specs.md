@@ -15,9 +15,10 @@ Design: `approval-design.md`. Code: `lid_homelab/approval.py`, `bin/askpass`. Te
 
 ## Approving
 
-- [x] **WORK-APPROVAL-020**: When the owner approves walks of an epic with the right password, approval shall store one signed statement with the keys of the design's table and add an `approved` event with its id and the walk's mode for each walk.
+- [x] **WORK-APPROVAL-020**: When the owner approves walks of an epic with the right password, approval shall store one signed statement with the keys of the design's table and add an `approved` event with its id, the walk's mode and the verdict on its card for each walk.
 - [x] **WORK-APPROVAL-021**: If one of the walks cannot be approved in its state, is not in the epic, or has a mode other than `auto` or `manual`, or no walk is named, then approval shall approve none.
 - [x] **WORK-APPROVAL-022**: When the owner approves, they shall name each walk with the SHA-256 of the card they were shown; if one differs from the card in the post, then approval shall approve none.
+- [x] **WORK-APPROVAL-024**: When the owner approves, they shall name for each walk the verdict on its card that they were shown; if it is not the one that the record has now, then approval shall approve none.
 - [x] **WORK-APPROVAL-023**: When the owner accepts held work with the right password, approval shall store a signed `accept` statement with the commit that is held, where its branch stands and the tree the merge gives it; if the walk is not held or another commit is held than the owner names, then approval shall store none.
 
 ## Whether an approval holds

@@ -90,7 +90,7 @@ class Asking(unittest.TestCase):
             wire.ask("show", path="/nonexistent/s")
 
 
-RUN = (("approved", {"mode": "auto", "approval": "0" * 32}), ("started", {"session": "s", "base": "a" * 40}))
+RUN = (("approved", {"mode": "auto", "approval": "0" * 32, "verdict": "none"}), ("started", {"session": "s", "base": "a" * 40}))
 
 
 class Agent(Base):
@@ -311,7 +311,7 @@ class Owner(Base):
         self.ask("post", post=json.dumps(post()))
         self.ask("note", epic="photo-backup", walk="one", text="Later.")
         self.ask("note", epic="photo-backup", walk=None, text="Later.")
-        self.assertEqual([(e["kind"], e["by"]) for e in self.ask("show", epic="photo-backup")["epics"][0]["events"]],
+        self.assertEqual([(e["kind"], e["by"]) for e in self.ask("show", epic="photo-backup")["epics"][0]["events"] if e["kind"] != "judged"],
                          [("posted", "owner"), ("noted", "owner"), ("noted", "owner")])
         for verb, more in (("next", {"sessions": []}), ("ask", {"epic": "photo-backup", "walk": "one", "question": "x"})):
             self.refused(verb, "may not", **more)

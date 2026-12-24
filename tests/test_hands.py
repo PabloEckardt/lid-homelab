@@ -280,8 +280,11 @@ class Keeping(Base):
         self.stop_desk()
         with mock.patch.object(hands, "AGAIN", 0.05), mock.patch.object(hands, "log") as log:
             t = threading.Thread(target=self.hands.serve)
+            self.addCleanup(self.hands.stop.set)
             t.start()
-            time.sleep(0.2)
+            end = time.monotonic() + 20
+            while log.call_count < 2 and time.monotonic() < end:
+                time.sleep(0.02)
             self.assertGreater(log.call_count, 1)
             self.begin()
             self.epic("mail", card("two", scope=["mail/**"]))

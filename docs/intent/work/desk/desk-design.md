@@ -40,6 +40,8 @@ The account at the other end is read from the socket (`SO_PEERCRED`), never from
 | `wait` | yes | no | Waits for the answer to a question, or for what became of the work |
 | `note` | no | yes | Adds a note |
 
+The reader's account may ask for a reading (`to-read`, which waits as `next` does), and say what came of it (`read`, `unread`): Risk. It may ask for nothing else, and no other account may ask for these.
+
 Any other account is refused, root included: a program running as root has no need to ask.
 
 What is only the owner's, approving above all, goes through the page and not this socket (Page).

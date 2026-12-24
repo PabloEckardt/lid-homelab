@@ -22,7 +22,7 @@ Every walk gets a *verdict*: `auto`, where an agent carries it through, or `manu
 
 A verdict is reached three times, each on firmer evidence: on the walk's card when it is posted, on the actual diff before it merges, and on the exact commands before they are applied. A walk whose risk rises on the way stops and waits for the owner.
 
-Fixed rules come first. A walk is `manual` when it deletes data, or touches storage, the network or remote access, secrets or logins, public exposure, backups, firmware or power, or money; when it has no tested undo; or when it changes the rules themselves. A model then reads what the rules passed, and it can only raise the risk. When it is unsure, fails or cannot be reached, the verdict is `manual`.
+Fixed rules come first. A walk is `manual` when it deletes data, or touches storage, the network or remote access, secrets or logins, public exposure, backups, firmware or power, or money; when it has no tested undo; or when it changes the rules themselves. A model then reads what the rules passed, under an account of its own that can do nothing else, and it can only raise the risk. When it is unsure, fails or cannot be reached, the verdict is `manual`.
 
 ### Applying is a step of its own
 
@@ -96,7 +96,7 @@ graph TD
 | Work | `docs/intent/work/`: the record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh. A sub-HLD that roots `WORK`. | Built |
 | Onboarding | `docs/intent/onboarding/`: the first-run interview, which asks the owner about their lab, and the lab repo it writes. Owns `ONBOARD`. | Built |
 | Apply | `docs/intent/apply/`: the change that a walk ships for the machine, reading and signing it on the page, and the root helper that carries it out and takes it back. Owns `APPLY`. | Built |
-| Risk | The rules, the model's reading, the verdicts and their calibration | To design |
+| Risk | `docs/intent/risk/`: the rules, the model's reading, the verdicts on a card, on work and on a change, and how good they are on labelled cases. Owns `RISK`. What a good score opens is still to be designed. | Built |
 | Why | The trail from a service or file back to the request behind it | To design |
 
 They are built in that order.
@@ -105,8 +105,9 @@ They are built in that order.
 
 | Account | Runs | May write |
 |---|---|---|
-| The owner | The page, the runner, and the risk check | The record, approvals, their lab repo |
+| The owner | The page, the runner, and the rules of the risk check | The record with its verdicts, approvals, their lab repo |
 | The agent account | Agent sessions | Its walks' working trees |
+| The reader's account | The model that reads for risk, with no tools | Nothing but its own login |
 | root | The apply helper and the installer | The machine, the config file |
 
 ## Key Design Decisions

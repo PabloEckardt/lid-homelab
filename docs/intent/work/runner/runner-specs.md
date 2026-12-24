@@ -48,6 +48,7 @@ Design: `runner-design.md`. Code: `lid_homelab/merge.py` (taking work back), `li
 - [x] **WORK-RUNNER-052**: The desk shall hold what the merge changes on the branch to the same reasons as what the work's commits change, and shall merge no other tree than the one it judged.
 - [x] **WORK-RUNNER-053**: If the work has more than 1,000 commits, then the desk shall return it; if the files it writes come to more than 200 MiB, one that has several names counted under each, then the desk shall hold it.
 - [x] **WORK-RUNNER-054**: If work that is in the lab repo cannot be judged or merged because of a fault, then the desk shall hold it with the reason, and when the record could not be written, shall take the walk up again the next time the hands ask what is next.
+- [x] **WORK-RUNNER-065**: If the record refuses what would settle a walk, then the desk shall hold that walk and go on with the others.
 - [x] **WORK-RUNNER-055**: While the owner is in the middle of a rebase of the branch, the desk shall hold the work.
 - [x] **WORK-RUNNER-056**: When the desk stops git, it shall stop all that git started as well; and the desk's use of git shall leave no process running, no file open and nothing written in the system's shared temporary folder.
 

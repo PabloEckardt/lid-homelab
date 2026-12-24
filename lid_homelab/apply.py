@@ -138,6 +138,17 @@ def problems_of(lab, tree, epic, walk):
     return problems
 
 
+def package_of(lab, epic, walk):
+    """The package's text, from the walk's merge commit."""
+    commit = next((e["commit"] for e in walk.events if e["kind"] == "merged" and e.get("change")), None)
+    if commit is None:
+        raise Refused(f"{walk.name} has no change to apply")
+    change, problems = change_of(lab, commit, epic, walk.name)
+    if problems or not change:
+        raise Refused("the change cannot be read as it was merged", *problems)
+    return json.dumps({"format": 1, "epic": epic, "walk": walk.name, "commit": commit, **change}, sort_keys=True)
+
+
 class Applier:
     """Every method but look is called with the desk's lock held."""
 
@@ -149,16 +160,6 @@ class Applier:
             return wire.ask(verb, path=self.socket, who="the root helper", **more)
         except wire.Refusal as e:
             raise Refused(*e.reasons) from None
-
-    def package(self, lab, epic, walk):
-        """The package's text, from the walk's merge commit."""
-        commit = next((e["commit"] for e in walk.events if e["kind"] == "merged" and e.get("change")), None)
-        if commit is None:
-            raise Refused(f"{walk.name} has no change to apply")
-        change, problems = change_of(lab, commit, epic, walk.name)
-        if problems or not change:
-            raise Refused("the change cannot be read as it was merged", *problems)
-        return json.dumps({"format": 1, "epic": epic, "walk": walk.name, "commit": commit, **change}, sort_keys=True)
 
     @staticmethod
     def last(walk, kind):
@@ -179,7 +180,7 @@ class Applier:
             for walk in other.walks.values() if not other.damaged else ():
                 if walk.machine != "applied" or (other.name, walk.name) == (epic, name):
                     continue
-                theirs = json.loads(self.package(lab, other.name, walk))
+                theirs = json.loads(package_of(lab, other.name, walk))
                 if both(mine["touches"], theirs["touches"]) and (before(mine["commit"], theirs["commit"]) or not before(theirs["commit"], mine["commit"])
                                                                  and merged(other.name, walk.name) >= merged(epic, name)):
                     return f"{other.name}/{walk.name}"
@@ -191,7 +192,7 @@ class Applier:
         with change():
             walk = self.runner.walk(epic, name)[1]
             later_lab = Lab(self.runner.lab.repo)
-            package = self.package(later_lab, epic, walk)
+            package = package_of(later_lab, epic, walk)
             later = self.later(later_lab, epic, name, package) if walk.machine in NEEDS else None
             applied = self.last(walk, "applying") if walk.machine == "applied" else None
         got = {**json.loads(package), "package": hashlib.sha256(package.encode()).hexdigest(), "later": later, "changed": [], "above": None, "problem": None}
@@ -233,7 +234,7 @@ class Applier:
         walk = self.runner.walk(epic, name)[1]
         self.may(epic, name, "applying", package=package)
         lab = self.runner.lab
-        text = self.package(lab, epic, walk)
+        text = package_of(lab, epic, walk)
         if hashlib.sha256(text.encode()).hexdigest() != package:
             raise Refused("this is not the change your page showed; look at it again")
         later = self.later(lab, epic, name, text)

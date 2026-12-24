@@ -115,6 +115,20 @@ class Lab:
         git(LAB, "commit", "-q", "-m", "moved")
         self.event(epic, walk, "noted", text="Now it does." if to else "Nothing to do with it.")
 
+    def read(self, risks, reason):
+        """What the reader does: the next thing to read has these risks, by walk."""
+        judge = self.desk.runner.risk
+        with self.desk.change():
+            for reading in judge.wanted.values():
+                reading.due = 0
+            got = judge.offer()
+            judge.read(got["id"], [{"walk": w, "risk": risks[w], "reason": reason} for w in got["walks"]], "a-model")
+            self.desk.runner.take_up()
+
+    def unread(self, problem):
+        with self.desk.change():
+            self.desk.runner.risk.unread(self.desk.runner.risk.offer()["id"], problem, False, "a-model")
+
     def trust(self):
         root.put_key(TOP / "root", " ".join(self.desk.approval.public_key().split()[:2]))
 

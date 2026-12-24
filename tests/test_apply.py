@@ -353,7 +353,7 @@ class Applying(Base):
         self.applier.undo(PASSWORD, "photos", "one", [])
         self.settled()
         with mock.patch.object(apply.wire, "ask", side_effect=[{"problem": None}, apply.wire.Broken("cut off")]):  # the desk ends before it was handed over
-            self.applier.apply(PASSWORD, "photos", "one", json.loads('"%s"' % hashlib.sha256(self.applier.package(self.runner.lab, "photos", self.record.epic("photos").walks["one"]).encode()).hexdigest()))
+            self.applier.apply(PASSWORD, "photos", "one", json.loads('"%s"' % hashlib.sha256(apply.package_of(self.runner.lab, "photos", self.record.epic("photos").walks["one"]).encode()).hexdigest()))
         self.assertEqual(self.on(), "applying")
         self.restart()
         self.settled()

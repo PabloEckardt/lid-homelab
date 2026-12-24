@@ -41,6 +41,8 @@ A change is checked when the work is handed in. Work whose change is not sound i
 
 A merged walk with a change shows, under *On the machine*, all of the package: what it touches, the three scripts, and every file they use. **The button to apply works once every part of that has been on the screen,** as with a card. It takes the password.
 
+The verdict on its risk stands above the scripts, with the reasons (Risk).
+
 The owner can set a change aside instead, which needs no password and can be taken up again. While a change is carried out, and afterwards, the page shows what its scripts said.
 
 Each apply is one change. Until the risk check is trusted, each needs the owner (`docs/high-level-design.md` § Calibrated before trusted).

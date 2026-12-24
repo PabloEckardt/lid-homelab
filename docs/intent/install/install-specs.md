@@ -63,8 +63,12 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-062**: When the installer has finished on a machine that systemd runs, with SELinux enforcing or without it, the desk shall run as the owner, the hands as the agent account and the root helper as root, all three shall start at boot, and agents' sessions shall outlive a restart of the hands.
 - [x] **INSTALL-063**: While systemd does not run the machine, the installer shall put the services' files in place and print the command that starts them.
 - [x] **INSTALL-064**: When `uninstall` finds a process of the agent account other than the hands' service and the account's own systemd manager, before or after it stops these, it shall name the process, remove nothing, leave the services running and exit with status 1.
-- [x] **INSTALL-065**: If a service does not stay up after the installer has started it, then the installer shall fail and show the end of that service's log.
+- [x] **INSTALL-065**: If a service does not stay up after the installer has started it, then the installer shall fail and show the last of what that service said itself, or of its log when it said nothing.
 - [x] **INSTALL-066**: When the lab folder is not there, or is empty and root's, and every folder above it is there, belongs to root and can be written by root alone, the installer shall make it an empty folder that belongs to the owner; it shall change no other lab folder.
 - [x] **INSTALL-067**: Where `--with-data` is given, `uninstall` shall remove a lab folder that is empty, and no other.
 - [x] **INSTALL-068**: When it finishes and the lab folder holds nothing, the installer shall tell the owner the command that starts the first-run interview.
+- [x] **INSTALL-070**: What INSTALL-005 to INSTALL-064 say of making, checking, repairing, keeping and removing the agent account and its home shall hold for the reader's account and its home as well.
+- [x] **INSTALL-071**: While the package is installed, the reader's account shall be able to write none of what INSTALL-025 lists, and neither the work folder nor the agent account's home; and neither the agent account nor the owner's shall be able to read the reader's home.
+- [x] **INSTALL-072**: When the installer has finished on a machine that systemd runs, the reader shall run as the reader's account and start at boot; and when `uninstall` stops it, no program that it started shall run on.
+- [x] **INSTALL-073**: When it finishes, the installer shall give the command to log in for each of the two accounts that has no Claude Code login.
 - [x] **INSTALL-069**: When it finishes and the root helper has no copy of the owner's key, the installer shall name the command that gives it one.

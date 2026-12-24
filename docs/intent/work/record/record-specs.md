@@ -24,7 +24,7 @@ Design: `record-design.md`. Code: `lid_homelab/record.py`. Tests: `tests/test_re
 - [x] **WORK-RECORD-021**: If an event is not allowed in the epic's or the walk's state, lacks what its kind adds, holds anything else, or names a walk the epic does not have, then the record shall refuse it and write nothing.
 - [x] **WORK-RECORD-022**: The record shall report a walk as ready when it is `approved` and every walk it waits on is `merged`, in an epic that is neither closed nor trashed, and otherwise as not ready.
 - [x] **WORK-RECORD-023**: The record shall report an epic's state as the first in the design's table of states that fits.
-- [x] **WORK-RECORD-024**: While an epic is closed or trashed, the record shall refuse every event for it but `noted`, and `restored` when it is trashed.
+- [x] **WORK-RECORD-024**: While an epic is closed or trashed, the record shall refuse every event for it but `noted`, `restored` when it is trashed and `judged` when it is closed.
 - [x] **WORK-RECORD-025**: When a trashed epic is restored, its walks shall have the states they had before.
 
 ## Storage

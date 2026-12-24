@@ -10,6 +10,7 @@ const read = new Set();     // cards of which every part has been on the screen
 const parts = new Map();    // card: which of its parts have been on the screen
 const results = new Map();  // what came of the last try, by the form's key
 const looked = new Map();   // what the owner was shown that held work would do, by walk and hold
+const offered = new Map(); // the mode that was chosen beforehand, by walk
 const asked = new Map();    // what else was asked of the desk, by walk and record
 const loaded = new Map();   // changes, by walk, commit and record
 let pressed = 0, owed = false, drawn = 0;  // since when a pointer is down; a drawing waits for it; when the last one was
@@ -173,17 +174,28 @@ function cardText(epic, walk) {
   return all;
 }
 
+/** The verdict on a card or a change, with its reasons. */
+function riskOf(walk, about) {
+  const [words, reasons] = V.risk(walk, about), low = walk.risk[about] && walk.risk[about].verdict === "auto";
+  return el("div", { className: `risk ${low ? "low" : "high"}` }, el("p", {}, el("strong", { textContent: words + (reasons ? ":" : ".") })), reasons ? text(reasons) : null);
+}
+
 function approval(epic, walks) {
   const key = `approve-${epic.name}`, open = walks.filter(V.canApprove);
   if (!open.length || epic.over) return null;
-  const isIn = w => given(`${key}/${w.name}-in`) !== "no", mode = w => given(`${key}/${w.name}-mode`) || "auto";
+  const isIn = w => given(`${key}/${w.name}-in`) !== "no", mode = w => {
+    // Under a password that is being typed, a verdict that arrives changes what is shown and not what is chosen.
+    const name = `${key}/${w.name}`;
+    if (!given(`${key}-password`) || !offered.has(name)) offered.set(name, V.proposed(w));
+    return given(`${name}-mode`) || offered.get(name);
+  };
   const chosen = open.filter(isIn);
   const set = (k, v) => () => { typed.set(k, v); draw(); };
-  const picks = open.map(w => el("div", { className: "row" },
+  const picks = open.map(w => el("div", { className: "pickone" }, el("div", { className: "row" },
     el("label", { className: "pick" }, el("input", { type: "checkbox", id: `p-${key}/${w.name}`, checked: isIn(w), onchange: set(`${key}/${w.name}-in`, isIn(w) ? "no" : "") }), w.name),
     el("span", { className: "row end", role: "radiogroup", "aria-label": `Who drives ${w.name}` }, [["auto", "an agent alone"], ["manual", "I drive it"]].map(([m, words]) =>
-      el("label", { className: "pick" }, el("input", { type: "radio", id: `p-${key}/${w.name}-${m}`, name: `${key}/${w.name}`, checked: mode(w) === m, onchange: set(`${key}/${w.name}-mode`, m) }), words)))));
-  const make = () => ({ epic: epic.name, password: given(`${key}-password`), walks: Object.fromEntries(chosen.map(w => [w.name, { card: w.sha256, mode: mode(w) }])) });
+      el("label", { className: "pick" }, el("input", { type: "radio", id: `p-${key}/${w.name}-${m}`, name: `${key}/${w.name}`, checked: mode(w) === m, onchange: set(`${key}/${w.name}-mode`, m) }), words)))), riskOf(w, "card")));
+  const make = () => ({ epic: epic.name, password: given(`${key}-password`), walks: Object.fromEntries(chosen.map(w => [w.name, { card: w.sha256, mode: mode(w), verdict: V.verdict(w) }])) });
   const blocked = S.view.password_set ? V.approveProblem(epic, chosen, read) : "Set your password first, on the first screen.";
   return el("section", { className: "card yours" }, el("h2", { textContent: "Approve" }), el("fieldset", { className: "picks" }, el("legend", { className: "unseen", textContent: "Walks to approve" }), picks),
     form(key, { words: `Approve ${V.count(chosen.length, "walk")}`, main: true, fields: [pass(key)], action: "approve", make, blocked, done: "Approved." }));
@@ -294,7 +306,7 @@ function machine(epic, walk, about) {
   // What stands in the way is put right outside the page, so it is asked for again and again.
   clearTimeout(machine.again);
   machine.again = shown && shown.problem ? setTimeout(drawSoon, 5000) : null;
-  const reason = [...walk.events].reverse().find(e => e.kind !== "noted").reason, out = [el("div", { className: "row" }, el("h2", { textContent: "On the machine" }), el("span", { className: `tag ${V.MACHINE[state][1]}`, textContent: V.MACHINE[state][0] }))];
+  const reason = [...walk.events].reverse().find(e => !V.isBeside(e)).reason, out = [el("div", { className: "row" }, el("h2", { textContent: "On the machine" }), el("span", { className: `tag ${V.MACHINE[state][1]}`, textContent: V.MACHINE[state][0] }))];
   if (reason) out.push(el("section", { className: "card yours" }, text(reason), state === "broken" ? el("p", { textContent: "The machine is in a state that nobody planned. Look at what the scripts said, and put it right by hand." }) : null));
   if (got && !shown) return [...out, el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
   if (!shown) return [...out, el("p", { className: "quiet", textContent: "Reading the change…" })];
@@ -303,6 +315,7 @@ function machine(epic, walk, about) {
   const all = [el("p", { textContent: "These scripts run as root, on this machine." }), ...block("What it touches", shown.touches.join("\n") || "It lists nothing that it touches, so nothing is saved first."),
     ...block("do", shown.do), ...block("check: is the result healthy?", shown.check), ...block("undo", shown.undo.trim() ? shown.undo : "(empty: the saved files are put back, and nothing else is done)"), ...shown.files.flatMap(f => [...block("It uses", `${f.path}${f.program ? "\n(a program)" : ""}`), el("div", { className: "script" }, cutUp(f.text || "(empty)", true))])];
   done();
+  if (open) out.push(riskOf(walk, "change"));
   out.push(fold(`package-${key}`, "The change", all, open), output(epic, walk));
   const aside = ["to-apply", "rolled-back", "broken"].includes(state) ? form(`aside-${key}`, { words: state === "broken" ? "I have dealt with it" : "Set it aside", action: "set-aside", make: () => about, done: "Set aside." }) : null;
   if (open) out.push(el("section", { className: "card yours", id: "apply" }, el("h2", { textContent: "Your decision" }), form(`apply-${key}`, { words: "Apply it to the machine", main: true, fields: [pass(`apply-${key}`)], action: "apply",
@@ -316,10 +329,11 @@ function machine(epic, walk, about) {
 
 function walkScreen(epic, walk) {
   const key = `${epic.name}/${walk.name}`, got = walk.commit ? lookAt(epic, walk) : null, about = { epic: epic.name, walk: walk.name, seen: walk.events.length };
-  const last = [...walk.events].reverse().find(e => e.kind !== "noted"), command = `lid-homelab attach ${epic.name} ${walk.name}`;
+  const last = [...walk.events].reverse().find(e => !V.isBeside(e)), command = `lid-homelab attach ${epic.name} ${walk.name}`;
   const now = [];
   if (walk.quiet) now.push(el("section", { className: "card yours" }, el("p", { textContent: "Its session has stood still for a while. It may be waiting for an answer on its screen. Attach to it to see." })));
   if (walk.state === "approved" && walk.kept) now.push(el("p", { className: "quiet", textContent: `Not started yet: ${walk.kept}` }));
+  if (walk.state === "checking") now.push(el("p", { className: "quiet", textContent: "Its work is in, and is being checked." + (walk.risk.waits === null ? "" : ` ${V.risk(walk, "work").filter(Boolean).join(": ")}.`) }));
   if (walk.state === "waiting") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "It asks" }), text(last.question),
     form(`answer-${key}`, { words: "Answer", main: true, fields: [[`answer-${key}`, "Your answer"]], action: "answer", make: () => ({ ...about, text: given(`answer-${key}`) }), done: "Answered." })));
   if (walk.state === "held") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "Its work is held for you" }), text(last.reasons.join("\n")),

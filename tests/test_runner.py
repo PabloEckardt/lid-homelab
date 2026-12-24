@@ -12,6 +12,7 @@ from lid_homelab import approval, runner
 from lid_homelab.approval import Approval
 from lid_homelab.merge import Lab, Moved, NotTaken
 from lid_homelab.record import Record, Refused, card_hash
+from lid_homelab.risk import Risk
 from lid_homelab.runner import Runner
 from tests import test_merge
 from tests.test_record import card, post
@@ -20,6 +21,8 @@ PASSWORD = "a good password"
 
 
 class Base(test_merge.Base):
+    risk = False  # whether these tests are about risk; for the others, no work holds any
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -30,6 +33,11 @@ class Base(test_merge.Base):
 
     def setUp(self):
         super().setUp()
+        if not self.risk:
+            for name, says in (("work", lambda *a, **more: []), ("standing", lambda *a: [])):
+                off = mock.patch.object(Risk, name, says)
+                off.start()
+                self.addCleanup(off.stop)
         self.state = self.top / "state"
         self.state.mkdir()
         shutil.copytree(self.made / "key", self.state / "key")
@@ -53,7 +61,10 @@ class Base(test_merge.Base):
 
     def approve(self, epic, **modes):
         cards = {w: self.record.epic(epic).walks[w].card for w in modes}
-        self.runner.approval.approve(PASSWORD, epic, {w: {"card": card_hash(cards[w]), "mode": m} for w, m in modes.items()})
+        self.runner.approval.approve(PASSWORD, epic, {w: {"card": card_hash(cards[w]), "mode": m, "verdict": self.verdict_on(epic, w)} for w, m in modes.items()})
+
+    def verdict_on(self, epic, walk):
+        return (self.record.epic(epic).walks[walk].verdict("card") or {"verdict": "none"})["verdict"]
 
     def started(self, walk="one", epic="photos"):
         self.runner.started(epic, walk, "session-1", self.base)

@@ -98,12 +98,23 @@ class Contents(unittest.TestCase):
             with self.subTest(bad):
                 self.assertTrue(any("owner.account" in p for p in problems(MINIMAL.replace('"alex"', bad))))
                 self.assertTrue(any("agent.account" in p for p in problems(MINIMAL + f"[agent]\naccount = {bad}\n")))
+                self.assertTrue(any("reader.account" in p for p in problems(MINIMAL + f"[reader]\naccount = {bad}\n")))
         self.assertEqual(problems(MINIMAL.replace('"alex"', '"_' + "a" * 31 + '"')), [])
 
     # @spec CONFIG-006
-    def test_owner_and_agent_must_differ(self):
+    def test_the_accounts_must_differ(self):
+        for one, two in (("alex", "x"), ("lidagent", "lidagent"), ("x", "x")):
+            self.assertTrue(problems(MINIMAL + f'[agent]\naccount = "{two}"\n[reader]\naccount = "{one}"\n'))
+        self.assertEqual(problems(MINIMAL + '[agent]\naccount = "x"\n[reader]\naccount = "y"\n'), [])
         self.assertTrue(problems(MINIMAL + '[agent]\naccount = "alex"\n'))
         self.assertTrue(problems(MINIMAL.replace('"alex"', '"lidagent"')))
+
+    # @spec CONFIG-013
+    def test_the_model(self):
+        for good in ("claude-sonnet-5-6", "sonnet", "us.anthropic.claude-x-v1:0", "claude-x[1m]", "publishers/x@20260101"):
+            self.assertEqual(problems(MINIMAL + f'[reader]\nmodel = "{good}"\n'), [])
+        for bad in ('""', '"-p"', '"a b"', '"a\\n"', "5", '"' + "a" * 101 + '"'):
+            self.assertTrue(any("reader.model" in p for p in problems(MINIMAL + f"[reader]\nmodel = {bad}\n")), bad)
 
     # @spec CONFIG-007
     def test_bad_paths(self):
