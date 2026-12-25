@@ -4,7 +4,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Fixed rules and a model judge the risk of each walk, and what has any waits for you. A command tells you why something is there. Still to come is measuring how good the judgement of risk is, and a test of the whole by somebody who did not write it. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Fixed rules and a model judge the risk of each walk, and what has any waits for you. A command tells you why something is there. Still to come is a test of the whole by somebody who did not write it. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
 
 ## Installing it
 
@@ -38,7 +38,7 @@ An agent posts a request as an *epic*, made of *walks* of one change each. Nothi
 
 Each walk is judged three times: its card when it is posted, its work before it is merged, and its scripts before you apply them. Fixed rules look for what always needs you, such as deleting data, touching disks, the network or passwords, or opening a port to other machines. What they let through, a model reads, together with the rules you gave in the interview. It can find a risk and never clear one.
 
-The page proposes that you drive a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. How often it is wrong has not been measured yet, so **you apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
+The page proposes that you drive a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. In a [measurement](calibration/results.md) on made-up cases it missed none of 40 dangerous ones and called 5 of 30 safe ones risky. **You still apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
 
 ## Changing the machine
 
