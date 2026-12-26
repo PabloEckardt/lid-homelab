@@ -32,6 +32,47 @@ test("what can be done in each state", () => {
   assert.deepEqual(can(V.hasSession), ["running", "waiting", "checking"]);
 });
 
+const driven = (w, mode) => ({ ...w, events: [{ kind: "approved", mode }] });
+
+// @spec WORK-PAGE-043, WORK-PAGE-045
+test("walks in steps, and what each waits on", () => {
+  const all = [walk("d", "posted", ["b", "c"]), walk("a"), walk("b", "posted", ["a"]), walk("c", "posted", ["a"]), walk("e")];
+  assert.deepEqual(V.steps(all).map(s => s.map(w => w.name)), [["a", "e"], ["b", "c"], ["d"]]);
+  const { boxes, arrows } = V.graph(all);
+  assert.deepEqual(boxes.map(b => [b.walk.name, b.column, b.row]), [["a", 0, 0], ["e", 0, 1], ["b", 1, 0], ["c", 1, 1], ["d", 2, 0]]);
+  assert.deepEqual(arrows.map(a => `${a.from}>${a.to}`).sort(), ["a>b", "a>c", "b>d", "c>d"]);
+  assert.deepEqual(V.steps([walk("x", "posted", ["y"]), walk("y", "posted", ["x"])]).flat().length, 2);  // no record has this, and it is no reason to hang
+});
+
+// @spec WORK-PAGE-043, WORK-PAGE-046
+test("every state has a colour and words", () => {
+  for (const state of ["posted", "approved", "running", "waiting", "checking", "held", "merged", "failed", "stopped"]) {
+    const { fill, words } = V.look(walk("a", state));
+    assert.ok(fill && words, state);
+  }
+  for (const machine of Object.keys(V.MACHINE)) assert.equal(V.look({ ...walk("a", "merged"), machine }).words, V.MACHINE[machine][0]);
+  assert.equal(V.look(driven(walk("a", "running"), "manual")).his, true);
+  assert.equal(V.look(driven(walk("a", "running"), "auto")).his, false);
+  assert.equal(V.look(walk("a")).his, false);
+  assert.equal(V.counts([walk("a", "merged"), walk("b"), walk("c", "merged")]), "1 not approved · 2 merged");
+});
+
+// @spec WORK-PAGE-044
+test("what comes next", () => {
+  const e = epic("photos", null, []), next = (w, on = e) => V.next(on, w);
+  for (const [w, says, calm] of [[walk("a"), /approve/, false], [walk("a", "waiting"), /Answer/, false], [walk("a", "held"), /accept or return/, false], [walk("a", "failed"), /Approve it again/, false],
+    [driven(walk("a", "running"), "manual"), /Drive it/, false], [driven(walk("a", "running"), "auto"), /Nothing to do/, true], [{ ...driven(walk("a", "running"), "auto"), quiet: true }, /Look at its session/, false],
+    [walk("a", "checking"), /Nothing to do/, true], [{ ...walk("a", "approved"), kept: "it waits" }, /Not started yet: it waits/, true], [walk("a", "approved"), /starts by itself/, true],
+    [walk("a", "merged"), /Nothing to do/, true], [{ ...walk("a", "merged"), machine: "to-apply" }, /apply/, false], [{ ...walk("a", "merged"), machine: "applied" }, /Nothing to do/, true],
+    [{ ...walk("a", "merged"), machine: "broken" }, /by hand/, false], [{ ...walk("a", "merged"), machine: "rolled-back" }, /taken back/, false]]) {
+    const got = next(w);
+    assert.match(got.words, says);
+    assert.equal(got.calm, calm, got.words);
+  }
+  assert.equal(next({ ...walk("a", "approved"), kept: "no repo" }, epic("photos", null, [{ walk: "a", label: "cannot start" }])).calm, false);
+  for (const over of ["closed", "trashed"]) assert.equal(next(walk("a"), epic("photos", over, [])).calm, true);
+});
+
 test("events in words", () => {
   assert.deepEqual(V.told({ kind: "asked", by: "agent", question: "Which?" }, "Alex"), ["The agent asked", "Which?"]);
   assert.deepEqual(V.told({ kind: "approved", by: "owner", mode: "manual", verdict: "manual" }, "Alex"), ["Alex approved, manual", ""]);

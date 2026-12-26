@@ -24,6 +24,59 @@ const DID = {
   trashed: "moved the epic to the trash", restored: "took the epic out of the trash",
 };
 
+const MACHINE_FILL = { "to-apply": "to-apply", applying: "running", applied: "applied", "rolled-back": "failed", undoing: "running", undone: "stopped", broken: "failed", "set-aside": "stopped" };
+
+/** Who drives a walk, as it was last approved: "auto", "manual" or null. */
+export const mode = walk => walk.events.findLast(e => e.kind === "approved")?.mode ?? null;
+
+/** How a walk stands: the colour of its state, its words, and whether the owner drives it. */
+export function look(walk) {
+  return { fill: walk.machine ? MACHINE_FILL[walk.machine] : walk.state, words: walk.machine ? MACHINE[walk.machine][0] : STATES[walk.state][0], his: mode(walk) === "manual" };
+}
+
+/** The walks in the steps in which they can run: each stands one step after the last that it waits on. */
+export function steps(walks) {
+  const names = new Map(walks.map(w => [w.name, w])), at = new Map(), out = [];
+  const step = (w, above) => {
+    if (!at.has(w.name)) at.set(w.name, Math.max(0, ...w.card.waits_on.filter(n => names.has(n) && !above.includes(n)).map(n => step(names.get(n), [...above, w.name]) + 1)));
+    return at.get(w.name);
+  };
+  for (const w of walks) (out[step(w, [w.name])] ??= []).push(w);
+  return out.filter(Boolean);
+}
+
+/** The steps as a graph: a column for each, and an arrow from each walk to what waits on it. */
+export function graph(walks) {
+  const boxes = steps(walks).flatMap((some, column) => some.map((walk, row) => ({ walk, column, row })));
+  return { boxes, arrows: walks.flatMap(w => w.card.waits_on.filter(n => walks.some(o => o.name === n)).map(from => ({ from, to: w.name }))) };
+}
+
+/** How many walks stand how, in words. */
+export function counts(walks) {
+  const n = new Map();
+  for (const w of walks) n.set(look(w).words, (n.get(look(w).words) || 0) + 1);
+  const order = [...Object.values(STATES), ...Object.values(MACHINE)].map(([words]) => words);
+  return [...n].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([words, count]) => `${count} ${words}`).join(" \u00b7 ");
+}
+
+const NEXT = {
+  posted: ["Read its card, then approve it."], waiting: ["Answer its question."], checking: ["Nothing to do. Its work is being checked.", true],
+  held: ["Look at what it changes, then accept or return it."], failed: ["It failed. Approve it again, or leave it."], stopped: ["It was stopped. Approve it again, or leave it."],
+  merged: ["Nothing to do. It is merged.", true],
+  "to-apply": ["Read its scripts, then apply it to the machine or set it aside."], applying: ["Nothing to do. It is being applied to the machine.", true], applied: ["Nothing to do. It is on the machine.", true],
+  "rolled-back": ["It failed on the machine and was taken back. Look at what its scripts said."], undoing: ["Nothing to do. It is being undone.", true], undone: ["Nothing to do. It was undone, and can be applied again.", true],
+  broken: ["Put the machine right by hand, then say that you have."], "set-aside": ["Nothing to do. It was set aside, and can be applied later.", true],
+};
+/** What the owner has to do next about a walk: {words, calm}. calm: nothing. Nothing an agent wrote is in it. */
+export function next(epic, walk) {
+  if (epic.over) return { words: `Nothing to do. Its epic is ${epic.over === "closed" ? "closed" : "in the trash"}.`, calm: true };
+  if (walk.quiet) return { words: "Look at its session. It has stood still for a while, and may be waiting for an answer on its screen.", calm: false };
+  if (walk.state === "approved") return { words: walk.kept ? `Not started yet: ${walk.kept}` : "Nothing to do. It starts by itself.", calm: !epic.waiting.some(w => w.walk === walk.name && w.label === "cannot start") };
+  if (walk.state === "running") return mode(walk) === "manual" ? { words: "Drive it: join its session and answer what it asks there.", calm: false } : { words: "Nothing to do. An agent is at work on it.", calm: true };
+  const [words, calm = false] = NEXT[walk.machine || walk.state];
+  return { words, calm };
+}
+
 /** The epics as the first screen lists them. */
 export function groups(epics) {
   const found = { yours: [], working: [], closed: [], trashed: [] };

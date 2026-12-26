@@ -25,7 +25,26 @@ function el(tag, more, ...kids) {
   e.append(...kids.flat().filter(kid => kid !== null && kid !== undefined && kid !== false));
   return e;
 }
-const tag = (state, words) => el("span", { className: `tag ${(V.STATES[state] || ["", ""])[1]}`, textContent: words || V.STATES[state][0] });
+const SVG = "http://www.w3.org/2000/svg";
+function sv(tag, more, ...kids) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(more || {})) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+/** Marks a walk that the owner drives. */
+const figure = () => sv("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, sv("circle", { cx: 8, cy: 4.6, r: 3.1, fill: "currentColor" }), sv("path", { d: "M1.5 15.5 C1.5 11.3 4.4 9.3 8 9.3 C11.6 9.3 14.5 11.3 14.5 15.5 Z", fill: "currentColor" }));
+/** How a walk stands, in its colour and in words. */
+function tag(walk) {
+  const { fill, words, his } = V.look(walk);
+  return el("span", { className: `tag f-${fill}` }, his ? figure() : null, words + (his ? ", you drive" : ""));
+}
+const EPIC = { "needs-owner": "turn", working: "f-running", closed: "f-merged", trashed: "f-stopped", damaged: "f-failed" };
+const label = words => el("div", { className: "label", textContent: words });
+const title = (kind, words, n) => el(kind, {}, el("span", { className: "title", textContent: words }), n === undefined ? null : el("span", { className: `count${n ? "" : " none"}`, textContent: n }));
+/** A decision, or another thing that is the owner's to do. */
+const panel = (words, ...kids) => el("section", { className: "panel" }, label(words), el("div", { className: "in" }, ...kids));
+const nextBox = (epic, walk) => { const { words, calm } = V.next(epic, walk); return el("p", { className: `next${calm ? " calm" : ""}`, textContent: words }); };
 const text = value => el("p", { className: "text", textContent: value });
 const link = (words, epic, walk) => el("a", { href: V.address(epic, walk), textContent: words });
 const time = at => el("time", { className: "quiet", dateTime: at, title: new Date(at).toLocaleString(), textContent: V.ago(at, Date.now()) });
@@ -102,7 +121,7 @@ function form(key, { words, main, fields = [], action, make, blocked = "", done 
 }
 
 function fold(key, words, kids, open = false) {
-  const e = el("details", { open: unfolded.get(key) ?? open }, el("summary", { textContent: words, id: `s-${key}` }), ...kids);
+  const e = el("details", { open: unfolded.get(key) ?? open }, el("summary", { textContent: words, id: `s-${key}`, className: key.startsWith("file-") ? "file" : "" }), el("div", { className: "inside" }, ...kids));
   e.addEventListener("toggle", () => { if (e.isConnected && e.open !== (unfolded.get(key) ?? open)) unfolded.set(key, e.open); });
   return e;
 }
@@ -119,29 +138,38 @@ function passwordForm() {
   return form(key, { words: change ? "Change the password" : "Set the password", main: !change, fields, make, action: change ? "change-password" : "set-password", done: change ? "The password is changed." : "The password is set." });
 }
 
+const CHIP = { approve: "turn", question: "f-waiting", look: "f-held", failed: "f-failed", stopped: "f-stopped", quiet: "f-running", "cannot start": "f-failed", close: "f-merged", damaged: "f-failed", "to-apply": "f-to-apply", "rolled-back": "f-failed", broken: "f-failed" };
+
+/** The walks of an epic in the steps in which they run, each a link in its state's colour. */
+// @spec WORK-PAGE-043
+function timeline(epic) {
+  return el("div", { className: "tl" }, V.steps(epic.walks).map((some, i) => el("div", { className: "stage" }, some.map(w => {
+    const { fill, words, his } = V.look(w), says = `Step ${i + 1}: ${w.name}, ${words}${his ? ", you drive" : ""}`;
+    return el("a", { className: `seg f-${fill}${his ? " his" : ""}`, href: V.address(epic.name, w.name), title: says, "aria-label": says }, his ? figure() : null);
+  }))));
+}
+
 function epicCard(epic) {
-  const merged = epic.walks.filter(w => w.state === "merged").length, last = epic.events[epic.events.length - 1];
-  return el("article", { className: `card ${epic.waiting.length ? "yours" : ""}` },
-    el("div", { className: "row" }, el("h3", {}, epic.damaged ? epic.name : link(epic.name, epic.name)),
-      epic.walks.length ? el("span", { className: "quiet", textContent: `${merged} of ${V.count(epic.walks.length, "walk")} merged` }) : null,
-      last ? el("span", { className: "end" }, time(last.at)) : null),
-    epic.waiting.length ? el("ul", { className: "waits" }, epic.waiting.map(w => el("li", {},
-      el("div", { className: "row" }, el("span", { className: `tag ${["failed", "stopped", "damaged", "cannot start", "rolled-back", "broken"].includes(w.label) ? "bad" : "yours"}`, textContent: V.LABELS[w.label] }),
-        w.walk ? link(w.walk, epic.name, w.walk) : null),
-      w.text ? text(w.text) : null))) : null);
+  const last = epic.events[epic.events.length - 1], yours = epic.waiting.length > 0;
+  return el("article", { className: "ecard" },
+    el("div", { className: "id" }, el("h3", {}, epic.damaged ? epic.name : link(epic.name, epic.name)), last ? time(last.at) : null),
+    el("div", { className: "mid" },
+      yours ? el("ul", { className: "waits" }, epic.waiting.map(w => el("li", {}, el("div", { className: "row" }, el("span", { className: `tag chip ${CHIP[w.label] || ""}`, textContent: V.LABELS[w.label] }), w.walk ? link(w.walk, epic.name, w.walk) : null), w.text ? text(w.text) : null))) : null,
+      epic.walks.length ? timeline(epic) : null, epic.walks.length ? el("p", { className: "small", textContent: V.counts(epic.walks) }) : null),
+    epic.damaged ? null : el("a", { className: `btn${yours ? " main" : ""}`, href: V.address(epic.name), textContent: "Open", "aria-label": `Open ${epic.name}` }));
 }
 
 function firstScreen() {
   const g = V.groups(S.view.epics), out = [];
   if (!S.view.password_set) {
-    out.push(el("section", { className: "card yours" }, el("h2", { textContent: "First, set your password" }),
+    out.push(panel("First, set your password",
       el("p", { textContent: "Nothing an agent posts can start until you approve it with this password. It is stored nowhere and cannot be recovered, so keep it somewhere safe. Do not use your login password." }), passwordForm()));
   }
-  out.push(el("h1", { textContent: "Needs you" }), ...(g.yours.length ? g.yours.map(epicCard) : [el("p", { className: "quiet", textContent: "Nothing waits for you." })]));
-  out.push(el("h2", { textContent: "Under way" }), ...(g.working.length ? g.working.map(epicCard) : [el("p", { className: "quiet", textContent: "Nothing is running." })]));
-  if (g.closed.length) out.push(fold("closed", `Closed (${g.closed.length})`, g.closed.map(epicCard)));
-  if (g.trashed.length) out.push(fold("trash", `Trash (${g.trashed.length})`, g.trashed.map(epicCard)));
-  if (S.view.password_set) out.push(fold("password", "Password", [passwordForm()]));
+  const cards = (list, none) => list.length ? el("div", { className: "ecards" }, list.map(epicCard)) : el("p", { className: "quiet", textContent: none });
+  out.push(title("h1", "Needs you", g.yours.length), cards(g.yours, "Nothing waits for you."), title("h2", "Under way", g.working.length), cards(g.working, "Nothing is running."));
+  if (g.closed.length) out.push(fold("closed", `Closed (${g.closed.length})`, [cards(g.closed)]));
+  if (g.trashed.length) out.push(fold("trash", `Trash (${g.trashed.length})`, [cards(g.trashed)]));
+  if (S.view.password_set) out.push(fold("password", "Password", [el("section", { className: "box" }, passwordForm())]));
   return out;
 }
 
@@ -168,8 +196,8 @@ function toRead(key) {
 function cardText(epic, walk) {
   const c = walk.card, { cutUp, done } = toRead(V.cardKey(epic, walk));
   const item = (words, value, mono) => [el("dt", { textContent: words }), el("dd", {}, cutUp(value, mono))];
-  const all = el("dl", {}, item("What changes", c.change), item("Why", c.why), item("How to tell that it works", c.validate),
-    item("What it may change", c.scope.join("\n"), true), item("Goes into", c.merge_into, true), c.waits_on.length ? item("Waits on", c.waits_on.join(", ")) : null);
+  const all = el("dl", {}, item("Change", c.change), item("Why", c.why), item("Proof", c.validate),
+    item("May touch", c.scope.join("\n"), true), item("Goes into", c.merge_into, true), c.waits_on.length ? item("Waits on", c.waits_on.join(", ")) : null);
   done();
   return all;
 }
@@ -197,7 +225,7 @@ function approval(epic, walks) {
       el("label", { className: "pick" }, el("input", { type: "radio", id: `p-${key}/${w.name}-${m}`, name: `${key}/${w.name}`, checked: mode(w) === m, onchange: set(`${key}/${w.name}-mode`, m) }), words)))), riskOf(w, "card")));
   const make = () => ({ epic: epic.name, password: given(`${key}-password`), walks: Object.fromEntries(chosen.map(w => [w.name, { card: w.sha256, mode: mode(w), verdict: V.verdict(w) }])) });
   const blocked = S.view.password_set ? V.approveProblem(epic, chosen, read) : "Set your password first, on the first screen.";
-  return el("section", { className: "card yours" }, el("h2", { textContent: "Approve" }), el("fieldset", { className: "picks" }, el("legend", { className: "unseen", textContent: "Walks to approve" }), picks),
+  return panel("Approve", el("fieldset", { className: "picks" }, el("legend", { className: "unseen", textContent: "Walks to approve" }), picks),
     form(key, { words: `Approve ${V.count(chosen.length, "walk")}`, main: true, fields: [pass(key)], action: "approve", make, blocked, done: "Approved." }));
 }
 
@@ -213,25 +241,52 @@ const note = (epic, walk) => {
   return form(key, { words: "Add the note", fields: [[key, "A note, for later"]], action: "note", make: () => ({ epic: epic.name, walk: walk ? walk.name : null, text: given(key) }) });
 };
 
+/** What each walk waits on, as boxes and arrows. here: the walk whose screen this is. */
+// @spec WORK-PAGE-045
+function walkGraph(epic, here) {
+  const { boxes, arrows } = V.graph(epic.walks), W = 208, H = 72, GX = 52, GY = 18, PAD = 18;
+  const at = new Map(boxes.map(b => [b.walk.name, [PAD + b.column * (W + GX), PAD + b.row * (H + GY)]]));
+  const width = Math.max(...[...at.values()].map(p => p[0])) + W + PAD + 4, height = Math.max(...[...at.values()].map(p => p[1])) + H + PAD + 4;
+  const svg = sv("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": "The walks and what each waits on" });
+  for (const { from, to } of arrows) {
+    const [x, y] = at.get(from), [u, v] = at.get(to), a = [x + W, y + H / 2], b = [u, v + H / 2], bend = Math.max(24, (b[0] - a[0]) / 2);
+    svg.append(sv("path", { class: "arrow", d: `M${a[0]} ${a[1]} C${a[0] + bend} ${a[1]} ${b[0] - bend} ${b[1]} ${b[0] - 2} ${b[1]} M${b[0] - 10} ${b[1] - 5} L${b[0] - 2} ${b[1]} L${b[0] - 10} ${b[1] + 5}` }));
+  }
+  for (const { walk } of boxes) {
+    const { fill, words, his } = V.look(walk), [x, y] = at.get(walk.name), inside = sv("foreignObject", { width: W, height: H });
+    inside.append(el("div", { className: "in" }, el("b", { textContent: walk.name }), words + (his ? ", you drive" : "")));
+    svg.append(sv("a", { class: `node${his ? " his" : ""}${here === walk.name ? " here" : ""}`, href: V.address(epic.name, walk.name), transform: `translate(${x} ${y})`, ...(here === walk.name ? { "aria-current": "page" } : {}) },
+      sv("title", {}, `${walk.name}, ${words}`), sv("rect", { class: "under", x: 3, y: 3, width: W, height: H }), sv("rect", { class: `face f-${fill}`, width: W, height: H }), inside));
+  }
+  return el("div", { className: "graph" }, svg);
+}
+
+/** A walk's two halves: what comes next with what the owner can do, and its card. */
+// @spec WORK-PAGE-044
+const walkBox = (left, right) => el("article", { className: "walk" }, el("div", { className: "wl" }, ...left), el("div", { className: "wr" }, ...right));
+
 function epicScreen(epic) {
-  if (epic.damaged) return [el("h1", { textContent: epic.name }), el("p", { textContent: "This epic cannot be read, so nothing can be done with it here:" }), text(epic.damaged)];
+  const back = link("\u2190 All epics");
+  back.className = "back";
+  if (epic.damaged) return [back, el("h1", { textContent: epic.name }), el("p", { textContent: "This epic cannot be read, so nothing can be done with it here:" }), text(epic.damaged)];
   const walks = V.inOrder(epic.walks), over = epic.over, stuck = V.isBusy(epic) ? "Not while a walk is under way." : "";
   const act = (action, words, done, blocked) => form(`${action}-${epic.name}`, { words, action, make: () => ({ epic: epic.name }), blocked, done });
   const all = V.isDone(epic);
   return [
-    el("div", { className: "row" }, el("h1", { textContent: epic.name }), tag(epic.state)),
-    el("section", { className: "card" }, el("dl", {}, el("dt", { textContent: "What you asked for" }), el("dd", {}, text(epic.request)), el("dt", { textContent: "Done when" }), el("dd", {}, text(epic.done)))),
-    all && !over ? el("section", { className: "card yours" }, el("p", { textContent: "Every walk is done. If it does what you asked for, close the epic." }), act("close", "Close the epic", "Closed.")) : null,
-    el("h2", { textContent: V.count(walks.length, "walk") + ", in the order they run" }),
-    walks.map(w => el("article", { className: "card" }, el("div", { className: "row" }, el("h3", {}, link(w.name, epic.name, w.name)), tag(w.state), w.machine ? el("span", { className: `tag ${V.MACHINE[w.machine][1]}`, textContent: V.MACHINE[w.machine][0] }) : null, w.quiet ? el("span", { className: "tag yours", textContent: V.LABELS.quiet }) : null),
-      w.state === "approved" && w.kept ? el("p", { className: "quiet", textContent: `Not started yet: ${w.kept}` }) : null,
-      fold(`card-${epic.name}/${w.name}`, "The card", [cardText(epic, w)], V.canApprove(w) && !over))),
+    el("div", { className: "ehead" }, back, el("div", { className: "row" }, el("h1", { textContent: epic.name }), el("span", { className: `tag ${EPIC[epic.state] || ""}`, textContent: V.STATES[epic.state][0] })),
+      el("p", { className: "small" }, "Posted ", time(epic.events[0].at), ` \u00b7 ${V.counts(epic.walks)}`)),
+    el("div", { className: "pair" }, el("section", { className: "box" }, label("What you asked for"), text(epic.request)), el("section", { className: "box" }, label("Done when"), text(epic.done))),
+    all && !over ? panel("Is it done?", el("p", { textContent: "Every walk is done. If it does what you asked for, close the epic." }), act("close", "Close the epic", "Closed.")) : null,
+    title("h2", "Walks", walks.length),
+    walks.length > 1 ? walkGraph(epic) : null,
+    walks.map(w => walkBox([el("div", { className: "stay" }, el("div", { className: "row" }, el("h3", {}, link(w.name, epic.name, w.name)), tag(w)), label("Next"), nextBox(epic, w))],
+      [fold(`card-${epic.name}/${w.name}`, "The card", [cardText(epic, w)], V.canApprove(w) && !over)])),
     approval(epic, walks),
     fold(`events-${epic.name}`, "What has happened", [events(epic.events, epic.name)]),
-    fold(`manage-${epic.name}`, "Notes, closing and the trash", [note(epic, null),
+    fold(`manage-${epic.name}`, "Notes, closing and the trash", [el("section", { className: "box" }, note(epic, null)), el("div", { className: "row" },
       over === "trashed" ? act("restore", "Take it out of the trash", "It is back.") : null,
       !over && !all ? act("close", "Close the epic as it is", "Closed.", stuck) : null,
-      !over ? act("trash", "Move it to the trash", "It is in the trash.", stuck) : null]),
+      !over ? act("trash", "Move it to the trash", "It is in the trash.", stuck) : null)]),
   ];
 }
 
@@ -257,8 +312,8 @@ function changes(epic, walk, got) {
   if (!got.ok) return [el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
   const list = V.files(got.ok.text), { files, count, cut, command } = got.ok;
   return [
-    el("p", { className: "text mono", id: "files", textContent: count ? files.join("\n") + (count > files.length ? `\nand ${count - files.length} more` : "") : "It changes nothing on its branch." }),
-    cut ? el("div", { className: "card yours" }, el("p", { textContent: "There is more than is shown here. This command, run on the lab machine, shows all of it:" }), el("p", { className: "text mono", textContent: command })) : null,
+    el("p", { className: "text mono box", id: "files", textContent: count ? files.join("\n") + (count > files.length ? `\nand ${count - files.length} more` : "") : "It changes nothing on its branch." }),
+    cut ? el("div", { className: "box warn" }, el("p", { textContent: "There is more than is shown here. This command, run on the lab machine, shows all of it:" }), el("p", { className: "text mono", textContent: command })) : null,
     ...list.map(f => fold(`file-${key}/${f.name}`, `${f.name}  +${f.add} −${f.del}`, [el("div", { className: "diff" }, el("pre", {}, f.lines.map(([kind, line]) => el("span", { className: kind, textContent: line }))))], true)),
   ];
 }
@@ -306,11 +361,11 @@ function machine(epic, walk, about) {
   // What stands in the way is put right outside the page, so it is asked for again and again.
   clearTimeout(machine.again);
   machine.again = shown && shown.problem ? setTimeout(drawSoon, 5000) : null;
-  const reason = [...walk.events].reverse().find(e => !V.isBeside(e)).reason, out = [el("div", { className: "row" }, el("h2", { textContent: "On the machine" }), el("span", { className: `tag ${V.MACHINE[state][1]}`, textContent: V.MACHINE[state][0] }))];
-  if (reason) out.push(el("section", { className: "card yours" }, text(reason), state === "broken" ? el("p", { textContent: "The machine is in a state that nobody planned. Look at what the scripts said, and put it right by hand." }) : null));
+  const reason = [...walk.events].reverse().find(e => !V.isBeside(e)).reason, out = [title("h2", "On the machine"), nextBox(epic, walk)];
+  if (reason) out.push(el("section", { className: "box warn" }, text(reason), state === "broken" ? el("p", { textContent: "The machine is in a state that nobody planned. Look at what the scripts said, and put it right by hand." }) : null));
   if (got && !shown) return [...out, el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
   if (!shown) return [...out, el("p", { className: "quiet", textContent: "Reading the change…" })];
-  const { cutUp, done } = toRead(shown.package), block = (words, value) => [el("h3", { textContent: words }), el("div", { className: "script" }, cutUp(value, true))];
+  const { cutUp, done } = toRead(shown.package), block = (words, value) => [el("div", { className: "part" }, label(words), el("div", { className: "script" }, cutUp(value, true)))];
   const open = ["to-apply", "rolled-back", "undone", "set-aside"].includes(state);
   const all = [el("p", { textContent: "These scripts run as root, on this machine." }), ...block("What it touches", shown.touches.join("\n") || "It lists nothing that it touches, so nothing is saved first."),
     ...block("do", shown.do), ...block("check: is the result healthy?", shown.check), ...block("undo", shown.undo.trim() ? shown.undo : "(empty: the saved files are put back, and nothing else is done)"), ...shown.files.flatMap(f => [...block("It uses", `${f.path}${f.program ? "\n(a program)" : ""}`), el("div", { className: "script" }, cutUp(f.text || "(empty)", true))])];
@@ -318,10 +373,10 @@ function machine(epic, walk, about) {
   if (open) out.push(riskOf(walk, "change"));
   out.push(fold(`package-${key}`, "The change", all, open), output(epic, walk));
   const aside = ["to-apply", "rolled-back", "broken"].includes(state) ? form(`aside-${key}`, { words: state === "broken" ? "I have dealt with it" : "Set it aside", action: "set-aside", make: () => about, done: "Set aside." }) : null;
-  if (open) out.push(el("section", { className: "card yours", id: "apply" }, el("h2", { textContent: "Your decision" }), form(`apply-${key}`, { words: "Apply it to the machine", main: true, fields: [pass(`apply-${key}`)], action: "apply",
-    blocked: V.applyProblem(shown, read), make: () => ({ epic: epic.name, walk: walk.name, package: shown.package, password: given(`apply-${key}-password`) }), done: "It is being applied." }), aside));
+  if (open) out.push(Object.assign(panel("Your decision", form(`apply-${key}`, { words: "Apply it to the machine", main: true, fields: [pass(`apply-${key}`)], action: "apply",
+    blocked: V.applyProblem(shown, read), make: () => ({ epic: epic.name, walk: walk.name, package: shown.package, password: given(`apply-${key}-password`) }), done: "It is being applied." }), aside), { id: "apply" }));
   else if (state === "applied") out.push(fold(`undo-${key}`, "Undo it", [
-    shown.changed.length ? el("div", { className: "card yours" }, el("p", { textContent: "These are not as the change left them. To undo it puts back what was there before, and takes out whatever changed them since:" }), el("p", { className: "text mono", textContent: shown.changed.join("\n") })) : null,
+    shown.changed.length ? el("div", { className: "box warn" }, el("p", { textContent: "These are not as the change left them. To undo it puts back what was there before, and takes out whatever changed them since:" }), el("p", { className: "text mono", textContent: shown.changed.join("\n") })) : null,
     form(`undo-${key}`, { words: "Undo it on the machine", fields: [pass(`undo-${key}`)], action: "undo", blocked: V.undoProblem(shown), make: () => ({ epic: epic.name, walk: walk.name, changed: shown.changed, password: given(`undo-${key}-password`) }), done: "It is being undone." })].filter(Boolean)));
   else if (aside) out.push(aside);
   return out;
@@ -330,30 +385,32 @@ function machine(epic, walk, about) {
 function walkScreen(epic, walk) {
   const key = `${epic.name}/${walk.name}`, got = walk.commit ? lookAt(epic, walk) : null, about = { epic: epic.name, walk: walk.name, seen: walk.events.length };
   const last = [...walk.events].reverse().find(e => !V.isBeside(e)), command = `lid-homelab attach ${epic.name} ${walk.name}`;
-  const now = [];
-  if (walk.quiet) now.push(el("section", { className: "card yours" }, el("p", { textContent: "Its session has stood still for a while. It may be waiting for an answer on its screen. Attach to it to see." })));
-  if (walk.state === "approved" && walk.kept) now.push(el("p", { className: "quiet", textContent: `Not started yet: ${walk.kept}` }));
-  if (walk.state === "checking") now.push(el("p", { className: "quiet", textContent: "Its work is in, and is being checked." + (walk.risk.waits === null ? "" : ` ${V.risk(walk, "work").filter(Boolean).join(": ")}.`) }));
-  if (walk.state === "waiting") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "It asks" }), text(last.question),
+  const back = link(`\u2190 ${epic.name}`, epic.name), left = walk.machine ? [] : [label("Next"), nextBox(epic, walk)];
+  back.className = "back";
+  if (walk.state === "checking" && walk.risk.waits !== null) left.push(text(V.risk(walk, "work").filter(Boolean).join(": ") + "."));
+  if (walk.state === "waiting") left.push(panel("It asks", text(last.question),
     form(`answer-${key}`, { words: "Answer", main: true, fields: [[`answer-${key}`, "Your answer"]], action: "answer", make: () => ({ ...about, text: given(`answer-${key}`) }), done: "Answered." })));
-  if (walk.state === "held") now.push(el("section", { className: "card yours" }, el("h2", { textContent: "Its work is held for you" }), text(last.reasons.join("\n")),
-    el("p", { textContent: "Look at what it changes. Below that you accept it or return it." })));
-  const decide = walk.state !== "held" ? null : el("section", { className: "card yours", id: "decide" }, el("h2", { textContent: "Your decision" }), acceptForm(epic, walk, got),
-    form(`return-${key}`, { words: "Return it", fields: [[`return-${key}`, "Or say what has to change"]], action: "return", make: () => ({ ...about, text: given(`return-${key}`) }), done: "Returned." }));
-  if (["failed", "stopped"].includes(walk.state) && !epic.over) now.push(el("section", { className: "card yours" }, last.reason ? text(last.reason) : null, el("p", {}, "To let it start again, approve it anew on ", link("its epic", epic.name), ".")));
+  if (walk.state === "held") left.push(el("section", { className: "box warn" }, label("Its work is held for you"), text(last.reasons.join("\n"))));
+  if (["failed", "stopped"].includes(walk.state) && !epic.over) left.push(last.reason ? el("section", { className: "box warn" }, text(last.reason)) : null, el("p", {}, "To let it start again, approve it anew on ", link("its epic", epic.name), "."));
+  if (walk.state === "posted" && !epic.over) left.push(el("p", {}, "You approve it on ", link("its epic", epic.name), "."));
+  if (V.hasSession(walk)) left.push(el("section", { className: "stack" }, label("Its session"),
+    el("div", { className: "command" }, el("code", { textContent: command }), el("button", { type: "button", id: `copy-${key}`, textContent: "Copy", onclick: async e => { const b = e.target; await navigator.clipboard.writeText(command); b.textContent = "Copied"; $("said").textContent = "Copied"; } })),
+    el("p", { className: "quiet", textContent: "Run this on the lab machine to look at the session and type in it. All it shows comes from the agents' account, so never type a password there." })));
+  if (V.canStop(walk)) left.push(form(`stop-${key}`, { words: "Stop this walk", action: "stop", make: () => about, done: "Stopped." }));
+  const decide = walk.state !== "held" ? null : Object.assign(panel("Your decision", acceptForm(epic, walk, got),
+    form(`return-${key}`, { words: "Return it", fields: [[`return-${key}`, "Or say what has to change"]], action: "return", make: () => ({ ...about, text: given(`return-${key}`) }), done: "Returned." })), { id: "decide" });
+  const card = [label("The card"), cardText(epic, walk)];
   return [
-    el("div", { className: "row" }, el("h1", { textContent: walk.name }), tag(walk.state)), ...now,
-    walk.machine ? el("section", {}, machine(epic, walk, about)) : null,
-    V.hasSession(walk) ? el("section", { className: "card" }, el("p", { textContent: "To look at its session, and type in it, run this on the lab machine. All it shows comes from the agents' account, so never type a password there." }),
-      el("div", { className: "command" }, el("code", { textContent: command }), el("button", { type: "button", id: `copy-${key}`, textContent: "Copy", onclick: async e => { const b = e.target; await navigator.clipboard.writeText(command); b.textContent = "Copied"; $("said").textContent = "Copied"; } }))) : null,
-    fold(`card-${key}`, "The card", [cardText(epic, walk)], true),
+    el("div", { className: "ehead" }, back, el("div", { className: "row" }, el("h1", { textContent: walk.name }), tag(walk))),
+    epic.walks.length > 1 ? walkGraph(epic, walk.name) : null,
+    ...(walk.machine ? machine(epic, walk, about) : [walkBox(left, [el("div", { className: "stack" }, ...card)])]),
     // Once a change waits for the owner, what was merged is the past, and is not to stand between them and it.
     walk.commit && walk.machine ? fold(`changed-${key}`, "What it changed in the repo", changes(epic, walk, got).filter(Boolean))
-    : walk.commit ? el("section", {}, el("h2", { textContent: walk.state === "merged" ? "What it changed" : "What it changes" }), ...changes(epic, walk, got)) : null,
+    : walk.commit ? el("section", { className: "stack" }, title("h2", walk.state === "merged" ? "What it changed" : "What it changes"), ...changes(epic, walk, got)) : null,
     decide,
-    el("h2", { textContent: "What has happened" }), events(walk.events, null),
-    note(epic, walk),
-    V.canStop(walk) ? form(`stop-${key}`, { words: "Stop this walk", action: "stop", make: () => about, done: "Stopped." }) : null,
+    walk.machine ? el("section", { className: "box" }, ...card) : null,
+    title("h2", "What has happened"), events(walk.events, null),
+    el("section", { className: "box" }, note(epic, walk)),
   ];
 }
 
@@ -378,7 +435,7 @@ function draw() {
   watcher.disconnect();
   const lost = at.epic && (!epic || at.walk && !walk) ? [el("p", { textContent: "There is nothing by that name." })] : null;
   $("main").replaceChildren(...(lost || (walk ? walkScreen(epic, walk) : epic ? epicScreen(epic) : firstScreen())).flat().filter(Boolean));
-  $("where").replaceChildren(...(epic ? [link(epic.name, epic.name)] : []), ...(walk ? [link(walk.name, epic.name, walk.name)] : []));
+  $("whose").textContent = `${S.view.owner}\u2019s lab`;
   const kept = held && $(held.id);
   scrollTo(0, kept ? scrollY + kept.getBoundingClientRect().top - heldAt : top);
   const again = id && $(id);

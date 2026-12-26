@@ -25,11 +25,11 @@ from .record import BESIDE, MACHINE_BUSY, MACHINE_WAITS, MARKS, Refused, card_ha
 
 SOCKET = "/run/lid-homelab/page.sock"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/style.css": ("style.css", "text/css")}
+         "/style.css": ("style.css", "text/css"), **{f"/{name}.woff2": (f"{name}.woff2", "font/woff2") for name in ("inter", "jetbrains-mono", "space-grotesk")}}
 MAX_BODY = 1024 * 1024
 WAIT = 25
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; "
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'; "
                                "frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin", "Cache-Control": "no-store",
 }
@@ -167,7 +167,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def answer(self, status, body, kind="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
-        for name, value in {**HEADERS, "Content-Type": f"{kind}; charset=utf-8", "Content-Length": str(len(data))}.items():
+        for name, value in {**HEADERS, "Content-Type": kind if kind.startswith("font/") else f"{kind}; charset=utf-8", "Content-Length": str(len(data))}.items():
             self.send_header(name, value)
         if status >= 400:
             self.close_connection = True  # what is left of the request is not read

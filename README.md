@@ -80,4 +80,4 @@ This repo is public, so nothing in it may describe a real person's lab. The hook
 
 ## License
 
-MIT
+MIT. The three typefaces of the page are under the SIL Open Font License (`lid_homelab/page_files/fonts-license.txt`).

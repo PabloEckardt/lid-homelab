@@ -51,7 +51,11 @@ What waits for the owner is one of these, for a walk:
 
 A merged walk whose change is *ready to apply*, *was taken back* or *needs your hands* waits too (Apply). An epic whose walks are all merged, with no such change, waits to be *closed*. A damaged epic is listed with the reason.
 
-**An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do.
+**An epic's card** on the first screen has the reasons it waits for the owner, and a *timeline*: one stage for each step in which its walks can run, with walks of the same step stacked, each in the colour of its state. A walk that the owner drives has a dashed edge and a figure.
+
+**An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do. Where it has more than one walk, a graph shows what each waits on.
+
+**What comes next** stands with every walk in one sentence: what the owner has to do, on a blue ground, or that there is nothing to do and why, on a plain one. It is worked out from the record alone, so nothing an agent wrote is in it but names.
 
 **A walk** shows its card, every event with its time and who caused it, and what the owner can do. For work that has been handed in it shows what the merge would change on the branch as it is now, or did change, as `git diff` gives it, with none of the repo's or the owner's own diff programs run. That is not always what the agent's own commits changed: a merge can also take something out, or follow a file the owner has renamed. The buttons to accept and to return come below the changes, so that the way to them leads past what they are about. When the branch moves while the owner reads, and the same work would then do something else, the page says so and takes no acceptance until the owner has said that they looked again. All files are named first. Changes over 1 MiB are cut off there. The page then says so, gives the command that shows them all, and takes no acceptance until the owner has said that they looked.
 
@@ -82,6 +86,12 @@ Times are shown in the time zone of the owner's browser.
 
 **The password** is sent with the one request that needs it. The page empties the field after every try, and stores it nowhere.
 
+## How it looks
+
+Hard black edges, flat colours and small offset shadows, so that what is a box, what is a button and what is a state can be told apart at a glance. A colour means a state and nothing else; blue is for what the owner can or has to do. The state is always there in words as well. A panel with a black head is a decision: it takes a password or an answer.
+
+There is one scheme, a light one, in every browser: the colours of the states are chosen on it, and dark text on them can be read. Three typefaces come with the package, under the SIL Open Font License, and none is loaded from elsewhere. Scripts and changes are set without ligatures, which would show two characters as one sign.
+
 ## Decisions & Alternatives
 
 | Decision | Chosen | Alternatives Considered | Rationale |
@@ -89,7 +99,8 @@ Times are shown in the time zone of the owner's browser.
 | How it is reached | ssh to a socket | A port on the loopback address; a port on the network with a certificate and a login | The first is open to the agent account. The second is a login page to defend, on a machine that may face the internet. ssh is already there. |
 | Reading needs the password | No | A login | ssh is the login. |
 | Remembering the password | No | For some minutes, in the page | A forgotten open tab could then approve. |
-| Made with | One HTML file, one script and one style sheet, by hand | A framework and a build step | An owner can read what asks for their password. |
+| Dark scheme | None | One that follows the browser | Every state's colour would be needed twice, and checked twice for contrast. |
+| Made with | One HTML file, two scripts, one style sheet and three typefaces, by hand | A framework and a build step | An owner can read what asks for their password. |
 | Live updates | A request that waits for a change | WebSocket; asking every few seconds | The desk already has waiting requests. |
 
 ## Open Questions & Future Decisions

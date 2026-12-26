@@ -28,12 +28,14 @@ async function run(code) {
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
   return result.value;
 }
-const shown = () => run("return document.querySelector('main').innerText");
+const shown = async () => (await run("return document.querySelector('main').innerText")).toLowerCase();
 async function until(code, what) {
   for (let i = 0; i < 200; i++) { if (await run(`return ${code}`)) return; await sleep(50); }
   assert.fail(`${what}\n--- the page ends with ---\n${(await shown()).slice(-600)}`);
 }
-const sees = words => until(`document.querySelector('main')?.innerText.includes(${JSON.stringify(words)})`, `it does not show: ${words}`);
+// Capitals on the screen may be the style's, so words are compared without regard to them.
+const says = words => `(document.querySelector('main')?.innerText.toLowerCase() ?? "").includes(${JSON.stringify(words.toLowerCase())})`;
+const sees = words => until(says(words), `it does not show: ${words}`);
 async function type(id, words) {
   assert.ok(await run(`const e = document.getElementById(${JSON.stringify(id)}); if (!e) return false; e.focus(); return true`), `there is no field ${id}`);
   await send("Input.insertText", { text: words });
@@ -89,7 +91,7 @@ test("the password comes first", async () => {
     card("nightly-timer"), card("mail-on-failure", { waits_on: ["nightly-timer"], change: "Send me a mail when a backup fails.\n\n" + "It says which disk and what went wrong.\n".repeat(45) })] });
   await send("Page.navigate", { url: "http://localhost:8765/" });
   await sees("First, set your password");
-  assert.ok((await shown()).startsWith("First, set your password"));
+  assert.ok((await shown()).startsWith("first, set your password"));
   await picture("1-first-start");
   await type("f-set-new", PASSWORD);
   await type("f-set-again", "something else");
@@ -99,8 +101,11 @@ test("the password comes first", async () => {
   await type("f-set-new", PASSWORD);
   await type("f-set-again", PASSWORD);
   await press("b-set");
-  await until("!document.querySelector('main').innerText.includes('First, set your password')", "the password was not set");
+  await until(`!${says("First, set your password")}`, "the password was not set");
   await sees("to approve");
+  // @spec WORK-PAGE-043, WORK-PAGE-046
+  assert.deepEqual(await run("return [...document.querySelectorAll('.tl .stage')].map(s => [...s.children].map(a => a.getAttribute('aria-label')))"), [["Step 1: nightly-timer, not approved"], ["Step 2: mail-on-failure, not approved"]]);
+  await sees("2 not approved");
   await picture("2-needs-you");
 });
 
@@ -110,6 +115,9 @@ test("approving takes the whole card on the screen, and the right password", asy
   // @spec WORK-PAGE-040, WORK-PAGE-041
   const chosen = () => run("return ['nightly-timer', 'mail-on-failure'].map(w => document.getElementById(`p-approve-photo-backup/${w}-auto`).checked)");
   await sees("Its risk is being read.");
+  // @spec WORK-PAGE-044, WORK-PAGE-045
+  assert.deepEqual(await run("return [document.querySelectorAll('.graph .node').length, document.querySelectorAll('.graph .arrow').length]"), [2, 1]);
+  assert.deepEqual(await run("return [...document.querySelectorAll('.next')].map(e => e.innerText)"), ["Read its card, then approve it.", "Read its card, then approve it."]);
   assert.deepEqual(await chosen(), [false, false]);
   await tell("unread", "Claude Code failed: Not logged in");
   await sees("Its risk could not be read yet, so take it for risky:");
@@ -206,6 +214,8 @@ test("held work is looked at and merged", async () => {
   assert.ok(!(await shown()).includes("stood still"));
   assert.ok(await run("const all = [...document.querySelectorAll('.diff span')]; return all.length > 0 && all.every(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1)"), "a line of the changes runs off the screen");
   await sees("+OnCalendar=02:00");
+  // @spec WORK-PAGE-047
+  assert.deepEqual(await run("await document.fonts.ready; const e = getComputedStyle(document.querySelector('.diff span')); return [e.fontVariantLigatures, document.fonts.check('13px \"JetBrains Mono\"')]"), ["none", true]);
   await picture("5-held");
   assert.ok(await run("return document.getElementById('decide').getBoundingClientRect().top > [...document.querySelectorAll('.diff')].pop().getBoundingClientRect().bottom"), "the decision comes before what it is about");
   // @spec WORK-PAGE-039
@@ -213,7 +223,7 @@ test("held work is looked at and merged", async () => {
   await tell("move", "photo-backup", "nightly-timer", null);
   await sees("Nothing to do with it.");
   await sleep(1500);
-  assert.ok(!(await shown()).includes("The branch has moved"));
+  assert.ok(!(await shown()).includes("the branch has moved"));
   await tell("move", "photo-backup", "nightly-timer", "services/start.timer");
   await sees("The branch has moved since you opened this");
   await sees("services/start.timer");
@@ -239,7 +249,7 @@ test("a change is read, applied to the machine and undone", async () => {
   await sees("does not know your password yet");
   assert.ok(await run("return document.getElementById('b-apply-photo-backup/nightly-timer').disabled"));
   await tell("trust");
-  await until("!document.querySelector('main').innerText.includes('does not know your password yet')", "it does not notice that the helper knows the password now");
+  await until(`!${says("does not know your password yet")}`, "it does not notice that the helper knows the password now");
   const blocked = () => run("return document.getElementById('b-apply-photo-backup/nightly-timer').disabled");
   await run("scrollTo(0, 0)");
   await sleep(200);
@@ -259,13 +269,13 @@ test("a change is read, applied to the machine and undone", async () => {
   await press("b-apply-photo-backup/nightly-timer");
   await sees("being applied");
   await sees("copied it");  // while the script still runs
-  await until("document.querySelector('main').innerText.includes('saw the change applied and healthy')", "it is not applied");
+  await until(`${says("saw the change applied and healthy")}`, "it is not applied");
   await picture("9-applied");
   await run("document.querySelector('[id=\"s-undo-photo-backup/nightly-timer\"]').click()");
   await sleep(200);
   await type("f-undo-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-undo-photo-backup/nightly-timer");
-  await until("document.querySelector('main').innerText.includes('saw the change undone') || document.querySelector('main').innerText.includes('needs your hands')", "it is not undone");
+  await until(`${says("saw the change undone")} || ${says("needs your hands")}`, "it is not undone");
   assert.ok(!(await shown()).includes("needs your hands"));
 });
 

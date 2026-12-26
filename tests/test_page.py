@@ -3,6 +3,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import threading
@@ -102,9 +103,23 @@ class Guards(Base):
             for part in ("default-src 'none'", "script-src 'self';", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"):
                 self.assertIn(part, policy)
             self.assertNotIn("unsafe", policy)
+            self.assertIn("font-src 'self';", policy)
             self.assertEqual((headers["Cache-Control"], headers["X-Content-Type-Options"]), ("no-store", "nosniff"))
             self.assertIsNone(headers["Access-Control-Allow-Origin"])
             self.assertEqual(headers["Cross-Origin-Opener-Policy"], "same-origin")
+
+    # @spec WORK-PAGE-047
+    def test_nothing_is_loaded_from_elsewhere(self):
+        for path in page.FILES:
+            status, headers, body = self.ask("GET", path)
+            if path.endswith(".woff2"):
+                self.assertEqual((status, headers["Content-Type"], body[:4]), (200, "font/woff2", b"wOF2"))
+            else:
+                self.assertNotRegex(body.decode().replace("http://www.w3.org/2000/svg", ""), r'https?://|url\((?!"/[a-z])|@import')
+        style = self.ask("GET", "/style.css")[2].decode()
+        named = set(re.findall(r'url\("([^"]+)"\)', style))
+        self.assertEqual(named, {p for p in page.FILES if p.endswith(".woff2")})
+        self.assertEqual(len(named), 3)
 
     # @spec WORK-PAGE-005
     def test_paths(self):

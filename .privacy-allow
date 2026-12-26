@@ -4,3 +4,6 @@ ipv4: 9.9.9.9 -- a public DNS resolver, the example in the privacy design
 host: x.lan.y -- an example of a setting's name in the privacy design
 host: box.ts.net.crt -- an example of a file's name in the privacy design
 ipv4: 1.2.3.4 -- part of a made-up version number in an early test
+binary: lid_homelab/page_files/inter.woff2@fe9733acf82df4bc77039446a11ca78586152f35 -- the Latin subset that Google Fonts serves, unchanged
+binary: lid_homelab/page_files/jetbrains-mono.woff2@c3f0666ea8d891e46b1710f50c998eaa9b701fd5 -- the Latin subset that Google Fonts serves, unchanged
+binary: lid_homelab/page_files/space-grotesk.woff2@7b0e76a5c9bdfdb5ccc8c9ab44780b5ff788c6db -- the Latin subset that Google Fonts serves, unchanged
