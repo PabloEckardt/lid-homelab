@@ -204,6 +204,7 @@ class Showing(Base):
         self.approve("photos", one="auto")
         self.assertEqual(waits(), [])
         self.started()
+        self.assertEqual(waits(), [])
         self.runner.quiet = {("photos", "one")}
         self.assertEqual(waits()[0][2], "quiet")
         self.runner.quiet = set()
@@ -215,6 +216,13 @@ class Showing(Base):
             self.assertEqual(waits(), want, kind)
         self.do("close", epic="photos")
         self.assertEqual(waits(), [])
+        # @spec WORK-PAGE-048
+        self.epic("films", card("one"), one="manual")
+        self.started("one", "films")
+        self.assertEqual([w[:3] for w in waits()], [("films", "one", "drive")])
+        self.runner.add("films", "one", "stopped")
+        self.assertEqual([w[:3] for w in waits()], [("films", "one", "stopped")])
+        self.do("trash", epic="films")
         self.epic("mail", card("two", merge_into="gone"))
         self.assertEqual(waits()[0][:3], ("mail", "two", "cannot start"))
         (self.state / "record/epics/photos/post.json").write_text("{")

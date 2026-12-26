@@ -69,6 +69,7 @@ def lead():
 class Lab:
     def begin(self):
         self.desk = desk.Desk(STATE, LAB, os.getuid(), 2 ** 31 - 7)
+        self.desk.start = "cd /srv/lab && sudo -u agent -H /usr/bin/claude"
         self.desk.listen(TOP / "desk.sock")
         page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
         self.desk.applier.socket = str(TOP / "root.sock")

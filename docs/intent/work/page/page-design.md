@@ -36,7 +36,7 @@ The page loads nothing from elsewhere and runs only its own script file (`Conten
 
 ## What it shows
 
-**The first screen** has *Needs you*, with a line for each thing that waits and what it is; *Under way*; and, folded, what is closed and what is in the trash. When no password is set, setting one comes first, since nothing can be approved without it.
+**The first screen** has *Needs you*, with a line for each thing that waits and what it is; *Under way*; and, folded, what is closed and what is in the trash. When no password is set, setting one comes first, since nothing can be approved without it. While there is no epic at all, it says instead how to ask an agent for something, with the command that starts one on this lab machine.
 
 What waits for the owner is one of these, for a walk:
 
@@ -46,6 +46,7 @@ What waits for the owner is one of these, for a walk:
 | *question* | It is `waiting`; the question is shown |
 | *look* | Its work is `held`; the reasons are shown |
 | *failed*, *stopped* | It ended so; the reason is shown |
+| *guided* | It is `running` and the owner guides it: its agent works with them, and cannot finish without them |
 | *quiet* | Its session stands still (Runner) |
 | *cannot start* | It is approved and something keeps it from starting that the owner has to put right: the lab repo or its branch is not there |
 
@@ -86,6 +87,15 @@ Times are shown in the time zone of the owner's browser.
 
 **The password** is sent with the one request that needs it. The page empties the field after every try, and stores it nowhere.
 
+## In plain words
+
+The page is for somebody who has never heard of an epic or a walk. It says what a thing is, what the owner has to do, and what a button brings about.
+
+- **One name for one thing.** The page keeps *epic* and *walk*, since the command line, the agents and the record use them, and explains both. A state has the same words wherever it stands.
+- **What a button brings about stands beside it**, always in sight: that scripts run as root, what is saved and what is not, that closing is final, that stopping starts over, what an agent may do alone. When the owner's choice goes against the risk check, the page says so there.
+- **A term is explained behind a "?"** beside it, in one or two short sentences. Nothing that matters for a decision is only there. The "?" is a button: a pointer opens it by resting on it, a click or a tap keeps it open, Escape or a click elsewhere closes it. A screen reader hears the question it answers and then the explanation. One is open at a time, and it stays open when the page is drawn anew. There is none beside a button, whose own words have to do.
+- **What came of an action** is said in a strip at the top of the screen, until the owner goes on.
+
 ## How it looks
 
 Hard black edges, flat colours and small offset shadows, so that what is a box, what is a button and what is a state can be told apart at a glance. A colour means a state and nothing else; blue is for what the owner can or has to do. The state is always there in words as well. A panel with a black head is a decision: it takes a password or an answer.
@@ -99,6 +109,8 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 | How it is reached | ssh to a socket | A port on the loopback address; a port on the network with a certificate and a login | The first is open to the agent account. The second is a login page to defend, on a machine that may face the internet. ssh is already there. |
 | Reading needs the password | No | A login | ssh is the login. |
 | Remembering the password | No | For some minutes, in the page | A forgotten open tab could then approve. |
+| *Epic* and *walk* on the page | Kept, and explained | Plainer words on the page alone | The owner would have to translate between the page, the command line and what agents say. |
+| Explaining a term | A button that opens a short text | The browser's own `title`; a help page | A `title` cannot be reached by touch or keyboard. A help page is not where the question comes up. |
 | Dark scheme | None | One that follows the browser | Every state's colour would be needed twice, and checked twice for contrast. |
 | Made with | One HTML file, two scripts, one style sheet and three typefaces, by hand | A framework and a build step | An owner can read what asks for their password. |
 | Live updates | A request that waits for a change | WebSocket; asking every few seconds | The desk already has waiting requests. |

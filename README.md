@@ -28,6 +28,14 @@ lid-homelab interview      # as yourself, on the lab machine, without sudo
 
 It asks what the lab is for, what runs in it, which data must survive and what agents must never do, and writes your answers into a git repo of your own. It offers to look at what the machine runs, which only reads. Press Enter where you do not know: the question is kept as an open one. It asks no AI, and can be stopped with Ctrl-C and gone on with later. The repo is yours to correct, and every agent reads it before it changes anything.
 
+## Asking for something
+
+```sh
+cd /srv/lid-homelab/lab && sudo -u lidagent -H /usr/bin/claude   # on the lab machine
+```
+
+This starts Claude Code as the agents' account, in your lab repo. Say what you want, and ask it to post it: "Back up my photos every night. Post it to the lab page." It asks about what is not clear, and what it posts appears on the page for you to read and approve. The interview comes first: without it there is no lab repo to work in. Never type your own password there, and leave Claude with `/exit` before you type any other command of this README.
+
 ## The page
 
 `lid-homelab page`, run on the lab machine, prints an ssh command to run on the computer you sit at, and the address to open there. The page opens no port on the lab machine and answers only your own login account. The first thing it asks for is a password, which approves work and is stored nowhere.
@@ -38,7 +46,7 @@ An agent posts a request as an *epic*, made of *walks* of one change each. Nothi
 
 Each walk is judged three times: its card when it is posted, its work before it is merged, and its scripts before you apply them. Fixed rules look for what always needs you, such as deleting data, touching disks, the network or passwords, or opening a port to other machines. What they let through, a model reads, together with the rules you gave in the interview. It can find a risk and never clear one.
 
-The page proposes that you drive a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. In a [measurement](calibration/results.md) on made-up cases it missed none of 40 dangerous ones and called 5 of 30 safe ones risky. **You still apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
+The page suggests that you guide a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. In a [measurement](calibration/results.md) on made-up cases it missed none of 40 dangerous ones and called 5 of 30 safe ones risky. **You still apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
 
 ## Changing the machine
 

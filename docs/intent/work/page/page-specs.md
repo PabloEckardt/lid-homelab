@@ -41,9 +41,16 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-035**: For a walk with a session, the page shall give the command that attaches to it.
 - [x] **WORK-PAGE-037**: While the record changes without pause, the page shall redraw at most about once a second, never while a pointer is down, and shall keep what is on the screen in its place.
 - [x] **WORK-PAGE-038**: The page shall wrap the lines of changes, so that no part of them stands beyond the edge of the screen.
-- [x] **WORK-PAGE-043**: An epic's card on the first screen shall show each of its walks in the colour of its state, in the order in which they can run, with walks that wait on none of each other in one step together, and shall mark those that the owner drives.
+- [x] **WORK-PAGE-043**: An epic's card on the first screen shall show each of its walks in the colour of its state, in the order in which they can run, with walks that wait on none of each other in one step together, and shall mark those that the owner guides.
 - [x] **WORK-PAGE-044**: With every walk, the page shall say in one sentence what the owner has to do next, or that there is nothing to do, worked out from its state, its mode and its change and not from what an agent wrote.
 - [x] **WORK-PAGE-045**: Where an epic has more than one walk, its screen shall show them as a graph with what each waits on.
 - [x] **WORK-PAGE-046**: The page shall show each state in words, not by its colour alone.
 - [x] **WORK-PAGE-047**: The page shall set scripts and changes without ligatures, and load its typefaces from the desk alone.
+- [x] **WORK-PAGE-048**: While a walk that the owner guides is running, the first screen shall list it among what waits for the owner.
+- [x] **WORK-PAGE-049**: While there is no epic, the first screen shall say how to ask an agent for something, with the command that starts one on this lab machine.
+- [x] **WORK-PAGE-050**: Beside each term that the design's section on plain words has explained, the page shall have a button that shows and hides the explanation, by pointer, touch and keyboard, with a name of its own for a screen reader.
+- [x] **WORK-PAGE-051**: While an explanation is open, the page shall keep it at its term when it draws anew, and shall close it on Escape, on a click elsewhere, when another is opened and when the term is gone.
+- [x] **WORK-PAGE-052**: When an action of the owner's has been carried out, the page shall say what came of it where it can be seen without scrolling.
+- [x] **WORK-PAGE-053**: While the owner has chosen to let an agent work alone on a walk that the risk check calls risky or has not judged, the page shall say so beside that choice.
+- [x] **WORK-PAGE-054**: Beside each button that starts an agent, adds work, runs or undoes scripts, stops a walk or closes an epic, the page shall say in sight what it brings about.
 - [x] **WORK-PAGE-036**: When the owner runs `lid-homelab page`, it shall print the ssh command and the address, with the account and the port of this lab, and say that the command is for another computer than the lab.

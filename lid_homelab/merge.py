@@ -242,10 +242,10 @@ class Lab:
         if code:
             returned.append(f"it does not merge into {into} as it is now; these files conflict: {names(conflicts)}")
         if mode == "manual":
-            held.append("the walk is manual, so you accept its work yourself")
+            held.append("you guide this walk, so its work waits for your review")
         obeyed = {path for path, _, _ in changes if is_obeyed(path)}
         if obeyed:
-            held.append(f"it changes files that tools run or obey: {names(obeyed)}")
+            held.append(f"it changes files that other programs run or follow by themselves: {names(obeyed)}")
         sizes = self.sizes({blob for _, kind, blob in changes if kind not in (SUBMODULE, NOTHING)})
         leading = {path for path, kind, blob in changes if kind == SUBMODULE or kind == LINK and (sizes[blob] > 4096 or self.leads_out(path, blob))}
         if leading:

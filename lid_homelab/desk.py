@@ -5,6 +5,7 @@ Design: docs/intent/work/desk/desk-design.md
 import contextlib
 import os
 import pwd
+import shlex
 import shutil
 import signal
 import socket
@@ -59,6 +60,7 @@ class Desk:
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
         self.ending = False
         self.page = None
+        self.start = ""  # the command with which the owner starts an agent, for the page to show
         self.open, self.counting = Counter(), threading.Lock()
         # What git takes long for is done one at a time of each kind, and without holding up the rest.
         self.one_hand_in, self.one_take, self.one_look = threading.Lock(), threading.Lock(), threading.Lock()
@@ -381,6 +383,7 @@ def main(config, path=wire.SOCKET, page_path=page.SOCKET):
     os.umask(0o022)  # for the lab repo, whose files services read; what is the desk's own is made private by itself
     desk = Desk(config["paths.state"], config["paths.lab"], owner, agent, reader, [config[key] for key in ("agent.account", "reader.account", "paths.state")])
     desk.listen(path)
+    desk.start = f"cd {shlex.quote(config['paths.lab'])} && sudo -u {shlex.quote(config['agent.account'])} -H /usr/bin/claude"  # @spec WORK-PAGE-049
     page.serve(desk, page_path, owner, config["page.port"], config["owner.name"])
     tell_systemd("READY=1")
     for number in (signal.SIGTERM, signal.SIGINT):

@@ -87,11 +87,16 @@ const card = (name, more) => ({ name, waits_on: [], change: `Run the photo backu
 
 // @spec WORK-PAGE-034, WORK-PAGE-023
 test("the password comes first", async () => {
+  // @spec WORK-PAGE-049
+  await send("Page.navigate", { url: "http://localhost:8765/" });
+  await sees("Nothing here yet");
+  await sees("cd /srv/lab && sudo -u agent -H /usr/bin/claude");
+  await picture("0-nothing-yet");
   await tell("post", { name: "photo-backup", request: `Back up my photos every night. ${EVIL}`, done: "Last night's photos are on the second disk.", walks: [
     card("nightly-timer"), card("mail-on-failure", { waits_on: ["nightly-timer"], change: "Send me a mail when a backup fails.\n\n" + "It says which disk and what went wrong.\n".repeat(45) })] });
   await send("Page.navigate", { url: "http://localhost:8765/" });
-  await sees("First, set your password");
-  assert.ok((await shown()).startsWith("first, set your password"));
+  await sees("First, choose an approval password");
+  assert.ok((await shown()).startsWith("first, choose an approval password"));
   await picture("1-first-start");
   await type("f-set-new", PASSWORD);
   await type("f-set-again", "something else");
@@ -101,11 +106,12 @@ test("the password comes first", async () => {
   await type("f-set-new", PASSWORD);
   await type("f-set-again", PASSWORD);
   await press("b-set");
-  await until(`!${says("First, set your password")}`, "the password was not set");
-  await sees("to approve");
+  await until(`!${says("First, choose an approval password")}`, "the password was not set");
+  await sees("needs your approval");
+  // @spec WORK-PAGE-052
+  assert.deepEqual(await run("const e = document.getElementById('said'), f = e.getBoundingClientRect(); return [e.className, e.textContent.includes('sudo lid-homelab trust'), f.top >= 0 && f.bottom <= innerHeight && f.height > 20]"), ["said", true, true]);
   // @spec WORK-PAGE-043, WORK-PAGE-046
-  assert.deepEqual(await run("return [...document.querySelectorAll('.tl .stage')].map(s => [...s.children].map(a => a.getAttribute('aria-label')))"), [["Step 1: nightly-timer, not approved"], ["Step 2: mail-on-failure, not approved"]]);
-  await sees("2 not approved");
+  assert.deepEqual(await run("return [...document.querySelectorAll('.tl .stage')].map(s => [...s.children].map(a => a.getAttribute('aria-label')))"), [["Step 1: nightly-timer, needs your approval"], ["Step 2: mail-on-failure, needs your approval"]]);
   await picture("2-needs-you");
 });
 
@@ -114,27 +120,51 @@ test("approving takes the whole card on the screen, and the right password", asy
   await go("#/photo-backup");
   // @spec WORK-PAGE-040, WORK-PAGE-041
   const chosen = () => run("return ['nightly-timer', 'mail-on-failure'].map(w => document.getElementById(`p-approve-photo-backup/${w}-auto`).checked)");
-  await sees("Its risk is being read.");
+  await sees("Risk check: under way.");
   // @spec WORK-PAGE-044, WORK-PAGE-045
   assert.deepEqual(await run("return [document.querySelectorAll('.graph .node').length, document.querySelectorAll('.graph .arrow').length]"), [2, 1]);
-  assert.deepEqual(await run("return [...document.querySelectorAll('.next')].map(e => e.innerText)"), ["Read its card, then approve it.", "Read its card, then approve it."]);
+  assert.deepEqual(await run("return [...document.querySelectorAll('.next')].map(e => e.innerText)"), ["Your turn: read the plan, then approve it.", "Your turn: read the plan, then approve it."]);
   assert.deepEqual(await chosen(), [false, false]);
   await tell("unread", "Claude Code failed: Not logged in");
-  await sees("Its risk could not be read yet, so take it for risky:");
+  await sees("Risk check: could not be done yet, so treat it as risky:");
   await sees("Not logged in");
   await run("document.getElementById('p-approve-photo-backup/mail-on-failure-auto').click()");
   await type("f-approve-photo-backup-password", "half");
   await tell("read", { "nightly-timer": "low", "mail-on-failure": "high" }, `A mail could carry a password. ${EVIL}`);
-  await sees("Drive this one yourself:");
-  await sees("Low risk:");
+  await sees("Risk check: we suggest you guide this one:");
+  await sees("Risk check: low:")
+  await sees("The risk check advises against letting the agent work alone here.");  // @spec WORK-PAGE-053;
   assert.deepEqual(await chosen(), [false, true], "the mode changed under a password that was being typed");
   await run("const e = document.getElementById('f-approve-photo-backup-password'); e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true }))");
   await tell("event", "photo-backup", "nightly-timer", "noted", { text: "So that it is drawn anew." });
   await sleep(1200);
   assert.deepEqual(await chosen(), [true, true], "the verdict's mode is not chosen, or the owner's own choice was lost");
-  await until("/Read the whole card first: .*mail-on-failure/.test(document.querySelector('main').innerText)", "it does not say what is unread");
+  await until("/Read the whole plan first: .*mail-on-failure/.test(document.querySelector('main').innerText)", "it does not say what is unread");
   assert.ok(await run("return document.getElementById('b-approve-photo-backup').disabled"));
   await picture("3-epic");
+  // @spec WORK-PAGE-050, WORK-PAGE-051
+  const tip = () => run("const e = document.getElementById('tip'), q = document.querySelector('.q[aria-expanded=true]'); return [e.hidden ? null : e.textContent, q ? q.id : null, q ? q.getAttribute('aria-describedby') : null]");
+  const at = id => run(`const e = document.getElementById(${JSON.stringify(id)}); e.scrollIntoView({ block: 'center' }); await new Promise(requestAnimationFrame); const f = e.getBoundingClientRect(); return [f.x + f.width / 2, f.y + f.height / 2]`);
+  const move = ([x, y]) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await move(await at("t-walk-"));
+  assert.deepEqual(await tip(), ["One change, made by one agent in one session.", "t-walk-", "tip"]);
+  await move([5, 5]);
+  await sleep(400);
+  assert.deepEqual(await tip(), [null, null, null], "it stays after the pointer has left");
+  await press("t-scope-nightly-timer");
+  await move([5, 5]);
+  await tell("event", "photo-backup", "nightly-timer", "noted", { text: "Drawn once more." });
+  await sleep(1500);
+  assert.equal((await tip())[1], "t-scope-nightly-timer", "a click does not keep it, or a drawing closes it");
+  assert.ok(await run("const f = document.getElementById('tip').getBoundingClientRect(); return f.left >= 0 && f.right <= innerWidth && f.top >= 0 && f.bottom <= innerHeight"), "it stands beyond the edge");
+  await picture("3b-explained");
+  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  assert.equal((await tip())[0], null);
+  await run("document.getElementById('t-epic-').focus()");
+  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
+  assert.equal((await tip())[1], "t-epic-");
+  await run("document.querySelector('h1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2 }))");
+  assert.equal((await tip())[0], null);
   await run("scrollTo(0, 0)");
   await sleep(100);
   await run("scrollTo(0, document.documentElement.scrollHeight)");  // the End key: the middle is never on the screen
@@ -145,14 +175,14 @@ test("approving takes the whole card on the screen, and the right password", asy
   await run("document.getElementById('p-approve-photo-backup/mail-on-failure-manual').click()");
   await type("f-approve-photo-backup-password", "wrong password");
   await press("b-approve-photo-backup");
-  await sees("that is not the password");
+  await sees("Wrong approval password");
   assert.equal(await run("return document.getElementById('f-approve-photo-backup-password').value"), "");
   await type("f-approve-photo-backup-password", PASSWORD);
   await press("b-approve-photo-backup");
   await until("!document.getElementById('b-approve-photo-backup')", "it was not approved");
   await run("document.getElementById('s-events-photo-backup').click()");
-  await sees("Alex approved, manual");
-  await sees("Alex approved, auto");
+  await sees("Alex approved: you guide it");
+  await sees("Alex approved: agent works alone");
 });
 
 // @spec WORK-PAGE-030, WORK-PAGE-032, WORK-PAGE-035
@@ -160,6 +190,7 @@ test("a question arrives by itself, and what was typed stays", async () => {
   await go("#/photo-backup/nightly-timer");
   await tell("start", "photo-backup", "nightly-timer");
   await sees("lid-homelab attach photo-backup nightly-timer");
+  for (const fold of ["events", "noting-note"]) await run(`document.getElementById("s-${fold}-photo-backup/nightly-timer").click()`);
   await tell("event", "photo-backup", "nightly-timer", "asked", { question: `Which disk? sda or sdb? ${EVIL}` });
   await sees("Which disk?");
   await type("f-answer-photo-backup/nightly-timer", "The second");
@@ -169,7 +200,7 @@ test("a question arrives by itself, and what was typed stays", async () => {
   await send("Input.insertText", { text: ", sdb." });
   await picture("4-question");
   await go("#");
-  await sees("asks you");
+  await sees("has a question");
   await go("#/photo-backup/nightly-timer");
   await press("b-answer-photo-backup/nightly-timer");
   await sees("Alex answered");
@@ -200,7 +231,7 @@ test("a flood of changes leaves the page usable", async () => {
 // @spec WORK-PAGE-030
 test("a session that stands still", async () => {
   await tell("quiet", "photo-backup", "nightly-timer");
-  await sees("stood still for a while");
+  await sees("has not moved for a while");
 });
 
 // @spec WORK-PAGE-031, WORK-PAGE-012, WORK-PAGE-038
@@ -208,10 +239,10 @@ test("held work is looked at and merged", async () => {
   await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e ${"x".repeat(500)}\n`,
     "changes/photo-backup/nightly-timer/do": `# ${EVIL}\ncp services/hello.txt {TOP}/etc/backup.timer\necho copied it\nsleep 3\n${"# a line to scroll past\n".repeat(120)}`, "changes/photo-backup/nightly-timer/check": "test -s {TOP}/etc/backup.timer\n",
     "changes/photo-backup/nightly-timer/undo": "put-back || true; echo took it back\n", "changes/photo-backup/nightly-timer/change.toml": 'touches = ["{TOP}/etc/backup.timer"]\nuses = ["services/hello.txt"]\n', "services/hello.txt": "hello\n" });
-  await sees("Its work is held for you");
+  await sees("ready for your review");
   await sees("services/.envrc");
   await sees("⟨U+202E⟩");
-  assert.ok(!(await shown()).includes("stood still"));
+  assert.ok(!(await shown()).includes("has not moved for a while"));
   assert.ok(await run("const all = [...document.querySelectorAll('.diff span')]; return all.length > 0 && all.every(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1)"), "a line of the changes runs off the screen");
   await sees("+OnCalendar=02:00");
   // @spec WORK-PAGE-047
@@ -223,9 +254,9 @@ test("held work is looked at and merged", async () => {
   await tell("move", "photo-backup", "nightly-timer", null);
   await sees("Nothing to do with it.");
   await sleep(1500);
-  assert.ok(!(await shown()).includes("the branch has moved"));
+  assert.ok(!(await shown()).includes("your lab repo has changed"));
   await tell("move", "photo-backup", "nightly-timer", "services/start.timer");
-  await sees("The branch has moved since you opened this");
+  await sees("Your lab repo has changed since you opened this");
   await sees("services/start.timer");
   assert.ok(await run("return document.getElementById('b-accept-photo-backup/nightly-timer').disabled"));
   await picture("6-moved");
@@ -234,7 +265,7 @@ test("held work is looked at and merged", async () => {
   assert.ok(!(await run("return document.getElementById('b-accept-photo-backup/nightly-timer').disabled")));
   await type("f-accept-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-accept-photo-backup/nightly-timer");
-  await sees("Alex merged the work".replace("Alex", "The desk"));
+  await sees("lid-homelab added the work to your lab repo");
   await sees("What it changed in the repo");
 });
 
@@ -242,7 +273,7 @@ test("held work is looked at and merged", async () => {
 test("a change is read, applied to the machine and undone", async () => {
   await sees("On the machine");
   await sees("ready to apply");
-  await sees("Look closely:");  // @spec WORK-PAGE-042
+  await sees("Risk check: read this one closely:");  // @spec WORK-PAGE-042
   await sees("It touches backups: ");
   assert.ok(await run("const e = document.querySelector('.risk.high'); return Boolean(e.compareDocumentPosition(document.querySelector('.script')) & Node.DOCUMENT_POSITION_FOLLOWING)"), "the verdict comes after the scripts");
   await sees("services/hello.txt");
@@ -264,26 +295,26 @@ test("a change is read, applied to the machine and undone", async () => {
   assert.ok(await run("return document.getElementById('apply').getBoundingClientRect().top < document.getElementById('s-changed-photo-backup/nightly-timer').getBoundingClientRect().top"), "the change comes after what was merged");
   await type("f-apply-photo-backup/nightly-timer-password", "not the password");
   await press("b-apply-photo-backup/nightly-timer");
-  await sees("that is not the password");
+  await sees("Wrong approval password");
   await type("f-apply-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-apply-photo-backup/nightly-timer");
   await sees("being applied");
   await sees("copied it");  // while the script still runs
-  await until(`${says("saw the change applied and healthy")}`, "it is not applied");
+  await until(`${says("ran the scripts, and the result passed its test")}`, "it is not applied");
   await picture("9-applied");
   await run("document.querySelector('[id=\"s-undo-photo-backup/nightly-timer\"]').click()");
   await sleep(200);
   await type("f-undo-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-undo-photo-backup/nightly-timer");
-  await until(`${says("saw the change undone")} || ${says("needs your hands")}`, "it is not undone");
-  assert.ok(!(await shown()).includes("needs your hands"));
+  await until(`${says("lid-homelab undid the change")} || ${says("needs repair by hand")}`, "it is not undone");
+  assert.ok(!(await shown()).includes("needs repair by hand"));
 });
 
 // @spec WORK-PAGE-033
 test("the desk goes away and comes back", async () => {
   await tell("end");
   await until("!document.getElementById('away').hidden", "it does not say that the desk is away");
-  assert.match(await run("return document.getElementById('away').innerText"), /cannot be reached since/);
+  assert.match(await run("return document.getElementById('away').innerText"), /Lost contact with the lab machine at/);
   await tell("begin");
   await until("document.getElementById('away').hidden", "it does not notice that the desk is back");
 });

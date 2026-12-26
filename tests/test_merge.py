@@ -237,12 +237,12 @@ class Judging(Base):
     def test_conflicts_and_several_reasons(self):
         self.commit(self.repo, {"services/a": "1\nmine\n3\n"})
         self.check({"services/a": "1\ntheirs\n3\n"}, ["services/a"])
-        self.check({"services/a": "1\ntheirs\n3\n", "README": "x\n", "services/.envrc": "x\n"}, ["conflict: services/a", "scope: README"], [".envrc", "manual"],
+        self.check({"services/a": "1\ntheirs\n3\n", "README": "x\n", "services/.envrc": "x\n"}, ["conflict: services/a", "scope: README"], [".envrc", "you guide this walk"],
                    mode="manual")
 
     # @spec WORK-RUNNER-047
     def test_manual(self):
-        self.check({"services/b": "x\n"}, held=["manual"], mode="manual")
+        self.check({"services/b": "x\n"}, held=["you guide this walk"], mode="manual")
 
     # @spec WORK-RUNNER-048
     def test_the_owners_own_changes(self):

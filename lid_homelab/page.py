@@ -71,7 +71,9 @@ def waiting(epic, blocked, quiet):
         if walk.state == "approved" and key in blocked:
             label, text = "cannot start", blocked[key]
         elif walk.state == "running" and key in quiet:
-            label, text = "quiet", "Its session has stood still for a while. It may be waiting for an answer on its screen."
+            label, text = "quiet", "Its session has not moved for a while. It may be waiting for an answer there."
+        elif walk.state == "running" and next(e["mode"] for e in reversed(walk.events) if e["kind"] == "approved") == "manual":  # @spec WORK-PAGE-048
+            label, text = "drive", "You guide this one. Open its session and work with the agent there."
         if walk.machine in MACHINE_WAITS:  # @spec APPLY-054
             label, text = walk.machine, last.get("reason", "")
         if label:
@@ -93,7 +95,7 @@ def view(desk, name):
         epics.append({"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "walks": walks,
                       "request": epic.post and epic.post["request"], "done": epic.post and epic.post["done"], "events": epic.events,
                       "waiting": waiting(epic, runner.blocked, runner.quiet)})
-    return {"owner": name, "password_set": desk.approval.has_key(), "epics": epics}
+    return {"owner": name, "start": desk.start, "password_set": desk.approval.has_key(), "epics": epics}
 
 
 # @spec WORK-PAGE-010
