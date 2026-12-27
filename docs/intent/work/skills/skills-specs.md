@@ -6,4 +6,5 @@ Design: `skills-design.md`. The skills: `plugin/skills/post/SKILL.md`, `plugin/s
 - [x] **WORK-SKILLS-002**: Each skill shall have a name and a description that says when to use it, and shall be under 700 words.
 - [x] **WORK-SKILLS-003**: Every command of `lid-homelab` that a skill names shall exist.
 - [x] **WORK-SKILLS-004**: The example post in the skill `post` shall be one the record accepts, and shall hold every key of a post and a card.
+- [x] **WORK-SKILLS-006**: The skill `post` shall say that a lab repo without a commit needs `lid-homelab interview` first, and that only the owner can run it, in a terminal outside of Claude Code.
 - [x] **WORK-SKILLS-005**: The prompt that starts or brings back a session shall name only skills and commands that exist.

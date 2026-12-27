@@ -9,6 +9,7 @@ An epic is something the owner asked for, with the walks that deliver it. A walk
 
 ## Before you write
 
+- **The lab repo comes first.** When it has no commit yet, there is no lab to change. Ask the owner to run `lid-homelab interview` as themselves, in a terminal outside of Claude Code. You cannot run it for them, and with `!` in this session it does not work either.
 - **Post only when the owner has asked for this post.** You may offer; then wait. A yes to one epic is not a yes to the next.
 - **Read the lab repo's design documents** that the change touches. Without that you cannot name its scope.
 - **Ask the owner about what is not settled**: a choice between two designs, or how to tell that it is done. Do not settle it yourself inside a card.

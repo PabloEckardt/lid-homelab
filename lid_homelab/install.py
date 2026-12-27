@@ -775,16 +775,18 @@ def install(args):
         done.append(name)
     print("\nDone.")
     # @spec INSTALL-028
-    # @spec INSTALL-073
+    # @spec INSTALL-073, INSTALL-074
     logins = [name for name in (agent, reader) if not os.path.lexists(home_of(name) + "/.claude/.credentials.json")]
     if logins:
-        print("Log in to Claude Code for " + ("the two accounts that use it:" if len(logins) > 1 else "this account:"))
+        print("Log in to Claude Code for " + ("the two accounts that use it, one after the other:" if len(logins) > 1 else "this account:"))
         for name in logins:
             # Not a folder that others can write to: Claude Code obeys what it finds where it is started.
             print(f"  cd {cfg['paths.work'] if name == agent else '/'} && sudo -u {name} -H {CLAUDE}"
                   + ("    (for agents' sessions)" if name == agent else "    (for judging risk; until then every walk counts as risky)"))
         print(f"""Then type /login and follow it. It needs a browser, on any machine, and your own plan or API key.
-Never type your own password into a session of {agent}'s.""")
+Never type your own password into a session of {agent}'s.
+Once it says that you are logged in, type /exit to leave Claude Code{", and do the same for the other account" if len(logins) > 1 else ""}.
+Type every other command in this terminal, and not into Claude Code.""")
     # @spec INSTALL-068
     if not os.path.lexists(cfg["paths.lab"]) or is_empty(cfg["paths.lab"]):
         print(f"""Then describe your lab, as {owner.pw_name} and without sudo:

@@ -15,8 +15,10 @@ import subprocess
 import textwrap
 import unicodedata
 
+from . import look
 from .apply import both, package_of
 from .approval import Approval
+from .look import Unseen
 from .merge import Lab, NotTaken, plain
 from .record import Record, Refused, card_hash, text_problem
 
@@ -47,9 +49,33 @@ def places_of(word):
     return [path for path in found if path.startswith("/")]
 
 
+# @spec WHY-018, WHY-019
+def users_of(port):
+    """[("system", unit) or ("account", name)] of what listens on a port, TCP or UDP, now."""
+    which, found = {f"tcp {port}", f"udp {port}"}, []
+    for whose, name, _, at in look.listening(-1):  # nobody's own services: a change cannot touch their files
+        if at not in which:
+            continue
+        if whose == "init":  # systemd holds it until the service is wanted, and after that as well
+            units = [("system", unit) for unit, _, _, listens in look.units() if at in listens]
+            found += units or [("account", "root")]
+        else:
+            found.append((whose, name + ".service" if whose == "system" else name))
+    return list(dict.fromkeys(found))
+
+
+def is_port(word):
+    return bool(re.fullmatch("[1-9][0-9]{0,4}", word)) and int(word) < 65536
+
+
 def in_full(path):
     """An absolute path as it is, and where its links lead."""
     return list(dict.fromkeys((posixpath.normpath("/" + path.lstrip("/")), os.path.realpath(path))))
+
+
+# @spec WHY-027
+def several(reasons):
+    return reasons[0] if len(reasons) == 1 else "\n".join(f"- {reason}" for reason in reasons)
 
 
 def cut(text):
@@ -80,8 +106,8 @@ class Found:
 
 
 class Why:
-    def __init__(self, record, lab, places=places_of):
-        self.record, self.lab, self.places = record, lab, places
+    def __init__(self, record, lab, places=places_of, users=users_of):
+        self.record, self.lab, self.places, self.users = record, lab, places, users
         self.approval = Approval(record)
         self.missed = []    # what could not be searched
         self.packages = {}  # (epic, walk): its package
@@ -139,7 +165,7 @@ class Why:
                 self.hit(epic, walk, NAMED, "It is the walk of this name.")
             elif epic.name == name and not one:
                 self.hit(epic, walk, EPIC, "It is a walk of the epic that has this name.")
-        called, word = plain(thing, 200), None
+        called, word, more = plain(thing, 200), None, ""
         if thing.startswith("/"):
             places, word = in_full(thing), posixpath.basename(posixpath.normpath(thing))
             if self.in_lab(places[0]) is not None:
@@ -151,6 +177,10 @@ class Why:
             places, word = [one for path in self.places(thing) for one in in_full(path)], thing
             self.in_repo(thing)
             self.by_file_name(thing)
+            if is_port(thing):
+                units, more = self.on_port(thing)
+                places += [one for unit in units for path in self.places(unit) for one in in_full(path)]
+                called = f"{' and '.join(units)} (which use{'' if len(units) > 1 else 's'} port {thing})" if units else called
         for place in dict.fromkeys(places):
             inside = self.in_lab(place)
             if inside is not None:
@@ -160,7 +190,21 @@ class Why:
                 self.by_word(place, WRITES)
         if word and not (thing.startswith("/") and any(f.worth == CHANGED or f.worth == TOUCHES and f.effect for f in self.hits.values())):
             self.by_word(word, SAYS)
-        return self.answer(called, word or posixpath.basename(thing.rstrip("/")), thing)
+        return self.answer(called, word or posixpath.basename(thing.rstrip("/")), thing, more)
+
+    # @spec WHY-018, WHY-019
+    def on_port(self, port):
+        """(the services of the system that listen on it, what else is to be said about it)"""
+        try:
+            users = self.users(port)
+        except Unseen as e:
+            self.missed.append(f"what uses port {port}: {plain(str(e), 200)}")
+            return [], ""
+        if not users:
+            return [], f"Nothing listens on port {port} now. The service that used it may be stopped, and is found by its name."
+        others = [plain(name, 80) for whose, name in users if whose != "system"]
+        return [plain(name, 200) for whose, name in users if whose == "system"], \
+            f"What listens on port {port} now is a program of the account {' and of '.join(others)}, and no service of the machine." if others else ""
 
     def touching(self, entries, epic, walk):
         if entries:
@@ -248,14 +292,14 @@ class Why:
     # ---- Answering ----
 
     # @spec WHY-020
-    def answer(self, called, word, thing):
+    def answer(self, called, word, thing, more=""):
         hits = sorted(self.hits.values(), key=lambda f: (f.at, f.epic.name, f.walk.name), reverse=True)
         hits.sort(key=lambda f: f.rank)
         told = [f for f in hits if f.rank == hits[0].rank][:FULL]
         rest = [f for f in hits if f not in told]
         commits = list(dict.fromkeys(self.commits))
         spoken = [] if hits or commits else self.spoken_of(word)  # before the opening, which says whether all was searched
-        out = [self.opening(called, hits, commits, thing)]
+        out = [self.opening(called, hits, commits, thing), "\n".join(wrapped(more, "", "")) if more else ""]
         if spoken:
             out.append(listed("Your lab repo speaks of it:", spoken))
         out += [self.trail(found) for found in told]
@@ -320,7 +364,7 @@ class Why:
             before = walk.events[:walk.events.index(merged)]
             held = next((e for e in reversed(before) if e["kind"] in ("held", "handed-in")), None)
             if held and held["kind"] == "held":  # @spec WHY-022
-                rows.append(("Held", None, " ".join(held["reasons"])))
+                rows.append(("Held", None, several(held["reasons"])))
                 rows.append(("", "You looked at the work and accepted it." + self.of_acceptance(epic, walk, merged["commit"]), None))
             rows.append(("Merged", f"{day(merged['at'])}, into {walk.card['merge_into']}. To see it:", None))
             rows.append((None, f"git -C {self.lab.repo} show --first-parent {merged['commit'][:12]}", None))
@@ -345,7 +389,7 @@ class Why:
             before = walk.events[:walk.events.index(approved)]
             judged = next((e for e in reversed(before) if e["kind"] == "judged" and e["about"] == "card" and e["verdict"] == approved["verdict"]), None)
             said += f" The risk check had said {approved['verdict']}{':' if judged else '.'}"
-            against = " ".join(judged["reasons"]) if judged else None
+            against = several(judged["reasons"]) if judged else None
         return [("Approved", said, against)]
 
     # @spec WHY-023
@@ -366,7 +410,7 @@ class Why:
         known = walk.events[:walk.events.index(applying)] if applying else walk.events
         judged = next((e for e in reversed(known) if e["kind"] == "judged" and e["about"] == "change"), None)
         if judged:
-            rows.append(("", f"The risk check said {judged['verdict']} on {day(judged['at'])}:", " ".join(judged["reasons"])))
+            rows.append(("", f"The risk check said {judged['verdict']} on {day(judged['at'])}:", several(judged["reasons"])))
         rows += [("", f"{BECAME[e['kind']]} on {day(e['at'])}{':' if 'reason' in e else '.'}", e.get("reason")) for e in walk.events if e["kind"] in BECAME]
         if applying and not self.signed(epic.name, applying, "apply", lambda got: got.get("package") == applying["package"]):
             rows.append(("", f"The last apply: its {UNCHECKED}", None))

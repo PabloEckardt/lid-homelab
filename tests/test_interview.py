@@ -252,6 +252,15 @@ class Written(Asked):
         lab = Lab(self.lab)
         self.assertIn("AGENTS.md", " ".join(lab.judge(tip, base=lab.tip("main"), into="main", scope=["**"], mode="auto").held))
 
+    # @spec ONBOARD-040
+    def test_what_programs_leave_behind(self):
+        self.write(self.answered())
+        for name in ("services/films/__pycache__/a.cpython-313.pyc", "a.pyc", "services/films/node_modules/x/index.js", "services/films/a.py"):
+            (self.lab / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.lab / name).write_text("x")
+        self.git("add", "-A")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "services/films/a.py")
+
     # @spec ONBOARD-032, ONBOARD-033
     def test_the_design(self):
         self.write(self.answered())
@@ -355,9 +364,9 @@ class Places(Asked):
 
     # @spec ONBOARD-001
     def test_who_runs_it(self):
-        with self.assertRaisesRegex(Refused, "without sudo"):
+        with self.assertRaisesRegex(Refused, "without sudo.* terminal of your own.*Claude Code"):  # @spec ONBOARD-041
             interview.check(self.cfg | {"owner.account": "nobody"})
-        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: False)), self.assertRaisesRegex(Refused, "needs a terminal"):
+        with mock.patch("sys.stdin", mock.Mock(isatty=lambda: False)), self.assertRaisesRegex(Refused, "needs a terminal of your own.*Claude Code"):
             interview.check(self.cfg)
         with mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)), mock.patch("sys.stdout", mock.Mock(isatty=lambda: False)), self.assertRaisesRegex(Refused, "needs a terminal"):
             interview.check(self.cfg)

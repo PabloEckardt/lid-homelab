@@ -24,6 +24,7 @@ Used when an owner asks for an epic to be posted. What it settles:
 - **One checkable change to a walk**, small enough to be read at one sitting.
 - **The scope names every file the change must touch**, its design documents included, and nothing for good measure. Work outside it is returned, so the agent reads the repo before it writes the card.
 - **What is not settled is said to the owner**, not decided in a card.
+- **A lab repo without a commit is not a lab yet.** The owner has to go through the interview first, in a terminal and as themselves. An agent that is not told so sends them to run it inside the session, where it cannot work.
 
 ## `walk`
 

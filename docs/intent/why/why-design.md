@@ -20,9 +20,12 @@ Everything it says is in the record or in the lab repo already. So it stores not
 | An absolute path | A place on the machine, and where its links lead. What lies below the lab folder is a path in the lab repo. |
 | `<epic>` or `<epic>/<walk>` | That epic's walks, or that walk |
 | Any text with a `/` in it | A path in the lab repo. The answer says so, because the owner may have meant one below the folder they are in. |
-| A word, such as `jellyfin` or `8096` | A systemd unit and a program of that name, by the files they come from; a path in the lab repo; and a word in what changes and cards say |
+| A word, such as `jellyfin` | A systemd unit and a program of that name, by the files they come from; a path in the lab repo; and a word in what changes and cards say |
+| A number from 1 to 65535 | A word, and the port of that number: the services that use it now, by the files they come from |
 
 One thing can be several of these, and then all of them are looked for. For a unit, systemd is asked for its file, its drop-ins, and the file that a generated unit was made from, as Podman's are. It does not know a unit that is gone, so a touched unit file of that name counts too.
+
+**A port has no file, but what uses it has.** `ss` tells every account in which control group a listening socket was opened, and systemd gives each service of the machine a group of its own that no other account can be in. So a change that touches such a service's files is found for its port as a fact. For a socket that systemd holds itself, the socket unit that names the port is taken. What listens in an account's own part of the tree can call itself anything, and is told by its account and not by a name. When nothing listens there, the command says so: the service may only be stopped.
 
 ## What is found
 
@@ -55,7 +58,7 @@ For each walk that is told in full:
 | What the walk changes, and why | The card |
 | Who approved it, when, in which mode, and whether there was no verdict or the owner decided against it | The last `approved`, with the reasons of the verdict before it |
 | What the agent asked and what the owner answered | `asked` and `answered` |
-| Why work was held, where the owner then accepted it | The last `held` before `merged` |
+| Why work was held, each reason on a line of its own, where the owner then accepted it | The last `held` before `merged` |
 | The merge, with the command that shows it, and the documents it changed | The merge commit |
 | What became of the change on the machine, with each date, and the verdict on it that stood when it was last applied | The events of the change (Apply) |
 
@@ -85,7 +88,7 @@ What the command prints comes in part from agents, who could write what looks li
 | How it is reached | A command that reads by itself | A request to the desk; a view on the page | The question comes up at a terminal, often when something is broken, and then the desk may be what is broken. |
 | Which walk made a commit | The record's merge commits | The trailers in the message | Trailers are text that any commit can have. |
 | What comes first | What may be in effect on the machine | The best kind of finding; the latest | An owner asks about a thing that is there. A later change that was never applied touches it as surely, and is not why. |
-| Hints from words | Shown, and called that | Left out | A port or a container has no file of its own to go by, and a port is the first example of why this package exists. |
+| Hints from words | Shown, and called that | Left out | A container that was started by hand has no file to go by, and neither has a port that nothing uses at the moment. |
 | Who can ask | The owner | Agents too, through the desk | An agent finds the walks behind the lab repo in its history. What the owner answered elsewhere is not for every session. |
 
 ## Open Questions & Future Decisions

@@ -71,4 +71,5 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-071**: While the package is installed, the reader's account shall be able to write none of what INSTALL-025 lists, and neither the work folder nor the agent account's home; and neither the agent account nor the owner's shall be able to read the reader's home.
 - [x] **INSTALL-072**: When the installer has finished on a machine that systemd runs, the reader shall run as the reader's account and start at boot; and when `uninstall` stops it, no program that it started shall run on.
 - [x] **INSTALL-073**: When it finishes, the installer shall give the command to log in for each of the two accounts that has no Claude Code login.
+- [x] **INSTALL-074**: Where the installer gives a command to log in to Claude Code, it shall say between that and the commands that follow how to leave Claude Code, and that those belong in the terminal.
 - [x] **INSTALL-069**: When it finishes and the root helper has no copy of the owner's key, the installer shall name the command that gives it one.

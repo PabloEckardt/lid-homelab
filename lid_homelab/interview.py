@@ -20,7 +20,13 @@ from .merge import Lab, NotTaken
 from .record import Refused, text_problem
 
 TEMPLATE = LID + "/plugins/linked-intent-dev/skills/update-lid/references/agents-md-template.md"
-WRITTEN = (".git", "AGENTS.md", "CLAUDE.md", "docs")
+WRITTEN = (".git", ".gitignore", "AGENTS.md", "CLAUDE.md", "docs")
+LEFT_BEHIND = """# What programs leave behind when they run. It is no part of the lab.
+__pycache__/
+*.pyc
+node_modules/
+"""
+TERMINAL = "in a terminal of your own and not inside a Claude Code session"
 UNKNOWN = "*Not known yet.*"
 NONE = ("no", "none", "nobody", "no one", "nothing", "nowhere", "never", "n/a")
 
@@ -31,13 +37,13 @@ class Stopped(Exception):
 
 # ---- Before it asks ----
 
-# @spec ONBOARD-001, ONBOARD-002, ONBOARD-003
+# @spec ONBOARD-001, ONBOARD-002, ONBOARD-003, ONBOARD-041
 def check(cfg):
     owner = cfg["owner.account"]
     if os.geteuid() != pwd.getpwnam(owner).pw_uid:
-        raise Refused(f"this writes {owner}'s lab repo, so run it as {owner} and without sudo")
+        raise Refused(f"this writes {owner}'s lab repo, so run it as {owner} and without sudo, {TERMINAL}")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Refused("this asks questions, so it needs a terminal")
+        raise Refused("this asks questions, so it needs a terminal of your own. Inside a Claude Code session it cannot ask")
     if not os.path.isdir(cfg["paths.state"]):
         raise Refused(f"{cfg['paths.state']} is not there; install lid-homelab first")
     check_place(cfg["paths.lab"], owner, os.path.exists(draft_of(cfg)))
@@ -514,7 +520,7 @@ def write_repo(folder, files, owner, account):
 def files_of(i, cfg, lid):
     owner = cfg["owner.name"]
     found = {"docs/found.md": found_text(i, cfg["owner.account"])} if i.answers["look"] else {}
-    return {"AGENTS.md": agents_text(i, owner, lid), "CLAUDE.md": Path("AGENTS.md"), "docs/high-level-design.md": high_level(i, owner), **found}
+    return {".gitignore": LEFT_BEHIND, "AGENTS.md": agents_text(i, owner, lid), "CLAUDE.md": Path("AGENTS.md"), "docs/high-level-design.md": high_level(i, owner), **found}
 
 
 def ask_on_terminal(question):

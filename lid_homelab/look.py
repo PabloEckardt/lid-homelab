@@ -113,16 +113,14 @@ def is_outside(address):
     return not (address.startswith(("127.", "[::1]", "[::ffff:127.")) or address.endswith("%lo"))
 
 
-# @spec ONBOARD-016
-def ports(uid):
-    """{(whose, name): its ports} of what listens for other machines. whose is "system" or "own" where systemd vouches for the name, "init" for
-    what systemd itself holds for a socket unit, and else "account", with the account's name. No other name is to be trusted: any account can
+def listening(uid):
+    """(whose, name, address, port as in "tcp 8096") of each socket that listens. whose is "system" or "own" where systemd vouches for the name, "init"
+    for what systemd itself holds for a socket unit, and else "account", with the account's name. No other name is to be trusted: any account can
     have a service of any name in its own part of the tree."""
-    found = {}
     for line in run("ss", "-H", "-t", "-u", "-l", "-n", "-e").split("\n"):
         fields = re.split(" +", line)
         address, _, port = fields[4].rpartition(":") if len(fields) > 5 else ("", "", "")
-        if not (port.isascii() and port.isdigit()) or not is_outside(address):
+        if not (port.isascii() and port.isdigit()):
             continue
         group = re.search(r" cgroup:(/[^ ]*)", line)
         path = group[1] if group else ""
@@ -131,10 +129,20 @@ def ports(uid):
         if path == "/init.scope":
             holder = ("init", "")
         elif names and (path.startswith(own) or not path.startswith("/user.slice/")):
-            holder = ("own" if path.startswith(own) else "system", names[-1].removesuffix(".service"))
+            # The first: below it, a container that runs its own systemd names its services as it likes.
+            holder = ("own" if path.startswith(own) else "system", names[0].removesuffix(".service"))
         else:
             holder = ("account", account_of(line))
-        found.setdefault(holder, set()).add(f"{fields[0]} {port}")
+        yield *holder, address, f"{fields[0]} {port}"
+
+
+# @spec ONBOARD-016
+def ports(uid):
+    """{(whose, name): its ports} of what listens for other machines."""
+    found = {}
+    for whose, name, address, port in listening(uid):
+        if is_outside(address):
+            found.setdefault((whose, name), set()).add(port)
     return found
 
 

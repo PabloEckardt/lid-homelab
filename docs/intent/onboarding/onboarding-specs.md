@@ -36,6 +36,8 @@ Design: `onboarding-design.md`. Code: `lid_homelab/look.py`, `lid_homelab/interv
 
 - [x] **ONBOARD-030**: When the owner has confirmed the answers, the interview shall make a git repo in the lab folder with one commit on the branch `main` that holds every file it wrote, and the desk shall accept that repo as one that walks can start from.
 - [x] **ONBOARD-031**: `AGENTS.md` shall hold every rule the owner gave, and LID's directives with the mode Full and the version the package names, and `CLAUDE.md` shall be a link to it.
+- [x] **ONBOARD-040**: The new lab repo shall have git leave out compiled Python files and the packages that npm fetches, in whatever folder they are.
+- [x] **ONBOARD-041**: If the interview is started by another account than the owner's or without a terminal, then what it says shall name a terminal of the owner's own, outside of any Claude Code session, as the place to run it.
 - [x] **ONBOARD-032**: The high-level design shall hold every answer that was given, in the owner's words, except the rules.
 - [x] **ONBOARD-033**: The high-level design shall name as an open question every question that was not answered, every kind of thing the look could not see, data without a copy, and a copy nothing was ever got back from.
 - [x] **ONBOARD-034**: Where a look was made, `docs/found.md` shall hold what it found and what it could not see, with the date.

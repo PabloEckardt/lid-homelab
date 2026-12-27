@@ -246,6 +246,7 @@ class Story(OnAMachine):
         self.assertIn("cd /srv/lid-homelab/work && sudo -u lidagent -H /usr/bin/claude", r.stdout)
         self.assertIn("cd / && sudo -u lidreader -H /usr/bin/claude", r.stdout)  # @spec INSTALL-073
         self.assertRegex(r.stdout, r"as alex and without sudo:\n  lid-homelab interview")  # @spec INSTALL-068
+        self.assertRegex(r.stdout, r"(?s)-H /usr/bin/claude.*type /login.*type /exit.*in this terminal.*lid-homelab interview.*lid-homelab trust")  # @spec INSTALL-074
         self.assertIn("sudo lid-homelab trust", r.stdout)  # @spec INSTALL-069
         self.assertIn('name = "Alex Doe"', CONFIG.read_text())
         self.assertEqual(sh(PROGRAM, "config", "check").stdout, "ok\n")
@@ -587,6 +588,7 @@ class Services(OnAMachine):
         self.assertIn("- films: service, Films", text["docs/found.md"])
         if shutil.which("ss"):
             self.assertIn("tcp 8096: films", text["docs/found.md"])
+            self.assertIn("films.service (which uses port 8096)", " ".join(self.ok(as_account("alex", PROGRAM, "why", "8096")).split()))  # @spec WHY-018
             self.assertIn("tcp 6666: a program of the account lidagent", text["docs/found.md"])
         else:
             self.assertIn("ss is not installed", text["docs/found.md"])

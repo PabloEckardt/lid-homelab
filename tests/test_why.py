@@ -20,6 +20,7 @@ class Base(test_apply.Base):
     def setUp(self):
         super().setUp()
         self.places = {}
+        self.uses = {}    # port: what listens there
         # Real terminals differ, and these tests look for whole sentences.
         self.wide = mock.patch.object(why.textwrap, "wrap", lambda line, *_, **more: [line])
         self.wide.start()
@@ -27,7 +28,7 @@ class Base(test_apply.Base):
 
     def why(self, thing, record=None):
         with contextlib.closing(record or Record(self.state, write=False)) as rec:
-            return why.Why(rec, Lab(self.repo), lambda word: self.places.get(word, [])).ask(str(thing))
+            return why.Why(rec, Lab(self.repo), lambda word: self.places.get(word, []), lambda port: self.uses.get(port, [])).ask(str(thing))
 
     def again(self):
         """The next walk starts from what the branch is now."""
@@ -130,6 +131,53 @@ class Machine(Base):
         # The last part of a path that nothing touches
         self.has(self.why("/usr/bin/podman"), "only names it", "line 2:\n             │ podman run")
 
+
+    # @spec WHY-018, WHY-019
+    def test_what_uses_a_port(self):
+        self.ship("photos", touches=["films.service"], do="echo 8096")
+        self.apply()
+        self.settled()
+        self.places = {"films.service": [f"{self.etc}/films.service"], "ssh.service": ["/usr/lib/systemd/system/ssh.service"]}
+        nobody = "Nothing listens on port 8096 now"
+        said = self.why("8096")
+        self.has(said, "No change is known to touch 8096.", nobody)
+        self.uses["8096"] = [("system", "films.service")]
+        said = self.why("8096")
+        self.assertTrue(said.startswith("Changes that touch films.service (which uses port 8096), those that are applied first:\n\nphotos/one\n"), said)
+        self.has(said, f"Its change touches {self.etc}/films.service.")
+        self.assertNotIn(nobody, said)
+        self.uses["22"] = [("system", "ssh.service")]
+        self.assertTrue(self.why("22").startswith("Nothing in the record is about ssh.service (which uses port 22)."))
+        # Two of them; and one that only an account vouches for
+        self.uses["8096"] = [("system", "ssh.service"), ("system", "films.service")]
+        self.assertTrue(self.why("8096").startswith("Changes that touch ssh.service and films.service (which use port 8096), those"))
+        self.uses["8096"] = [("account", "lidagent")]
+        said = self.why("8096")
+        self.has(said, "No change is known to touch 8096.", "What listens on port 8096 now is a program of the account lidagent, and no service of the machine.")
+        # What is no port is not looked for
+        with mock.patch.object(why, "users_of", side_effect=AssertionError):
+            for thing in ("0", "65536", "08096", "8096x", "\u0668\u0660"):
+                self.assertNotIn("port", self.why(thing))
+        def unseen(port):
+            raise why.Unseen("ss is not installed")
+        with contextlib.closing(Record(self.state, write=False)) as rec:
+            said = why.Why(rec, Lab(self.repo), lambda word: [], unseen).ask("22")
+        self.has(said, "not everything could be searched", "Not searched:", "what uses port 22: ss is not installed")
+
+    # @spec WHY-018, WHY-019
+    def test_what_ss_says(self):
+        lines = ["tcp LISTEN 0 5 127.0.0.1:8096 0.0.0.0:* uid:990 ino:2 sk:2 cgroup:/system.slice/films.service <->",
+                 "tcp LISTEN 0 5 [::1]:8096 [::]:* uid:990 ino:2 sk:2 cgroup:/system.slice/films.service/libpod-payload-1/system.slice/inner.service v6only:1 <->",
+                 "tcp LISTEN 0 5 0.0.0.0:80961 0.0.0.0:* ino:2 sk:2 cgroup:/system.slice/other.service <->",
+                 "udp UNCONN 0 5 0.0.0.0:8096 0.0.0.0:* uid:65534 ino:9 sk:9 cgroup:/user.slice/user-1001.slice/user@1001.service/app.slice/ssh.service <->"]
+        units = [("films.socket", "/x", "", {"tcp 22", "tcp 8097"}), ("other.socket", "/x", "", {"udp 8097"})]
+        with mock.patch.object(why.look, "run", lambda *command: "\n".join(lines) + "\n"), mock.patch.object(why.look, "units", lambda: units):
+            self.assertEqual(why.users_of("8096"), [("system", "films.service"), ("account", why.pwd.getpwuid(65534).pw_name)])
+            self.assertEqual(why.users_of("8097"), [])
+            lines.append("tcp LISTEN 0 5 *:8097 *:* ino:10 sk:10 cgroup:/init.scope <->")
+            self.assertEqual(why.users_of("8097"), [("system", "films.socket")])
+            units.clear()
+            self.assertEqual(why.users_of("8097"), [("account", "root")])
 
     # @spec WHY-024
     def test_what_may_still_be_there(self):
@@ -416,6 +464,16 @@ class Decisions(Base):
         self.hand({"services/b": "y\n"})
         self.assertEqual(self.state_of(), "merged")
         self.assertNotIn("It opens a port.", self.why("photos"))
+
+    # @spec WHY-026, WHY-027
+    def test_more_than_one_reason(self):
+        self.epic()
+        self.started()
+        with mock.patch.object(type(self.runner.risk), "work", lambda *a, **more: ["It opens a port.", "It restarts\nthe machine."]):
+            self.hand({"services/b": "x\n"})
+        shown = self.runner.look("photos", "one")
+        self.runner.accept(PASSWORD, "photos", "one", card_hash(self.record.epic("photos").walks["one"].card), shown["commit"], shown["tip"], shown["tree"])
+        self.assertIn("  Held       \u2502 - It opens a port.\n             \u2502 - It restarts\n             \u2502 the machine.\n", self.why("photos"))
 
     # @spec WHY-021
     def test_a_verdict_on_the_change(self):

@@ -73,6 +73,7 @@ It is made in `paths.lab`, on a branch `main`, with one commit in the owner's na
 | `AGENTS.md`, with `CLAUDE.md` a link to it | What an agent has to know in every session: whose lab this is, the owner's rules, how changes are made, and LID's own directives |
 | `docs/high-level-design.md` | What the lab is for and who uses it, the machine, each service, the data that must survive, what is wanted next, and the open questions |
 | `docs/found.md` | What the look saw, with its date, and what it could not see. Only where a look was made. |
+| `.gitignore` | What programs leave behind when they run, such as Python's compiled files. A walk runs its tests before it commits, and work that holds a file nobody can read is held. |
 
 **The rules are in `AGENTS.md`.** Claude Code reads that file by itself in every session. It is also a file that tools obey, so work that changes it is always held for the owner (Runner): no walk can loosen a rule unseen.
 

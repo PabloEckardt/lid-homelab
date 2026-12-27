@@ -66,6 +66,12 @@ class Skills(unittest.TestCase):
         for key in (*POST_KEYS, *CARD_KEYS):
             self.assertIn(f"`{key}`" if key not in ("name", "walks") else key, SKILLS["post"])
 
+    # @spec WORK-SKILLS-006
+    def test_the_interview_comes_first(self):
+        said = next(line for line in SKILLS["post"].splitlines() if "lid-homelab interview" in line)
+        for part in ("no commit", "owner", "terminal", "`!`"):
+            self.assertIn(part, said)
+
     # @spec WORK-SKILLS-005
     def test_prompts(self):
         for text in (hands.START, hands.NEWS, hands.GO_ON):
