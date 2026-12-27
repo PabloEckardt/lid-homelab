@@ -43,9 +43,11 @@ A rule belongs to one of these reasons. Any one that is found makes the verdict 
 | changes what decides about agents | this package, its config and accounts, Claude Code's settings for the machine |
 | runs what cannot be read here | `eval`, a download that goes into a shell, text that is decoded first |
 
-**What they read.** For the work, each line that is added or taken out, except in documents (`.md`, `.txt`, `.rst`, `.adoc`): taking a firewall rule out matters as much as adding one. For the change, each line of the three scripts and of every file they use, and each path that is touched. For a card, only the paths of its scope that are not documents. A line that is a comment is passed over.
+**What they read.** For the work, each line that is added or taken out, except in documents (`.md`, `.txt`, `.rst`, `.adoc`) and in tests: taking a firewall rule out matters as much as adding one. For the change, each line of the three scripts and of every file they use, and each path that is touched. For a card, only the paths of its scope that are not documents. A line that is a comment is passed over.
 
 The work is `manual` as well when it changes a file that is not text, or when it is too large to be shown whole: what nobody can read is not low in risk.
+
+**Tests are left to the model.** What stands in one is mostly sample text, such as the output of `df` with a disk's name in it, and a rule cannot tell a sample from a command. The model can, and it reads every line of them with the rest of the work. A test is a file in a folder named `tests` or `__tests__`, or one named as test runners look for it: `test_….py`, `…_test.py`, `…_test.go`, `….test.js`, `….spec.ts` and their kin. The names of a service's own folder, `services/<service>/`, and everything in `changes/` are never taken for that. This is only about lines that stay in the repo: the rules read all that a change carries to the machine, whatever it is called.
 
 The rules look at lines and do not run or parse a script. A command put together from pieces gets past them, and a harmless line can look like a dangerous one. The first is what the model is for, and the second costs the owner a look. They look for three seconds at most, since an agent could write lines that take long, and what is left then is for the owner.
 
@@ -116,6 +118,7 @@ It is written once for the same content. The walk's session is told its card's v
 | Who runs the model | An account of its own | The owner's account; the agent account | Text by agents would be read by a program with the owner's rights, or a verdict could be changed by those it is about. |
 | How the reader gets its text | It asks the desk | The desk starts it through `sudo` | As for the hands: nobody gains a right to run programs as another account. |
 | A reading for each epic or each card | Each epic | Each card | It costs one call, and a card is easier to judge beside the others. |
+| Lines in tests | Read by the model alone | Judged by the rules like any other; passed over by both | In the first walk of a real agent the rules named disks, the kernel and backups for sample text in its tests, and one real thing, a new account, stood among them. An owner who is shown mostly false alarms stops reading them. Passing over them altogether would leave a test that deletes data to nobody. |
 | Published container ports | Always `manual` | Left to the model | On a rented machine without a firewall such a port faces the internet, and nothing in the change shows which kind of machine this is. |
 | What a failed reading does to work | Held after 10 minutes | Merged on the rules alone; waits for ever | The first lets a cut line decide. The second leaves a session waiting on something the owner has not been told of. |
 

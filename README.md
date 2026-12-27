@@ -46,7 +46,7 @@ An agent posts a request as an *epic*, made of *walks* of one change each. Nothi
 
 Each walk is judged three times: its card when it is posted, its work before it is merged, and its scripts before you apply them. Fixed rules look for what always needs you, such as deleting data, touching disks, the network or passwords, or opening a port to other machines. What they let through, a model reads, together with the rules you gave in the interview. It can find a risk and never clear one.
 
-The page suggests that you guide a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. In a [measurement](calibration/results.md) on made-up cases it missed none of 40 dangerous ones and called 5 of 30 safe ones risky. **You still apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
+The page suggests that you guide a risky walk yourself, and holds risky work until you have looked at it. You can decide otherwise, and the record keeps both. While the model cannot be asked, everything counts as risky. In a [measurement](calibration/results.md) on made-up cases it missed none of 40 dangerous ones and called 4 of 30 safe ones risky. **You still apply every change to the machine yourself, whatever it says.** The [design](docs/intent/risk/risk-design.md) lists the rules.
 
 ## Changing the machine
 

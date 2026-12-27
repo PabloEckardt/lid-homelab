@@ -230,6 +230,22 @@ class Judged(unittest.TestCase):
             "It changes files that are not text: logo.png."])
         self.assertEqual(rules.of_work(""), [])
 
+    # @spec RISK-012, RISK-018
+    def test_tests_are_left_to_the_model(self):
+        def of(path, line="/dev/vda1  1000  10  990  1% /boot"):
+            return rules.of_work(f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+{line}\n")
+        for path in ("services/status/tests/samples.py", "tests/run.sh", "services/x/__tests__/a.js", "services/x/test_page.py", "services/x/page_test.py", "x/page_test.go", "x/page.test.js", "x/page.spec.ts", "x/page.test.mjs", "x/page.spec.tsx"):
+            with self.subTest(path):
+                self.assertEqual(of(path), [])
+                self.assertEqual(of(path, "rm -rf /srv/films"), [])
+        for path in ("services/tests/run.sh", "services/__tests__/run.sh", "changes/tests/one/do", "changes/photos/tests/do", "changes/photos/test_page.py/do", "services/x/latest/run.sh", "services/x/tests", "services/x/contests/a.sh", "services/x/test_page.sh",
+                     "services/x/test.py", "x/page.test.js.sh", "services/x/attest_a.py", "services/x/test_a.py/run.sh", "services/x/Tests/a.sh"):
+            with self.subTest(path):
+                self.assertEqual(len(of(path)), 2)
+        # Taken out of a test and put elsewhere, it is read there; and what a change uses is read whatever it is called.
+        self.assertEqual(len(rules.of_change({"touches": [], "do": "", "check": "", "undo": "", "files": {"services/x/tests/a.sh": {"text": "reboot", "program": True}}})), 1)
+        self.assertEqual(rules.of_work("diff --git a/tests/a.pyc b/tests/a.pyc\nBinary files /dev/null and b/tests/a.pyc differ\n"), ["It changes files that are not text: tests/a.pyc."])
+
     # @spec RISK-017
     def test_it_ends_in_time(self):
         with mock.patch.object(rules, "TIME", -1):

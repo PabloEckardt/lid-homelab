@@ -16,6 +16,7 @@ LONGEST = 1000  # characters of a line that is still looked at
 EACH = 3        # findings of one reason that are named
 TIME = 3        # seconds that one piece of work or one change is looked at
 DOCUMENTS = (".md", ".txt", ".rst", ".adoc")
+TESTS = re.compile(r"(?:^|/)(?:tests|__tests__)/|(?:^|/)test_[^/]{1,200}\.py$|_test\.(?:py|go)$|\.(?:test|spec)\.[cm]?[jt]sx?$")
 
 AT = r"(?:^|(?<=[\s;&|(`'\"=/]))"  # where a command can begin, also after a path to it
 END = r"(?![\w.-])"
@@ -210,6 +211,12 @@ def runs(diff):
         yield (*run[:3], "\n".join(run[3]))
 
 
+# @spec RISK-018
+def is_test(path):
+    """Whether a file of the lab repo is a test, whose lines the model reads and no rule. A walk chooses names, so none that leads to the machine counts."""
+    return not path.startswith("changes/") and bool(TESTS.search(re.sub(r"^services/[^/]*/", "", path)))
+
+
 # @spec RISK-012, RISK-014, RISK-015
 def of_work(diff, own=()):
     """Reasons that the changes of a merge give, as git diff has them."""
@@ -218,7 +225,7 @@ def of_work(diff, own=()):
     for name, what, first, text in runs(diff):
         if what is None:
             unread.append(plain(name))
-        elif not name.lower().endswith(DOCUMENTS):
+        elif not name.lower().endswith(DOCUMENTS) and not is_test(name):
             found += find(text, f"{what} {plain(name)}", own, first, until)
     return reasons(found) + ([f"It changes files that are not text: {', '.join(unread[:EACH])}{' and more' if len(unread) > EACH else ''}."] if unread else [])
 

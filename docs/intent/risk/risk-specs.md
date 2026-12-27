@@ -18,12 +18,13 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 
 - [x] **RISK-010**: The rules shall find each reason of the design's table in a line that does what the table names for it, and shall give the reason, what was found and where.
 - [x] **RISK-011**: The rules shall find nothing in the scripts, unit file and container file of a plain service that listens on the loopback address.
-- [x] **RISK-012**: The rules shall judge added and removed lines of work, except in documents, and not the lines around them.
+- [x] **RISK-012**: The rules shall judge added and removed lines of work, except in documents and tests, and not the lines around them.
 - [x] **RISK-013**: The rules shall judge every line of a change's scripts and of the files these use, and every path it touches.
 - [x] **RISK-014**: The rules shall pass over a line that is a comment.
 - [x] **RISK-015**: If work changes a file that is not text or is too large to be shown whole, or a text to be read is larger than 400 KiB, then the verdict shall be `manual` with that reason.
 - [x] **RISK-016**: The rules shall judge a card by its scope and not by its words.
 
+- [x] **RISK-018**: The rules shall take a file of the work for a test when a folder it is in is named `tests` or `__tests__`, or its own name is one of those that the design lists; they shall not take the folder `services/<service>` for one because of the service's name, nor anything in `changes/`, and shall judge the files that a change uses whatever they are called.
 - [x] **RISK-017**: If the rules have looked at one piece of work or one change for three seconds, then they shall stop, and the verdict shall be `manual` with that reason.
 
 ## Readings
