@@ -4,7 +4,7 @@ A package for starting a homelab whose every change is designed, risk-checked, a
 
 ## Working in this repo
 
-- Run the tests: `python3 -m unittest discover -s tests -t .` (Python 3.11 or later, standard library only).
+- Run the tests: `tests/run`, or `tests/run tests.test_why` for some (Python 3.11 or later, standard library only).
 - Test the installer, the services and the page's sockets after changing them: `tests/system/run`. It runs as root inside throwaway podman containers of each supported system and needs the network. SELinux is off in these, so a change to the services needs a try on a Fedora virtual machine as well.
 - Test the page after changing it: `node --test tests/page.test.mjs`, and `tests/browser/run`, which needs Chrome. Given a folder, it leaves pictures there; look at them.
 - Turn on the commit hooks once per clone: `python3 tools/install-hooks`.

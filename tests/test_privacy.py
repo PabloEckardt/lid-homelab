@@ -675,7 +675,7 @@ class WhereItRuns(Repo):
         self.assertEqual(lines[at + 1:at + 3], ["  push:", "  pull_request:"])
         self.assertFalse(lines[at + 3].startswith(" "))
         for needed in ("          fetch-depth: 0", "      - run: python3 tools/privacy-scan --history",
-                       "      - run: python3 -m unittest discover -s tests -t ."):
+                       "      - run: tests/run"):
             self.assertIn(needed, lines)
 
 

@@ -2,15 +2,39 @@
 
 A package for starting a homelab that agents build and you stay in charge of. You say what you want; an agent designs, builds and applies it; risky changes come to you; and for anything on the machine you can ask why it is there.
 
+> **This is a draft.** Everything below works and is tested, but only its author has used it so far. Try it on a spare machine or a virtual machine, not on one you depend on. If something is unclear or breaks, please open an issue: that is what this draft is for.
+
+## What it does
+
+- **You ask in plain words.** "Back up my photos every night." An agent asks about what is unclear and writes a plan.
+- **Nothing starts without you.** You read each plan on a web page and approve it with a password that agents never see.
+- **Agents build it for you.** They design, test and write each change under an account of their own, without root. Let one work alone, or guide it step by step.
+- **Risky changes come to you.** Fixed rules and an AI model look for danger, such as deleting data, opening ports or creating accounts. Harmless ones, such as a new document, can go in without another question.
+- **You sign what runs as root.** You see the exact scripts first, and agents have no other way to root.
+- **Changes can be undone.** Each one brings its own check and its own undo. When the check fails, it is taken back by itself.
+- **You can ask why.** `lid-homelab why 8096` tells you which service uses that port, who asked for it, when and for what reason.
+- **It starts with an interview.** A few questions about your lab, your data and your rules, which every agent is given in every session.
+- **It is all yours to read.** Your lab is described in an ordinary git repo on your own machine: designs, reasons, scripts and history.
+
+**You need** a machine with Debian 12 or later or Fedora 43 or later, and [Claude Code](https://code.claude.com/docs) with a Claude plan or API key.
+
+**Not there yet:** more than one machine, agents other than Claude Code, and low-risk changes that reach the machine without your signature. The [high-level design](docs/high-level-design.md) says why, and what this is not meant to be: it guards against agents that are wrong, and is no sandbox for hostile code.
+
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
-**It is not ready for use.** What exists is the installer, the interview that describes your lab, and the part that takes a request to merged work: agents post what they would do, you read and approve it on a page, sessions carry it out under an account of their own, and what they hand in is checked before it is merged into your lab repo. When a walk has something to do on the machine itself, you read and sign the exact scripts, and they are run as root and taken back if they fail. Fixed rules and a model judge the risk of each walk, and what has any waits for you. A command tells you why something is there. Still to come is a test of the whole by somebody who did not write it. The [high-level design](docs/high-level-design.md) says what is coming and in what order.
+## Getting started
+
+1. [Install it](#installing-it), and log the two accounts in to Claude Code.
+2. [Describe your lab](#describing-your-lab) in the interview.
+3. [Open the page](#the-page) and set your approval password.
+4. [Let changes run as root](#changing-the-machine): `sudo lid-homelab trust`.
+5. [Ask for something small](#asking-for-something), and approve it on the page.
 
 ## Installing it
 
-On a Debian 12 or later, or Fedora 43 or later, machine that you can afford to start over:
-
 ```sh
+git clone https://github.com/PabloEckardt/lid-homelab
+cd lid-homelab
 sudo ./install.sh          # says what it will do, and asks first
 ```
 
@@ -76,7 +100,7 @@ You need Linux, git, tmux, OpenSSH and Python 3.11 or later. The `lid-homelab` c
 
 ```sh
 python3 tools/install-hooks                               # once per clone: scan commits and pushes
-python3 -m unittest discover -s tests -t .                # the tests
+tests/run                                                 # the tests, in a namespace of their own
 node --test tests/page.test.mjs                           # what the page works out; Node 22 or later
 tests/browser/run                                         # the page in a real browser, cut off from the network
 bin/lid-homelab config check --file config.example.toml
