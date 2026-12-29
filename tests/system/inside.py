@@ -573,7 +573,7 @@ class Services(OnAMachine):
         self.addCleanup(liar.kill)
         before = picture()
         status, out = on_a_terminal(["runuser", "-l", "alex", "-c", "lid-homelab interview"], [(asked, 0.1, answer + b"\n") for asked, answer in (
-            ("What is this lab for?", b"Films for the family."), ("besides you?", b""), ("May I look?", b"y"), ("where is it?", b"A test."), ("from the internet, and how?", b"-"),
+            ("What is this lab for?", b"Films for the family."), ("besides you?", b""), ("May I look?", b"y"), ("where is it?", b"A test."), ("be reached from the internet", b"no"),
             ("films  (service, Films", b"Shows films."), ("down for a day?", b""), ("another service", b""), ("must not be lost", b""), ("must agents never", b"Never play films at night."),
             ("What else?", b""), ("does not do yet", b""), ("Type yes to write your lab repo", b"yes"))], timeout=60)
         self.assertEqual(status, 0, out)

@@ -30,7 +30,10 @@ Design: `onboarding-design.md`. Code: `lid_homelab/look.py`, `lid_homelab/interv
 - [x] **ONBOARD-026**: If the file of kept answers cannot be read, then the interview shall name it, leave it as it is and exit with status 1.
 - [x] **ONBOARD-027**: Before it writes the lab repo, the interview shall show every answer, let the owner answer any of them again, and go on only when the owner types `yes`; if it is stopped while something is answered again, the earlier answers shall still be kept.
 - [x] **ONBOARD-028**: While an interview runs, a second one shall say so, change nothing and exit with status 1.
-- [x] **ONBOARD-029**: When the owner answers `-`, or a word for none, to who else uses the lab, what can be reached, where a copy is or when it was last used, the interview shall take it as none; in a list it shall end the list.
+- [x] **ONBOARD-042**: Before it asks what can be reached from the internet, or where a copy is, the interview shall ask whether there is any; it shall take only yes, no, a word for either or that it is not known, ask again for anything else, and ask what or where only after a yes.
+- [x] **ONBOARD-043**: When the owner answers a question with words that mean "I don't know", the interview shall take it as Enter alone.
+- [x] **ONBOARD-044**: When the owner said that there is a copy and not where, the high-level design shall name that as an open question and shall not ask whether there is one.
+- [x] **ONBOARD-029**: When the owner answers `-`, or a word for none, to who else uses the lab, whether something can be reached or copied, or when a copy was last used, the interview shall take it as none; in a list it shall end the list.
 
 ## The lab repo
 

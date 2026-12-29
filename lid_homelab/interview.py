@@ -29,6 +29,9 @@ node_modules/
 TERMINAL = "in a terminal of your own and not inside a Claude Code session"
 UNKNOWN = "*Not known yet.*"
 NONE = ("no", "none", "nobody", "no one", "nothing", "nowhere", "never", "n/a")
+YES = ("yes", "y", "yeah", "yep", "yes there is")
+NO = (*NONE, "n", "nope", "not yet", "no there is not", "there is none")
+UNSURE = ("?", "i don't know", "i dont know", "don't know", "dont know", "not sure", "i'm not sure", "no idea", "dunno", "idk")
 
 
 class Stopped(Exception):
@@ -154,13 +157,16 @@ class Interview:
         except OSError as e:
             raise Refused(f"your answers cannot be kept in {self.draft}: {e.strerror}") from None
 
-    # @spec ONBOARD-021, ONBOARD-023, ONBOARD-029
+    # @spec ONBOARD-021, ONBOARD-023, ONBOARD-029, ONBOARD-043
     def get(self, key, question, problem=lambda text: None, none=()):
         """The answer to one question. none: words that are taken for "-"."""
+        said = lambda text: text.lower().replace("\u2019", "'").replace(",", "").rstrip(".!")  # noqa: E731
         if key not in self.answers:
             while True:
                 text = " ".join(self.ask(question).replace("\u00ad", "").split())
-                if text.lower().rstrip(".!") in none:
+                if said(text) in UNSURE:
+                    text = ""
+                elif said(text) in none:
                     text = "-"
                 # Persian, Hindi and some pictures are written with joiners, which are fine between two characters.
                 wrong = text and (text_problem(re.sub(r"(?<=\S)[\u200c\u200d](?=\S)", "", text)) or problem(text) or ("is longer than 2000 characters" if len(text) > 2000 else None))
@@ -168,6 +174,19 @@ class Interview:
                     break
                 self.say(f"That {wrong}. Please try again.")
             self.keep(key, text or None)
+        return self.answers[key]
+
+    # @spec ONBOARD-042
+    def whether(self, key, question, then):
+        """The answer to `then`, which is asked only after a yes to `question`; "-" after a no."""
+        if key not in self.answers:
+            def problem(text):
+                return None if text == "-" or text.lower().replace(",", "").rstrip(".!") in YES else "is neither yes nor no"
+            some = self.get(f"{key}/any", f"{question} [yes/no, or Enter if you do not know]", problem, NO)
+            if some in (None, "-"):
+                self.keep(key, some)
+            else:
+                self.get(key, then, lambda text: "says only yes" if text.lower().rstrip(".!") in YES else None)
         return self.answers[key]
 
     def title(self, words, more=""):
@@ -206,7 +225,7 @@ class Interview:
         self.said = set()
         if self.missing("purpose", "people"):
             self.title("The lab")
-        self.get("purpose", "What is this lab for?")
+        self.get("purpose", "What is this lab for? For example: films for the family, and a place to try things.")
         self.get("people", "Who uses it besides you? (Type - for nobody.)", none=NONE)
         # @spec ONBOARD-010
         if self.missing("look"):
@@ -222,7 +241,8 @@ class Interview:
         if self.missing("place", "reach"):
             self.title("The machine")
         self.get("place", "What is this machine, and where is it? For example: an old desktop in the hall cupboard.")
-        self.get("reach", "What on it can be reached from the internet, and how? (Type - for nothing.)", none=NONE)
+        self.whether("reach", "Can anything on it be reached from the internet, such as a web page or ssh?",
+                     "What can be reached, and how? For example: the photo page, through a port that the router forwards.")
         for s in (self.answers["look"] or {}).get("services", []):
             key = f"service/{s['name']}"
             if self.missing(key + "/for") or self.answers[key + "/for"] != "-" and self.missing(key + "/down"):
@@ -237,19 +257,26 @@ class Interview:
             self.get(f"more/{i}/down", "What happens when it is down for a day?")
 
         def about_data(i, what):
-            if self.get(f"data/{i}/copy", "Where is its copy? (Type - if there is none.)", none=NONE) not in (None, "-"):
-                self.get(f"data/{i}/back", "When did you last get something back from that copy? (Type - for never.)", none=NONE)
+            if self.whether(f"data/{i}/copy", "Is there a copy of it somewhere else?", "Where is the copy? For example: on a disk in the shed.") not in (None, "-"):
+                self.get(f"data/{i}/back", "When did you last get something back from that copy? For example: a photo, in March. (Type - for never.)", none=NONE)
         names = lambda text: "is on the list already" if text.lower() in (s[0].lower() for s in self.services()) else None  # noqa: E731
         self.list("more", "Is there another service, that I did not name? Give its name, or press Enter to go on.", "Another one? Enter to go on.", about_service, names)
         if self.missing(f"data/{len(self.items('data'))}"):
             self.title("Data that must survive")
-        self.list("data", "What must not be lost, and where is it? One thing at a time; Enter when that is all.", "What else? Enter when that is all.", about_data)
+        self.list("data", "What must not be lost, and where is it? For example: the photos in /srv/photos. One thing at a time; Enter when that is all.", "What else? Enter when that is all.", about_data)
         if self.missing(f"rules/{len(self.items('rules'))}"):
             self.title("Rules", "For example: never restart the machine in the evening. Never touch /srv/taxes.")
         self.list("rules", "What must agents never do here, whatever they are asked? One at a time; Enter when that is all.", "What else? Enter when that is all.")
         if self.missing(f"next/{len(self.items('next'))}"):
             self.title("Next")
         self.list("next", "What would you like the lab to do that it does not do yet? One thing at a time; Enter when that is all.", "What else? Enter when that is all.")
+
+    def is_there(self, key):
+        """Whether the owner said that there is one, and not what or where."""
+        return self.answers[key] is None and self.answers.get(f"{key}/any") is not None
+
+    def copy_shown(self, n):
+        return "there is one, I don't know where" if self.is_there(f"data/{n}/copy") else None
 
     def groups(self):
         """[(what it is about, the answers as shown, whether a key belongs to it)]"""
@@ -263,13 +290,13 @@ class Interview:
         def under(*starts):
             return lambda key: key.startswith(starts)
         out = [("What the lab is for", [shown("purpose")], only("purpose")), ("Who else uses it", [shown("people", "nobody")], only("people")),
-               ("The machine", [shown("place")], only("place")), ("Reached from the internet", [shown("reach", "nothing")], only("reach"))]
+               ("The machine", [shown("place")], only("place")), ("Reached from the internet", [shown("reach", "nothing")], only("reach", "reach/any"))]
         for name in [s["name"] for s in (self.answers["look"] or {}).get("services", [])]:
             key = f"service/{name}"
             lines = ["left out"] if self.answers[key + "/for"] == "-" else [shown(key + "/for"), "Down for a day: " + shown(key + "/down")]
             out.append((name, lines, only(key + "/for", key + "/down")))
         out.append(("Other services", [f"{self.answers[f'more/{i}']}: {shown(f'more/{i}/for')} / Down for a day: {shown(f'more/{i}/down')}" for i in self.items("more")] or ["none"], under("more/")))
-        out.append(("Data that must survive", [f"{self.answers[f'data/{i}']} / Copy: {shown(f'data/{i}/copy')}" + (f" / Last got back: {shown(f'data/{i}/back', 'never')}" if f"data/{i}/back" in self.answers else "")
+        out.append(("Data that must survive", [f"{self.answers[f'data/{i}']} / Copy: {self.copy_shown(i) or shown(f'data/{i}/copy')}" + (f" / Last got back: {shown(f'data/{i}/back', 'never')}" if f"data/{i}/back" in self.answers else "")
                                                for i in self.items("data")] or ["none given"], under("data/")))
         out.append(("Rules", [self.answers[f"rules/{i}"] for i in self.items("rules")] or ["none given"], under("rules/")))
         out.append(("Wanted next", [self.answers[f"next/{i}"] for i in self.items("next")] or ["nothing yet"], under("next/")))
@@ -328,7 +355,7 @@ def open_questions(i):
     for n in i.items("data"):
         what, copy = item(a[f"data/{n}"]), a[f"data/{n}/copy"]
         if copy is None:
-            out.append(f"{what}: is there a copy, and where?")
+            out.append(f"{what}: there is a copy. Where is it?" if i.is_there(f"data/{n}/copy") else f"{what}: is there a copy, and where?")  # @spec ONBOARD-044
         elif copy == "-":
             out.append(f"{what}: there is no copy. Where should one be?")
         elif a[f"data/{n}/back"] is None:

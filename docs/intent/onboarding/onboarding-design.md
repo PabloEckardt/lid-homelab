@@ -9,7 +9,7 @@ prefix: ONBOARD
 
 `lid-homelab interview` asks the owner about their lab and writes their lab repo from the answers. Every later part rests on that repo: agents read it at the start of each session, walks change it, and it is where an owner looks up why something is there.
 
-It is a questionnaire with fixed questions. No model is asked, so it needs no login, and nothing but the owner's own program runs with the owner's rights. What it cannot do is ask a clever second question. It makes up for that by keeping every question the owner could not answer, so that the gaps are in the repo and an agent or the owner can close them later.
+It is a questionnaire with fixed questions. No model is asked, so it needs no login, and nothing but the owner's own program runs with the owner's rights. What it cannot do is notice an answer that misses its question. So where the rest depends on whether there is something at all, it asks that first and takes only yes or no. And it keeps every question the owner could not answer, so that the gaps are in the repo and an agent or the owner can close them later.
 
 The words in the repo are the owner's. The interview puts them in their places and does not improve them.
 
@@ -47,16 +47,18 @@ This package's own services are left out. **What another account can choose is n
 
 ## The questions
 
-Enter alone means "I don't know", except in a list, which it ends. `-` means none, and so do words such as "none", "nobody" and "never" where that is an answer. An answer is one line. Before the first question the interview says that agents will read the answers, so that no password belongs in them.
+Enter alone means "I don't know", except in a list, which it ends. So do those words themselves, and others like them. `-` means none, and so do words such as "none", "nobody" and "never" where that is an answer. An answer is one line. Before the first question the interview says that agents will read the answers, so that no password belongs in them.
 
 | Part | Asked |
 |---|---|
 | The lab | What it is for. Who uses it besides the owner. |
-| The machine | What it is and where it stands. What on it can be reached from the internet, and how. |
+| The machine | What it is and where it stands. Whether anything on it can be reached from the internet, and after a yes, what and how. |
 | Services, one by one | What it is for. What happens when it is down for a day. `-` leaves the service out. Then any that the look did not find, by name. |
-| Data that must survive, a list | What it is and where. Where its copy is. When something was last got back from that copy. |
+| Data that must survive, a list | What it is and where. Whether there is a copy, and after a yes, where, and when something was last got back from it. |
 | Rules, a list | What agents must never do here, whatever they are asked. |
 | Next, a list | What the owner would like the lab to do. |
+
+**Whether comes before what.** "Where is its copy?" takes "still to come" for a place, and the design then speaks of a copy that does not exist. A question that is answered with yes or no cannot be missed like that: anything else is asked again. A question that is easily taken for another one gives an example of an answer.
 
 An answer with a character that cannot be seen is refused, by the same check as a post (Record), but for the joiners that some scripts are written with.
 
@@ -109,6 +111,7 @@ The installer makes an empty lab folder that belongs to the owner, where every f
 | A question without an answer | Kept as an open question | Asked until answered; left out | Knowing what one does not know is a goal of the package. A forced answer is a guess that later reads as a fact. |
 | Where the rules stand | `AGENTS.md` | The high-level design; a file of their own | An agent has to have them in every session, whether or not it looks for them. |
 | Design nodes at the start | None | One for each service | They would be empty (above). |
+| An answer that misses its question | Prevented, by asking for yes or no first | A model that reads the answers; words that are looked for | The interview needs no login, and is run before there is one. A list of words finds the slips somebody thought of. |
 | The answers | One line each, corrected at the end | Going back at any time; an editor | One rule to learn. The repo is the owner's to edit afterwards. |
 | A lab repo that is there already | Refused | Merged into; asked about | An owner who has one does not need the interview, and nothing they wrote is at risk. |
 

@@ -59,7 +59,7 @@ FOUND = {"system": ["Debian"], "disks": ["/: 4 GiB, 75% used"], "ports": ["tcp 8
 ANSWERS = ["Films for the family.", "-", "", "An old desktop in the hall.", "",  # purpose, people, look, place, reach
            "Shows films.", "The children complain.", "", "", "-",  # films, photos, tunnel
            "Mail", "Our post.", "", "",  # another service
-           "Photos in /srv/photos", "A disk in the shed", "-", "Taxes", "-", "Letters", "", "",  # data
+           "Photos in /srv/photos", "yes", "A disk in the shed", "-", "Taxes", "-", "Letters", "", "",  # data
            "Never restart in the evening.", "Never touch /srv/taxes.", "",  # rules
            "A backup every night.", "",  # next
            "yes"]  # write it
@@ -187,12 +187,40 @@ class Questions(Asked):
 
     # @spec ONBOARD-029
     def test_ways_to_say_none(self):
-        i = self.answered(["", "No one.", "n", "", "Nothing", "-", "Photos", "none", "Letters", "x", "Never!", "NONE", "-", "no", "yes"])
+        i = self.answered(["", "No one.", "n", "", "Nothing", "-", "Photos", "none", "Letters", "Y", "x", "Never!", "NONE", "-", "no", "yes"])
         self.assertEqual([i.answers[k] for k in ("people", "reach", "data/0/copy", "data/1/back")], ["-"] * 4)
         self.assertEqual([len(i.items(k)) for k in ("more", "data", "rules", "next")], [0, 2, 0, 0])
         asked = " ".join(interview.open_questions(i))
         for text in ("Photos: there is no copy", "Letters: nothing was ever", "No rule has been given", "does not do yet"):
             self.assertIn(text, asked)
+
+    # @spec ONBOARD-042
+    def test_whether_comes_first(self):
+        """Answers that miss their question would be taken for something they do not say."""
+        start = ["Films.", "-", "n", "A desktop."]
+        i = self.interview([*start, "by fibre", "no", "", "Settings", "still to come", "nope", "", "", "", "yes"])
+        i.review()
+        self.assertEqual((i.answers["reach"], i.answers["data/0/copy"]), ("-", "-"))
+        self.assertEqual([s for s in self.said if "neither" in s], ["That is neither yes nor no. Please try again."] * 2)
+        self.assertNotIn("data/0/back", i.answers)
+        self.assertIn("Settings: there is no copy. Where should one be?", interview.open_questions(i))
+        # After a yes it asks what and where, and another yes is no answer to that.
+        self.draft.unlink()
+        i = self.interview([*start, "Yes.", "yes", "The photo page, by a port.", "", "Settings", "yes", "yes", "In the shed", "In March", "", "", "", "yes"])
+        i.review()
+        self.assertEqual([i.answers[k] for k in ("reach", "data/0/copy", "data/0/back")], ["The photo page, by a port.", "In the shed", "In March"])
+        self.assertEqual(sum("says only yes" in s for s in self.said), 2)
+        for asked in ("What can be reached", "Where is the copy", "When did you last get something back"):
+            self.assertIn("For example:", next(q for q in self.questions if asked in q))
+
+    # @spec ONBOARD-043, ONBOARD-044
+    def test_ways_to_say_i_do_not_know(self):
+        i = self.answered(["I don\u2019t know", "?", "n", "not sure", "Don't know.", "", "Letters", "yes", "no idea", "Taxes", "IDK", "", "", "", "yes"])
+        self.assertEqual([i.answers[k] for k in ("purpose", "people", "place", "reach", "data/0/copy", "data/1/copy")], [None] * 6)
+        asked = interview.open_questions(i)
+        self.assertIn("Letters: there is a copy. Where is it?", asked)
+        self.assertIn("Taxes: is there a copy, and where?", asked)
+        self.assertIn("Copy: there is one, I don't know where", self.said[-1])
 
     # @spec ONBOARD-023
     def test_other_scripts(self):
@@ -304,7 +332,7 @@ class Written(Asked):
     def test_answers_that_would_be_markdown(self):
         for bad in ("# Rules", "- x", "1. x", "```", "~~~", "> x", "* x", "| x", "=== x", "<!-- x", "<details>"):
             self.draft.unlink(missing_ok=True)
-            i = self.answered([bad, bad, "", bad, bad, "", "", "", "", "", "", bad + "s", bad, bad, "", bad, bad, bad, "", bad, "", bad, "", "yes"])
+            i = self.answered([bad, bad, "", bad, "yes", bad, "", "", "", "", "", "", bad + "s", bad, bad, "", bad, "yes", bad, bad, "", bad, "", bad, "", "yes"])
             files = interview.files_of(i, self.cfg | {"owner.name": bad}, "## LID\n")
             for name, text in files.items():
                 if isinstance(text, str):
