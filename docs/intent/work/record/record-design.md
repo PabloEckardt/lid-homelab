@@ -96,7 +96,7 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `revised` | epic | `revision`, its number; the post is 1 | the rules under *Revisions* are kept | `posted`, where its card is new |
 | `sent-back` | epic | `text`: what should be different | a walk is `posted`, `failed` or `stopped` | |
 | `approved` | walk | `approval` (its id) and what the owner agreed to: `mode`, `verdict` (the one they were shown), `preflight`, `review`, `tool`, `models`, `way` | `posted`, `failed`, `stopped`; its card has no question without an answer | `approved` |
-| `started` | walk | `session`, `base` (the commit it starts from) | `approved` | `running` |
+| `started` | walk | `session`, `base` (the commit it starts from); `numbers` for new specs, where it gets some (Preflight) | `approved` | `running` |
 | `asked` | walk | `question` | `running` | `waiting` |
 | `answered` | walk | `answer` | `waiting` | `running` |
 | `proposed` | walk | `why`; `changes`, the new values by their keys | `running`, `failed`; the rules under *An addendum* are kept | `amending` |
@@ -112,6 +112,8 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `stopped` | walk | | `approved`, `running`, `waiting`, `amending`, `checking`, `held` | `stopped` |
 | `noted` | epic or walk | `text` | always | no change |
 | `judged` | walk | a verdict on its risk: `docs/intent/risk/risk-design.md` § In the record | the epic is not trashed | no change |
+| `advised` | walk | what would make its card `auto`: `docs/intent/risk/risk-design.md` § In the record | the epic is not trashed | no change |
+| `tried` | walk | how its card's checks ended: `docs/intent/work/preflight/preflight-design.md` § In the record | the epic is not trashed | no change |
 | `closed` | epic | | no walk is `running`, `waiting`, `checking` or `held`, or `amending` where it was `running` | |
 | `trashed` | epic | | as `closed` | |
 | `restored` | epic | | `trashed` | |

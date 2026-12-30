@@ -43,15 +43,16 @@ def main():
     names = list(dict.fromkeys(classes(found)))
     if subprocess.run([*APART, "mount -t tmpfs none /tmp"], stdin=subprocess.DEVNULL).returncode:
         sys.exit("this needs a user namespace of its own; see the top of tests/run")
-    failed = total = 0
+    failed = total = left = 0
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         for name, status, said in pool.map(run, names):
             ran = re.search(r"^Ran (\d+) test", said, re.M)
             total += int(ran[1]) if ran else 0
+            left += int(skipped[1]) if (skipped := re.search(r"^(?:OK|FAILED) \(.*skipped=(\d+)", said, re.M)) else 0
             if status or not ran:
                 failed += 1
                 print(f"##### {name}\n{said}", flush=True)
-    print(f"{total} tests in {len(names)} classes; " + (f"{failed} classes failed" if failed else "ok"))
+    print(f"{total} tests in {len(names)} classes; " + (f"{left} left out, for want of what they need; " if left else "") + (f"{failed} classes failed" if failed else "ok"))
     return 1 if failed or not total else 0
 
 

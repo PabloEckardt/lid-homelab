@@ -37,10 +37,12 @@ MODES = ("auto", "manual")
 VERDICTS = (*MODES, "none")
 REVIEWS = ("light", "standard", "precise", "security")
 TOOLS = ("claude-code",)
-PREFLIGHTS, WAYS = ("none",), ("merge",)
+PREFLIGHTS, WAYS = ("none", "clear", "warned"), ("merge",)
+TO_AUTO = ("answer", "split", "add", "none")  # what would make a card `auto`
 ROLES = ("driver", "reviewer", "worker", "final")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")
-BESIDE = ("noted", "judged")  # kinds of event that change nothing about a walk
+BESIDE = ("noted", "judged", "advised", "tried")  # kinds of event that change nothing about a walk
+MOST_SAID = 1000  # characters of what a check said that are kept
 
 
 class Refused(Exception):
@@ -263,6 +265,22 @@ def is_number(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value) is not None
 
 
+def is_digest(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def is_end(value):
+    """How a command ended: its status, or None when it ran out of time, and what it said last."""
+    return (isinstance(value, dict) and set(value) == {"ended", "said"} and (value["ended"] is None or type(value["ended"]) is int and 0 <= value["ended"] <= 255)
+            and isinstance(value["said"], str) and len(value["said"]) <= MOST_SAID and (value["said"] == "" or is_text(value["said"])))
+
+
+# @spec WORK-PREFLIGHT-040
+def are_numbers(value):
+    """{prefix of a spec ID: [the first number, the last]}"""
+    return isinstance(value, dict) and all(re.fullmatch(r"[A-Z][A-Z0-9-]{0,99}", prefix) and isinstance(both, list) and len(both) == 2 and all(type(n) is int for n in both) for prefix, both in value.items())
+
+
 def is_choice_of_models(value):
     return isinstance(value, dict) and set(value) == set(ROLES) and all(isinstance(m, str) and MODEL.fullmatch(m) for m in value.values())
 
@@ -312,8 +330,12 @@ MACHINE_WAITS, MACHINE_BUSY = ("to-apply", "rolled-back", "broken"), ("applying"
 EPIC_EVENTS = {"posted": {}, "revised": {"revision": lambda v: type(v) is int}, "sent-back": {"text": is_text}, "closed": {}, "trashed": {}, "restored": {}}
 NOTE = {"text": is_text}
 # @spec RISK-009
-JUDGED = {"about": lambda v: v in ("card", "work", "change"), "of": lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v), "verdict": lambda v: v in MODES,
+JUDGED = {"about": lambda v: v in ("card", "work", "change"), "of": is_digest, "verdict": lambda v: v in MODES,
           "reasons": lambda v: isinstance(v, list) and v and all(map(is_text, v)), "model": lambda v: v is None or is_text(v) and len(v) <= 200}
+ADVISED = {"of": is_digest, "way": lambda v: v in TO_AUTO, "text": is_text, "model": JUDGED["model"]}
+TRIED = {"of": is_digest, "commit": is_commit, "checks": lambda v: isinstance(v, list) and all(map(is_end, v)), "try": lambda v: v is None or is_end(v)}
+ABOUT_A_CARD = {"judged": JUDGED, "advised": ADVISED, "tried": TRIED}  # what the package itself finds out about a walk
+MORE = {"merged": ("change", lambda v: v is True), "started": ("numbers", are_numbers)}  # what an event may have besides
 
 
 class Walk:
@@ -465,12 +487,13 @@ class Epic:
         kind, name = event.get("kind"), event.get("walk")
         if not isinstance(kind, str) or kind not in {*WALK_EVENTS, *MACHINE_EVENTS, *EPIC_EVENTS, *BESIDE}:
             return "there is no such kind of event"
-        about_walk = kind in WALK_EVENTS or kind in MACHINE_EVENTS or kind == "judged" or kind == "noted" and "walk" in event
-        adds = WALK_EVENTS[kind][0] if kind in WALK_EVENTS else MACHINE_EVENTS[kind][0] if kind in MACHINE_EVENTS else {"noted": NOTE, "judged": JUDGED}.get(kind) or EPIC_EVENTS[kind]
+        about_walk = kind in WALK_EVENTS or kind in MACHINE_EVENTS or kind in ABOUT_A_CARD or kind == "noted" and "walk" in event
+        adds = WALK_EVENTS[kind][0] if kind in WALK_EVENTS else MACHINE_EVENTS[kind][0] if kind in MACHINE_EVENTS else {"noted": NOTE, **ABOUT_A_CARD}.get(kind) or EPIC_EVENTS[kind]
         if kind == "approved" and not set(event) & (set(CHOSEN) - set(OLD_CHOSEN)):  # @spec WORK-RECORD-046
             adds = {key: right for key, right in adds.items() if key == "approval" or key in OLD_CHOSEN}
         keys = {"at", "kind", "by", *adds, *(["walk"] if about_walk else [])}
-        if set(event) - ({"change"} if kind == "merged" and event.get("change") is True else set()) != keys:
+        more, right = MORE.get(kind, ("", None))
+        if set(event) - ({more} if more in event and right(event[more]) else set()) != keys:
             return f"a {kind} event has the keys {', '.join(sorted(keys))}"
         if event["by"] not in WHO or not isinstance(event["at"], str) or not AT.fullmatch(event["at"]):
             return "by or at is not right"
@@ -484,7 +507,7 @@ class Epic:
             return "posted comes first, and once"
         if kind in ("noted", "posted"):
             return None
-        if kind == "judged":
+        if kind in ABOUT_A_CARD:
             return f"{self.name} is trashed" if self.over == "trashed" else None
         if kind == "restored":
             return None if self.over == "trashed" else f"{self.name} is not trashed"

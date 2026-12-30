@@ -12,7 +12,7 @@ import time
 from . import rules
 from .apply import NEEDS, package_of
 from .merge import Lab, NotTaken
-from .record import APPROVABLE, LAB, SINCE, Refused, text_problem
+from .record import APPROVABLE, LAB, SINCE, TO_AUTO, Refused, text_problem
 
 MOST_TEXT = 400 * 1024
 TOO_MUCH = f"There is more to read than the {MOST_TEXT // 1024} KiB that are read for risk."
@@ -21,7 +21,7 @@ LEASE = 300              # seconds that the reader has for an answer
 AGAIN = (10, 40, 160, 300)
 BAD = 3                  # times that the model was asked and gave nothing that could be used
 LATE = 600               # seconds that work waits for a reading
-FIRST = ("work", "change", "card")
+FIRST = ("work", "change", "card", "way")
 ASKED = (*APPROVABLE, "amending")  # the states in which the owner is to decide on a card
 RISKS = {"low": "auto", "high": "manual"}
 INDEX = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?\n", re.M)  # never a line of a file: those begin with a sign or a blank
@@ -32,7 +32,8 @@ def digest(*parts):
 
 
 class Reading:
-    """Something the reader is to read: about is card, work or change; names maps the walks it is asked about to what is judged of each."""
+    """Something the reader is to read: about is card, work or change, or way, for what would make a card auto; names maps the walks it is asked about to what
+    is judged of each."""
 
     def __init__(self, about, epic, names, text, since):
         self.about, self.epic, self.names, self.text, self.since = about, epic, names, text, since
@@ -50,6 +51,8 @@ class Risk:
         self.current = {}   # (epic, walk, about): what is judged there now, under the owner's present rules, and for a card its SHA-256
         self.began = {}     # (epic, walk, how often it was handed in): since when its work has waited
         self.news = False   # whether something was judged that the page has not been told of
+        self.tips, self.absent = {}, {}  # {repo: {branch: its commit}, or None where it is not to be used}, {repo: why}, as far as cards are for it
+        self.no_way = set()  # what the model gave no usable way for
 
     # @spec RISK-009
     def judge(self, epic, walk, about, of, verdict, reasons, model=None):
@@ -62,9 +65,32 @@ class Risk:
         of, card = self.current.get((epic, walk.name, about), (None, None))
         return walk.verdict(about, of) if of and card in (None, walk.in_question[1]) else None
 
+    @staticmethod
+    def advice(walk, of):
+        """What the model said would make its card automatic, where the verdict is on exactly that content, or None."""
+        return next((e for e in reversed(walk.events) if e["kind"] == "advised" and e["of"] == of), None)
+
+    # @spec RISK-035, RISK-038
+    def way(self, epic, walk):
+        """What would make a walk's card automatic: {way, text}, with way None while it is being looked for; or None where there is nothing to say."""
+        verdict = self.now(epic, walk, "card")
+        if walk.state not in APPROVABLE or not verdict or verdict["verdict"] != "manual":
+            return None
+        if verdict["model"]:
+            said = self.advice(walk, verdict["of"])
+            return {"way": said["way"], "text": said["text"]} if said else None if verdict["of"] in self.no_way else {"way": None, "text": ""}
+        card = walk.in_question[0]
+        risky = [path for path in card["scope"] if rules.of_card({"scope": [path]}, self.own)]
+        others = [path for path in card["scope"] if path not in risky and not path.lower().endswith(rules.DOCUMENTS)]
+        if not risky:
+            return None
+        if not others:
+            return {"way": "none", "text": "What this walk changes is always for you to guide."}
+        return {"way": "split", "text": f"What needs you is {', '.join(risky)}. With that in a small walk of its own, the risk of the rest would be judged by itself: {', '.join(others)}."}
+
     def problem(self, epic, walk):
         """Why a reading about this walk has not come yet: a reason, "" when it is only on its way, or None when none is wanted."""
-        found = [r for r in self.wanted.values() if r.epic == epic and walk in r.names]
+        found = [r for r in self.wanted.values() if r.epic == epic and walk in r.names and r.about != "way"]
         return (found[0].problem or "") if found else None
 
     # ---- What is judged ----
@@ -91,13 +117,13 @@ class Risk:
         """What gives the rules for a card: (the owner's own, what another repo that it is for asks besides), or None where the lab repo or that one is
         not there: nobody knows the rules then, such as on a disk that is not mounted yet. An agent can name any number of branches, so git is asked
         once in each repo for all that there are."""
-        tips = {}
+        tips, absent = self.tips, self.absent = {}, {}
 
         def tips_of(name):
             if name not in tips:
                 lab = self.labs.get(name)
-                if lab is None or not lab.is_there() or lab.problem():
-                    tips[name] = None
+                if why := f"the config has no repo {name}" if lab is None else f"there is no repo at {lab.repo}" if not lab.is_there() else lab.problem():
+                    tips[name], absent[name] = None, why
                 else:
                     out = lab.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")[1]
                     tips[name] = {ref.removeprefix("refs/heads/"): commit for commit, ref in (line.split(" ", 1) for line in out.decode(errors="replace").splitlines())}
@@ -112,7 +138,7 @@ class Risk:
             return self.owners[name, commit] if commit else ""
 
         def rules_on(card):
-            if tips_of(LAB) is None or tips_of(card["repo"]) is None:
+            if None in (tips_of(LAB), tips_of(card["repo"])):
                 return None
             return (on(LAB, card["merge_into"]), "") if card["repo"] == LAB else (on(LAB), on(card["repo"], card["merge_into"]))
         return rules_on
@@ -130,6 +156,9 @@ class Risk:
         """Have these walks read, unless they are wanted already; or judge them, where the text is too much for anybody."""
         reading = Reading(about, epic.name, names, text_of(epic, names, owners, body, beside), self.clock() if since is None else since)
         if len(reading.text.encode(errors="replace")) > MOST_TEXT:  # @spec RISK-015
+            if about == "way":
+                self.no_way |= set(names.values())
+                return None
             for name, of in names.items():
                 self.judge(epic.name, name, about, of, "manual", [TOO_MUCH])
             return None
@@ -164,7 +193,7 @@ class Risk:
 
     # @spec RISK-021, RISK-029, RISK-030
     def cards(self, epic, rules_on):
-        asked, unread, all_cards = {}, set(), sorted((walk.name, walk.in_question[1]) for walk in epic.walks.values())  # each is judged beside the others
+        asked, ways, unread, all_cards = {}, {}, set(), sorted((walk.name, walk.in_question[1]) for walk in epic.walks.values())  # each is judged beside the others
         for walk in epic.walks.values():
             card, sha256 = walk.in_question
             try:
@@ -179,13 +208,21 @@ class Risk:
                 continue
             of = digest(epic.asked, sha256, all_cards, owners, *([epic.lands] if epic.lands != "each" else []))
             self.current[epic.name, walk.name, "card"] = of, sha256
-            if walk.verdict("card", of):
+            if before := walk.verdict("card", of):
+                if walk.state in APPROVABLE and before["verdict"] == "manual" and before["model"] and of not in self.no_way and not self.advice(walk, of):
+                    ways.setdefault((card["repo"], card["merge_into"]), (owners, {}))[1][walk.name] = of, before["reasons"]
                 continue
             if found := rules.of_card(card, self.own):
                 self.judge(epic.name, walk.name, "card", of, "manual", found)
             else:
                 asked.setdefault((card["repo"], card["merge_into"]), (owners, {}))[1][walk.name] = of
-        return ({r.id for owners, names in asked.values() if (r := self.want("card", epic, names, owners, None))}
+        wants = [self.want("card", epic, names, owners, None) for owners, names in asked.values()]
+        for owners, names in () if any(wants) else ways.values():  # @spec RISK-036
+            others = [walk for walk in epic.walks.values() if walk.name not in names]
+            body = [*([("the epic's other cards", cards_of(others))] if others else []),
+                    *((f"why the card of {name} is not automatic", "\n".join(reasons)) for name, (_, reasons) in names.items())]
+            wants.append(self.want("way", epic, {name: of for name, (of, _) in names.items()}, owners, body))
+        return ({reading.id for reading in wants if reading}
                 | {r.id for r in self.wanted.values() if r.about == "card" and r.epic == epic.name and unread & set(r.names)})  # what was wanted still is
 
     def change(self, epic, walk, rules_on):
@@ -258,6 +295,10 @@ class Risk:
             before = self.record.epic(epic.name).walks[walk.name].verdict("work", of)  # just judged: it is too much to read
         return [] if before["verdict"] == "auto" else before["reasons"]
 
+    def is_reading(self, epic):
+        """Whether something about the cards of this epic is still to be read, and is on its way."""
+        return any(r.epic == epic and r.about in ("card", "way") and not r.problem for r in self.wanted.values())
+
     def waits(self, epic, walk):
         """Whether the work of this walk is to be left alone, because its reading is on its way."""
         return any(r.about == "work" and r.epic == epic and walk in r.names and self.clock() - r.since < LATE for r in self.wanted.values())
@@ -287,12 +328,16 @@ class Risk:
         reading = self.wanted.get(number)
         if reading is None:
             raise Refused("nobody waits for this reading any more")
-        why = answer_problem(found, reading.names)
+        why = (way_problem if reading.about == "way" else answer_problem)(found, reading.names)
         if why:
             self.useless(reading, f"The model's answer could not be used: {why}.", model)
             raise Refused(f"this answer cannot be used: {why}")
         del self.wanted[number]
         for one in found:
+            if reading.about == "way":
+                self.record.add(reading.epic, {"kind": "advised", "by": "desk", "walk": one["walk"], "of": reading.names[one["walk"]], "way": one["way"], "text": one["text"], "model": model})
+                self.news = True
+                continue
             self.judge(reading.epic, one["walk"], reading.about, reading.names[one["walk"]], RISKS[one["risk"]], [one["reason"]], model)
 
     # @spec RISK-023
@@ -302,6 +347,9 @@ class Risk:
         if reading.bad < BAD:
             return self.wait_for(reading, problem)
         del self.wanted[reading.id]
+        self.no_way |= set(reading.names.values())  # @spec RISK-037
+        if reading.about == "way":
+            return
         for name, of in reading.names.items():
             self.judge(reading.epic, name, reading.about, of, "manual", [f"The model that reads for risk was asked {BAD} times and gave no answer that could be used. The last time: {problem}"], model)
 
@@ -310,6 +358,18 @@ class Risk:
         """There is no answer. asked: whether the model was asked at all, as far as the reader can tell."""
         if reading := self.wanted.get(number):
             self.useless(reading, problem, model) if asked else self.wait_for(reading, problem)
+
+
+# @spec RISK-036
+def way_problem(found, names):
+    """Why an answer to what would make cards automatic is none, or None."""
+    if not isinstance(found, list) or not all(isinstance(one, dict) and set(one) == {"walk", "way", "text"} for one in found):
+        return "it is not a list of objects with walk, way and text"
+    if not all(isinstance(one["walk"], str) for one in found) or sorted(one["walk"] for one in found) != sorted(names):
+        return "it is not about the walks that were asked about, each once"
+    if any(one["way"] not in TO_AUTO for one in found):
+        return f"a way is one of {', '.join(TO_AUTO)}"
+    return next((f"a text {why}" for one in found if (why := text_problem(one["text"]) or (len(one["text"]) > MOST_REASON and f"is longer than {MOST_REASON} characters"))), None)
 
 
 def answer_problem(found, names):
@@ -326,6 +386,11 @@ def answer_problem(found, names):
     return None
 
 
+def cards_of(walks):
+    """Cards as the model is given them, without what is usual."""
+    return json.dumps([{key: value for key, value in walk.in_question[0].items() if key not in SINCE or value != SINCE[key]} for walk in walks], indent=1, ensure_ascii=False)
+
+
 TOGETHER = ", whose work reaches its branch all at once, and not before that of the last of them is done"
 
 
@@ -334,10 +399,8 @@ def text_of(epic, names, owners, body, beside=()):
     """What the reader is given; owners: the owner's rules, and what another repo asks; body: [(what, text)] of what is judged beside the cards; beside: the
     walks that land with the one that is asked about. The marks around each part hold a number that nobody who wrote a part could know, since it is made
     from all of them."""
-    def cards(walks):
-        return json.dumps([{key: value for key, value in walk.in_question[0].items() if key not in SINCE or value != SINCE[key]} for walk in walks], indent=1, ensure_ascii=False)
     parts = [("the owner's rules", owners[0].strip() or "(none)"), ("what the owner asked for", f"{epic.post['request']}\n\nDone when: {epic.post['done']}"),
-             (f"the cards{TOGETHER if epic.lands == 'together' and not beside else ''}", cards(epic.walks[name] for name in names)), *([("the cards of the walks whose work lands with it, which the owner approved as one", cards(beside))] if beside else []),
+             (f"the cards{TOGETHER if epic.lands == 'together' and not beside else ''}", cards_of(epic.walks[name] for name in names)), *([("the cards of the walks whose work lands with it, which the owner approved as one", cards_of(beside))] if beside else []),
              *([("what the repo itself asks of agents, which can ask for more care and never for less", owners[1].strip())] if owners[1].strip() else []), *(body or [])]
     mark = digest(parts)[:16]
     return "\n\n".join([f"The mark of this text is {mark}.", *(f"[{mark} begins: {what}]\n{text}\n[{mark} ends: {what}]" for what, text in parts), f"Walks to judge: {', '.join(names)}\n"])

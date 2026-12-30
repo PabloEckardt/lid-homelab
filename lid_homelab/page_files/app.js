@@ -327,6 +327,30 @@ const revision = (epic, key, { change, ...more }) => form(key, { ...more, action
   return typeof got === "string" ? got : { post: V.revised(epic, got), of: began.get(key) ?? epic.revision };
 } });
 
+/** A button that puts words into the form that sends the draft back, where the owner can change them. */
+// @spec WORK-PAGE-080
+const followUp = (epic, walk, words, id) => {
+  const key = `back-${epic.name}`, there = V.added(given(key), walk, words) === given(key);
+  return el("button", { type: "button", id: `follow-${epic.name}/${walk.name}-${id}`, disabled: there, textContent: there ? "In your message below" : "Have the agent see to it", onclick: () => {
+    typed.set(key, V.added(given(key), walk, words));
+    draw();
+    const field = $(`f-${key}`);
+    field?.scrollIntoView({ block: "center" });
+    field?.focus({ preventScroll: true });
+  } });
+};
+
+/** What was found out about a walk before the owner decides on it. */
+// @spec WORK-PAGE-078
+function ahead(epic, walk) {
+  const got = V.ahead(walk);
+  if (!got || epic.over) return [];
+  return [...got.warnings.map((words, i) => el("section", { className: "box warn" }, label("Warning"), text(words), el("div", { className: "row" }, followUp(epic, walk, words, i)))),
+    got.at || got.state ? panel("Tried beforehand", got.at ? el("p", { className: "quiet" }, "In a closed room, on a copy of the repo, ", time(got.at), ".") : el("p", { className: "text", textContent: got.state }),
+      got.at ? el("ul", { className: "tried" }, got.checks.map(c => el("li", { className: c.off ? "off" : "" }, el("code", { textContent: c.run }), el("span", { textContent: c.words })))) : null) : null,
+    got.hints.length ? fold(`hints-${epic.name}/${walk.name}`, V.count(got.hints.length, "hint for the agent", "hints for the agent"), [el("section", { className: "box" }, got.hints.map(text))]) : null];
+}
+
 /** What it asks the owner before it can be approved. */
 // @spec WORK-PAGE-062
 function questions(epic, walk) {
@@ -370,7 +394,7 @@ function landing(epic) {
   const ways = [["each", "Each walk by itself", "Its work is added to its repo as soon as it is done."], ["together", "All at once", "The walk done last puts the work of all together. None of it is in the repo before that."]];
   return el("section", { className: "box" }, label("How the work is added", "lands"),
     epic.settled || epic.over ? el("p", { textContent: ways.find(w => w[0] === epic.lands).slice(1).join(". ") })
-      : [choose(key, "How the work is added", ways, now, since(epic, key)), now === epic.lands ? null : revision(epic, key, { words: "Add it this way", clears: [key], change: () => ({ lands: now }), done: "Changed." })]);
+      : [epic.together.length ? el("p", { className: "told", textContent: `${epic.together.join(" and ")} change the same files. Added all at once, they are built on each other and looked at as one.` }) : null, choose(key, "How the work is added", ways, now, since(epic, key)), now === epic.lands ? null : revision(epic, key, { words: "Add it this way", clears: [key], change: () => ({ lands: now }), done: "Changed." })]);
 }
 
 /** What was asked for and when it is done, and what has changed there since the owner last did something with the draft. All of it has to be read. */
@@ -406,7 +430,7 @@ function chooser(epic, w, name, start, typing) {
   const ways = [["auto", "The agent works alone", `It starts by itself. When the checks find nothing, its work is added to ${V.home(w)} without asking you again.`],
     ["manual", "I guide it", "You work with the agent in its terminal, and look at the result before it is added."]];
   const why = walk => walk.review.path ? `Proposed: ${walk.review.kind}, because of ${walk.review.path}` : `Proposed: ${walk.review.kind}`;
-  return [[riskOf(w, "card"), choose(`${name}-mode`, `How ${w.name} is done`, ways, mode),
+  return [[riskOf(w, "card"), wayOf(epic, w), choose(`${name}-mode`, `How ${w.name} is done`, ways, mode),
     // @spec WORK-PAGE-053
     V.against(w, mode) ? el("p", { className: "against", textContent: V.against(w, mode) }) : null,
     el("div", { className: "more" }, pickFrom(`${name}-review`, "Kind of review", Object.entries(V.REVIEWS).map(([kind, [words]]) => [kind, words]), review, "review"), el("p", { className: "quiet", textContent: V.REVIEWS[review][1] }), el("p", { className: "small", textContent: why(w) }),
@@ -448,12 +472,19 @@ function riskOf(walk, about) {
   return el("div", { className: `risk ${low ? "low" : "high"}` }, el("p", {}, el("strong", { textContent: words + (reasons ? ":" : ".") }), " ", tip("risk", `${walk.name}-${about}`)), reasons ? text(reasons) : null);
 }
 
+/** What would let the agent do a walk alone, where the risk check would have the owner guide it. */
+// @spec WORK-PAGE-079
+function wayOf(epic, walk) {
+  const got = V.way(walk);
+  return got ? el("div", { className: "way" }, label("What would let the agent do it alone"), text(got[0]), got[1] ? el("div", { className: "row" }, followUp(epic, walk, got[0], "way")) : null) : null;
+}
+
 function approval(epic, walks) {
   const key = `approve-${epic.name}`, can = walks.filter(V.canApprove);
   if (!can.length || epic.over) return null;
   const together = epic.lands === "together", bound = w => can.length === 1 || together && w.state === "posted", isIn = w => bound(w) || given(`${key}/${w.name}-in`) !== "no";
   const chosen = can.filter(isIn), choices = {};
-  typedFor(key, epic.revision);
+  typedFor(key, `${epic.revision} ${V.warned(can)}`);
   const set = (k, v) => () => { typed.set(k, v); draw(); };
   const picks = can.map(w => {
     const [drawn, choice] = chooser(epic, w, `${key}/${w.name}/${w.sha256}`, { mode: V.proposed(w), review: w.review.kind, models: S.view.models }, given(`${key}-password`));
@@ -540,7 +571,7 @@ function epicScreen(epic) {
     title("h2", "Walks", walks.length, false, "walk"),
     walks.length > 1 || walks.some(V.canApprove) && !over ? walkGraph(epic) : null,
     walks.map(w => [w, ...cardText(epic, w, true)]).map(([w, news, card]) => walkBox([el("div", { className: "stay" }, el("div", { className: "row" }, el("h3", {}, link(w.name, epic.name, w.name)), tag(w, epic)), nextBox(epic, w))],
-      [el("div", { className: "stack" }, news, fold(`card-${epic.name}/${w.name}`, "The plan", [card], V.canApprove(w) && !over), V.canApprove(w) ? questions(epic, w) : null, V.canApprove(w) && !over && !w.gathered ? correcting(epic, w) : null)], `w-${w.name}`)),
+      [el("div", { className: "stack" }, news, fold(`card-${epic.name}/${w.name}`, "The plan", [card], V.canApprove(w) && !over), ...ahead(epic, w), V.canApprove(w) ? questions(epic, w) : null, V.canApprove(w) && !over && !w.gathered ? correcting(epic, w) : null)], `w-${w.name}`)),
     approval(epic, walks),
     fold(`events-${epic.name}`, "History", [events(epic.events, epic.name)]),
     note(epic, null),

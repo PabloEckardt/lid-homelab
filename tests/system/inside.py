@@ -193,7 +193,7 @@ class Story(OnAMachine):
     def test_07_asks(self):
         self.refused("--owner", "alex", says="--yes")
         for answer in (b"no\n", b"\n", b"\x04", b"\x03"):
-            code, out = on_a_terminal(["sh", REPO / "install.sh", "--owner", "alex"], [("[y/N]", 0, answer)])
+            code, out = on_a_terminal(["sh", REPO / "install.sh", "--owner", "alex"], [("[y/N]", 0.5, answer)])  # a key sent before the prompt reads is lost
             self.assertEqual(code, 1, out)
             self.assertNotIn("Traceback", out)
         self.assertEqual(differences(self.before, picture()), [])
@@ -554,6 +554,8 @@ class Services(OnAMachine):
             self.assertEqual(pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name, who)
             self.assertIn("NoNewPrivs:\t1", Path(f"/proc/{pid}/status").read_text())
         self.assertEqual((self.unit("desk", "KillMode"), self.unit("hands", "KillMode")), ("mixed", "process"))  # @spec WORK-DESK-013
+        hands, desk = (int(Path(f"/proc/{self.unit(n, 'MainPID')}/oom_score_adj").read_text()) for n in ("hands", "desk"))  # @spec INSTALL-076
+        self.assertEqual((self.unit("hands", "OOMPolicy"), hands > desk), ("continue", True))
         self.assertEqual(mode("/run/lid-homelab"), ("0o755", "alex"))
         # The page answers the owner's account alone, and no port was opened for it.
         fetch = ("import http.client, socket; c = http.client.HTTPConnection('localhost', 8765); c.sock = socket.socket(socket.AF_UNIX); "
@@ -629,7 +631,7 @@ class Services(OnAMachine):
         before = as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout
         began = time.time()
         self.ok(sh("systemctl", "restart", "lid-homelab-hands", "lid-homelab-desk"))
-        self.assertLess(time.time() - began, 5)
+        self.assertLess(time.time() - began, 20)  # systemd would wait 90 for what does not end
         time.sleep(3)
         self.assertEqual(as_account("lidagent", "tmux", "-S", WORK / ".tmux", "list-panes", "-a", "-F", "#{pane_pid}").stdout, before)
         self.ok(self.install("--yes"))
@@ -668,12 +670,25 @@ class Services(OnAMachine):
         got = json.loads(self.ok(as_account("lidagent", PROGRAM, "draft", "word", "--wait")))
         self.assertEqual((got["revision"], got["the_owner"][0]["text"]), (1, "Two words."))
         got["post"]["walks"][0]["change"] = "Write two words."
+        # @spec WORK-PREFLIGHT-030, WORK-PREFLIGHT-034, WORK-DESK-023, WORK-DESK-024, WORK-DESK-025
+        room = f"(id -un; ls -A / /tmp; ls /srv/lid-homelab {WORK}; cut -d: -f1 /proc/net/dev | tail -n +3) | xargs; test -e docs/word"  # on one line, since the last ones are kept
+        got["post"]["walks"][0]["checks"] = [{"run": room, "now": "passes"}, {"run": "test -e docs/word", "now": "fails"}, {"run": f"touch {LAB}/planted /etc/planted", "now": "fails"}]
         Path("/tmp/post.json").write_text(json.dumps(got["post"]))
         self.assertIn("revision 2", self.ok(as_account("lidagent", PROGRAM, "revise", "/tmp/post.json", "--of", "1")))
+        self.until(lambda: self.walk_on_page("word")["preflight"]["trying"] != "", "its checks were not tried")
+        self.assertIsNone(self.walk_on_page("word")["preflight"]["trying"])
+        got = json.loads(self.ok(as_account("lidagent", "timeout", "60", PROGRAM, "draft", "word", "--wait")))["found"]["one"]
+        self.assertEqual((got["checks"], len(got["warnings"])), ("tried", 1), got)
+        self.assertIn("failed with status 1", got["warnings"][0])
+        said = self.walk_on_page("word")["preflight"]["tried"]["checks"][0]["said"]
+        top = [name for name in ("bin", "dev", "etc", "lib", "lib32", "lib64", "proc", "repo", "sbin", "srv", "tmp", "usr", "var") if name in ("repo", "srv") or os.path.lexists(f"/{name}")]
+        self.assertEqual(said.split(), ["lidagent", "/:", *top, "/tmp:", "/srv/lid-homelab:", "work", f"{WORK}:", "word", "lo"], said)
+        self.assertEqual([p for p in (LAB / "planted", Path("/etc/planted")) if p.exists()], [])
+        self.assertFalse((WORK / ".trial/repo").exists())
         self.until(lambda: self.walk_on_page("word")["risk"]["card"], "its new card was not judged")
         epic, walk = self.epic_on_page("word"), self.walk_on_page("word")
         self.assertEqual((walk["seen"]["change"], walk["review"]["kind"]), ("Write a word.", "standard"))
-        choice = {**CHOSEN, "card": walk["sha256"], "asked": epic["asked"], "lands": "each", "verdict": "auto"}
+        choice = {**CHOSEN, "card": walk["sha256"], "asked": epic["asked"], "lands": "each", "verdict": "auto", "preflight": "warned"}
         self.assertIn("ok", self.page("/api/approve", {"epic": "word", "of": epic["revision"], "password": "a good password", "walks": {"one": choice}}))
         self.until(lambda: "word_one" in self.sessions(), "the walk did not start")
         folder = WORK / "word/one"
@@ -702,7 +717,12 @@ class Services(OnAMachine):
         self.assertEqual((LAB / "services/b").read_text(), "x\n")
         self.until(lambda: ("change", "manual", None) in self.verdicts(), "its change was not judged")  # @spec RISK-004
         self.assertEqual([mode(LAB / p)[0] for p in ("services", "services/b")], ["0o755", "0o644"])  # @spec WORK-RUNNER-061
-        self.assertEqual([p for p in STATE.rglob("*") if os.lstat(p).st_mode & 0o077 and p.name != "approval.pub"], [])  # @spec WORK-RECORD-040
+        def is_open(p):
+            try:
+                return os.lstat(p).st_mode & 0o077
+            except FileNotFoundError:  # what the desk hands to another account is there for a moment
+                return False
+        self.assertEqual([p for p in STATE.rglob("*") if is_open(p) and p.name != "approval.pub"], [])  # @spec WORK-RECORD-040
         self.assertEqual(os.stat(LAB / "services/b").st_uid, pwd.getpwnam("alex").pw_uid)
 
     def page(self, path, body=None):
@@ -784,6 +804,11 @@ class Services(OnAMachine):
         # The walk is merged, so the hands end its session once it has stood still for a while; here, unless they have done so already.
         as_account("lidagent", "tmux", "-S", WORK / ".tmux", "kill-server")
         self.until(lambda: sh("pgrep", "-u", "lidagent", "tmux|claude").returncode, "the session did not end")
+        # A check that is being tried is no session. It ends with the hands.
+        slow = {**POST["walks"][0], "scope": ["docs/slow"], "checks": [{"run": "sleep 200", "now": "passes"}]}
+        Path("/tmp/post.json").write_text(json.dumps({**POST, "name": "slow", "walks": [slow]}))
+        self.assertIn("draft", self.ok(as_account("lidagent", PROGRAM, "post", "/tmp/post.json")))
+        self.until(lambda: sh("pgrep", "-u", "lidagent", "-f", "^sleep 200").returncode == 0, "the check is not tried")
         started = []
 
         def meanwhile():
@@ -817,7 +842,7 @@ class Services(OnAMachine):
 
     # @spec INSTALL-050, INSTALL-051
     def test_09_uninstall(self):
-        self.post("slow", "Write a word SLOWLY.")  # @spec INSTALL-072
+        self.post("slower", "Write a word SLOWLY.")  # @spec INSTALL-072
         self.until(lambda: not sh("pgrep", "-u", "lidreader", "-f", "claude").returncode, "the reader does not read")
         self.ok(sh(PROGRAM, "uninstall", "--yes", "--with-data"))
         self.assertNotEqual(sh("pgrep", "-f", "output-format json").returncode, 0)

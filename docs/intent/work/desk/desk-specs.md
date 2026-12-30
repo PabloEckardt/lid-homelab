@@ -15,6 +15,9 @@ Design: `desk-design.md`. Code: `lid_homelab/desk.py`. Tests: `tests/test_desk.p
 - [x] **WORK-DESK-020**: When `lid-homelab draft` is run, it shall print the epic's post as it now is, its revision, the number of its last event, each walk's state and what the owner has said since an agent last revised it, or since the event that `--after` names; with `--wait`, once there is such an event of the owner's.
 - [x] **WORK-DESK-021**: When `lid-homelab revise` is run, it shall have the desk revise the epic that the file names from the revision that is given, and print the revision that resulted.
 - [x] **WORK-DESK-022**: When the epic is revised by a command, the desk shall record the revision as an agent's, also when the owner's account ran it.
+- [x] **WORK-DESK-023**: The desk shall answer requests for a card to try, and take what came of it, from the agent account alone.
+- [x] **WORK-DESK-024**: When an epic is posted or revised by a command, the desk shall wait up to 30 seconds until its repos have been read, and the command shall print the warnings and hints of the preflight, and for each walk a way to `auto` that is known by then.
+- [x] **WORK-DESK-025**: The command `draft` shall print the verdict of each walk with its reasons and the way to `auto`, and what the preflight found; with `--wait` it shall also return once nothing of the draft is left to be read or tried and, since the event that it counts from, a check ended otherwise than its card says or the model found a way to `auto` other than `none`.
 - [x] **WORK-DESK-010**: When something a waiting request waits for happens, the desk shall answer that request at once.
 - [x] **WORK-DESK-011**: When an epic is posted, the desk shall record as its poster the account that asked.
 - [x] **WORK-DESK-012**: If another process is writing the record, then the desk shall end at its start with the reason.

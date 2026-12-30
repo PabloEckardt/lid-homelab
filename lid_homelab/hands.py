@@ -261,6 +261,8 @@ def trust(folder):
 
 def main(config):
     os.umask(0o077)
+    from .trial import Trials  # which uses what is above
+    threading.Thread(target=Trials(config["paths.work"]).serve, daemon=True).start()
     hands = Hands(config["paths.work"])
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # at once: what this cuts off, the next start finds in the record
     hands.serve()
@@ -302,7 +304,7 @@ class Session:
     # @spec WORK-RUNNER-034
     def card(self):
         told = {"epic": self.epic, **self.ask("card")}
-        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", "review", "models", "lands", "landing", "request", "done", "card", *(("with",) if told["with"] else ()))},
+        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", "review", "models", "lands", "landing", "request", "done", "card", *(key for key in ("numbers", "with") if told[key]))},
                           indent=1, ensure_ascii=False)
 
     # @spec WORK-RUNNER-020, WORK-RUNNER-021, WORK-RUNNER-032

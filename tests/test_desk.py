@@ -5,6 +5,7 @@ import io
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -66,6 +67,119 @@ class Base(unittest.TestCase):
                 self.desk.record.add(name, {"kind": kind, "by": "desk", "walk": "one", **more})
 
 
+class Ahead(Base):
+    """What is found out about a draft, over the socket. The test plays the hands."""
+
+    def setUp(self):
+        super().setUp()
+        lab = self.top / "lab"
+        for args in (["init", "-q", "-b", "main", lab], ["-C", lab, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", *args], check=True)
+        self.ahead = threading.Thread(target=self.desk.look_ahead)
+        self.ahead.start()
+        self.addCleanup(self.ahead.join)
+        self.addCleanup(self.desk.end)
+
+    def run_command(self, *args):
+        out = io.StringIO()
+        with mock.patch.object(wire, "ask", functools.partial(wire.ask, path=self.path)), mock.patch.object(cli.config, "load", return_value={}), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main([*args]), 0)
+        return out.getvalue()
+
+    def try_one(self, *ends):
+        with open(self.top / "out", "w+b") as f:
+            got = self.ask("to-try", into=f)["trial"]
+            f.seek(0)
+            self.assertTrue(f.read(20).startswith(b"# v2 git bundle"))
+        self.ask("tried", id=got["id"], ends=[{"ended": n, "said": "No."} for n in ends])
+        return got
+
+    # @spec WORK-DESK-023
+    def test_what_the_hands_may_ask(self):
+        with mock.patch.object(desk, "WAIT_NEXT", 0.1), open(self.top / "out", "w+b") as f:
+            self.assertEqual(self.ask("to-try", into=f), {"trial": None})
+        self.ask("post", post=json.dumps(post(walks=[card(checks=[{"run": "true", "now": "passes"}])])))
+        got = self.try_one(0)
+        self.assertEqual((got["epic"], got["commands"]), ("photo-backup", ["true"]))
+        event = next(e for e in self.desk.runner.record.epic("photo-backup").events if e["kind"] == "tried")
+        self.assertEqual(event["commit"], self.desk.runner.labs["lab"].tip("main"))  # as the desk knows it
+        self.refused("tried", "nobody waits", id=got["id"], ends=[{"ended": 0, "said": ""}])
+        self.refused("untried", "nobody waits", id="x", problem="x")
+        for uid in (desk.OWNER, desk.READER, None):
+            self.assertNotIn(uid, {who for verb in ("to-try", "tried", "untried") for who in desk.VERBS[verb][0]})
+
+    # @spec WORK-DESK-023, WORK-PREFLIGHT-024
+    def test_a_branch_that_cannot_be_given(self):
+        self.ask("post", post=json.dumps(post(walks=[card(checks=[{"run": "true", "now": "passes"}])])))
+        with mock.patch.object(desk.Lab, "give", side_effect=desk.NotTaken("git took longer")), open(self.top / "out", "w+b") as f:
+            self.assertEqual(self.ask("to-try", into=f), {"trial": None})
+        self.assertEqual(self.ask("show", epic="photo-backup")["epics"][0]["walks"][0]["preflight"]["trying"], "git took longer")
+
+    # @spec WORK-DESK-024
+    def test_what_a_post_prints(self):
+        file = self.top / "post.json"
+        file.write_text(json.dumps(post(walks=[card(merge_into="next"), card("two")])))
+        out = self.run_command("post", str(file))
+        self.assertIn("photo-backup is posted.", out)
+        self.assertIn("\none: warning: This walk could not start: the repo lab has no branch next.\n", out)
+        file.write_text(json.dumps(post(walks=[card(), card("two")])))
+        out = self.run_command("revise", str(file), "--of", "1")
+        self.assertIn("one and two change the same files. Landing together", out)
+        self.assertNotIn("warning", out)
+        file.write_text(json.dumps(post(walks=[card()])))
+        self.assertEqual(self.run_command("revise", str(file), "--of", "2"), "This is revision 3. The owner sees what it changes.\n")
+
+    # @spec WORK-DESK-024, RISK-035
+    def test_what_a_post_prints_of_the_risk(self):
+        """What a rule finds is known at once, and nothing comes later that would tell the agent."""
+        file = self.top / "post.json"
+        file.write_text(json.dumps(post(walks=[card(scope=["services/ssh/sshd_config", "services/photos/a.py"])])))
+        out = self.run_command("post", str(file))
+        self.assertIn("\none: to make it auto: What needs you is services/ssh/sshd_config.", out.replace("the owner", "you"))
+        file.write_text(json.dumps(post(walks=[card(scope=["services/ssh/sshd_config"])])))
+        self.assertNotIn("to make it auto", self.run_command("revise", str(file), "--of", "1"))
+
+    # @spec WORK-DESK-024
+    def test_a_repo_that_takes_long(self):
+        with mock.patch.object(desk, "WAIT_READ", 0.2), mock.patch.object(desk, "read", lambda *what: time.sleep(1) or {}):
+            began = time.monotonic()
+            self.assertEqual(self.ask("post", post=json.dumps(post()))["preflight"]["walks"]["one"]["value"], "none")
+            self.assertLess(time.monotonic() - began, 0.9)
+
+    # @spec WORK-DESK-025
+    def test_what_draft_tells(self):
+        checks = [{"run": "true", "now": "passes"}, {"run": "test -e x", "now": "fails"}]
+        self.ask("post", post=json.dumps(post(walks=[card(checks=checks), card("two", checks=checks[:1])])))
+        walk = json.loads(self.run_command("draft", "photo-backup"))["found"]["one"]
+        self.assertEqual((walk["warnings"], walk["checks"]), ([], "are being tried"))
+        got = []
+        with mock.patch.object(desk, "WAIT", 0.3), mock.patch.object(self.desk.runner.risk, "is_reading", return_value=False):
+            waits = threading.Thread(target=lambda: got.append(json.loads(self.run_command("draft", "photo-backup", "--wait"))), daemon=True)
+            waits.start()
+            self.assertEqual(self.try_one(0, 0)["walk"], "one")
+            time.sleep(0.5)
+            self.assertEqual(got, [])  # the second is not tried yet
+            self.try_one(0)
+            waits.join(5)
+            self.assertIn("passes today already", got[0]["found"]["one"]["warnings"][0])
+            self.assertEqual((got[0]["found"]["one"]["checks"], got[0]["the_owner"]), ("tried", []))
+            # And it is not told that again
+            self.assertEqual(self.ask("follow", epic="photo-backup", after=got[0]["event"]), {"epic": None})
+
+    # @spec WORK-DESK-025
+    def test_what_draft_tells_of_the_risk(self):
+        self.ask("post", post=json.dumps(post(walks=[card(scope=["films.txt"])])))
+        risk = self.desk.runner.risk
+        with self.desk.change():
+            risk.read(risk.offer()["id"], [{"walk": "one", "risk": "high", "reason": "It deletes."}], "m")
+        got = json.loads(self.run_command("draft", "photo-backup"))["found"]["one"]
+        self.assertEqual((got["verdict"], got["to_make_it_auto"]), ({"verdict": "manual", "reasons": ["It deletes."]}, "is being looked for"))
+        with self.desk.change():
+            risk.read(risk.offer()["id"], [{"walk": "one", "way": "add", "text": "Copy it first."}], "m")
+        got = json.loads(self.run_command("draft", "photo-backup", "--wait"))
+        self.assertEqual(got["found"]["one"]["to_make_it_auto"], "Copy it first.")
+
+
 class Asking(unittest.TestCase):
     # @spec WORK-DESK-015
     def test_a_refusal_before_all_is_sent(self):
@@ -98,7 +212,7 @@ RUN = (("approved", {**AGREED, "approval": "0" * 32}), ("started", {"session": "
 class Agent(Base):
     # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-011
     def test_what_the_agent_may_ask(self):
-        self.assertEqual(self.ask("post", post=json.dumps(post())), {"epic": "photo-backup"})
+        self.assertEqual(self.ask("post", post=json.dumps(post()))["epic"], "photo-backup")
         epic = self.ask("show", epic=None)["epics"][0]
         self.assertEqual((epic["state"], epic["events"][0]["by"]), ("needs-owner", "agent"))
         self.refused("note", "may not", epic="photo-backup", walk=None, text="x")
@@ -127,7 +241,7 @@ class Agent(Base):
         self.assertEqual((got[0]["epic"]["revision"], got[0]["epic"]["events"][-1]["text"]), (1, "Twice a day."))
         self.assertEqual(self.ask("follow", epic="photo-backup", after=1)["epic"]["name"], "photo-backup")  # it had been said before anybody asked
         doc = json.dumps(post(walks=[card(change="Add two timers.")]))
-        self.assertEqual(self.ask("revise", post=doc, of=1), {"revision": 2})
+        self.assertEqual(self.ask("revise", post=doc, of=1)["revision"], 2)
         self.refused("revise", "revision 2", post=doc, of=1)
         self.assertEqual(self.ask("show", epic="photo-backup")["epics"][0]["events"][-1]["by"], "agent")
 
@@ -165,9 +279,17 @@ class Agent(Base):
             got = json.loads(run("draft", "photo-backup", "--wait", "--after", event)[1])
         self.assertEqual([e["text"] for e in got["the_owner"]], ["Not before noon."])
         file.write_text(json.dumps(post(walks=[card(change="Add two timers.")])))
-        self.assertEqual(run("revise", str(file), "--of", "1")[:2], (0, "This is revision 2. The owner sees what it changes.\n"))
+        code, out, _ = run("revise", str(file), "--of", "1")
+        self.assertEqual((code, out.splitlines()[0]), (0, "This is revision 2. The owner sees what it changes."))
         self.assertIn("revision 2", run("revise", str(file), "--of", "1")[2])
         self.assertEqual(json.loads(run("draft", "photo-backup")[1])["the_owner"], [])
+
+    def test_the_end_while_repos_are_read(self):
+        thread = threading.Thread(target=self.desk.look_ahead)
+        thread.start()
+        self.desk.end()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
 
     # @spec WORK-DESK-004, WORK-DESK-005
     def test_requests_of_the_wrong_form(self):
@@ -356,7 +478,7 @@ class Agent(Base):
             for t in (ending, posting, waiting, self.thread):
                 t.join(5)
                 self.assertFalse(t.is_alive())
-        self.assertIn({"epic": "late"}, got)
+        self.assertIn("late", [answer.get("epic") for answer in got])
         self.assertIn({"news": None}, got)
         with Record(self.top) as rec:
             self.assertIsNone(rec.epic("late").damaged)

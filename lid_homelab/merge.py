@@ -4,6 +4,7 @@ Nothing here checks out or runs what the work brings, and git's hooks are off th
 Design: docs/intent/work/runner/runner-design.md, "Taking work back" and "Merging"
 """
 import contextlib
+import functools
 import os
 import posixpath
 import re
@@ -21,7 +22,7 @@ from .record import MARKS, is_commit, marks, text_problem
 SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true",
         "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "submodule.recurse=false", "-c", "gc.auto=0",
         "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "merge.verifySignatures=false", "-c", "core.quotePath=false", "-c", "merge.directoryRenames=false",
-        "-c", "core.bigFileThreshold=50m")
+        "-c", "core.bigFileThreshold=50m", "-c", "grep.lineNumber=false", "-c", "grep.column=false")
 # In small letters. Those of a build server run with the repo's secrets as soon as the owner pushes.
 OBEYED_PARTS = {".claude", ".vscode", ".idea", ".devcontainer", ".husky", ".githooks", ".github", ".gitlab", ".gitea", ".forgejo", ".circleci", ".woodpecker"}
 OBEYED_NAMES = {"claude.md", "claude.local.md", "agents.md", ".mcp.json", ".envrc", ".gitattributes", ".gitmodules", ".gitconfig", ".lfsconfig", ".gitlab-ci.yml",
@@ -506,12 +507,17 @@ def in_scope(path, scope):
     return any(path.startswith(s[:-2]) if s.endswith("/**") else path == s for s in scope)
 
 
+@functools.lru_cache(maxsize=4096)
+def spread(scope):
+    """(the paths of a scope, all folders above them)"""
+    paths = frozenset(path.removesuffix("/**") for path in scope)
+    return paths, frozenset(path.rsplit("/", n)[0] for path in paths for n in range(1, path.count("/") + 1))
+
+
 def overlaps(one, other):
     """Whether two scopes have a path in common, or one lies below the other."""
-    def pair(a, b):
-        a, b = a.removesuffix("/**"), b.removesuffix("/**")
-        return a == b or a.startswith(b + "/") or b.startswith(a + "/")
-    return any(pair(a, b) for a in one for b in other)
+    (a, above_a), (b, above_b) = spread(tuple(one)), spread(tuple(other))
+    return not (a.isdisjoint(b) and a.isdisjoint(above_b) and b.isdisjoint(above_a))
 
 
 def is_obeyed(path):

@@ -88,6 +88,7 @@ class Approval:
         self.record = record
         self.folder = record.folder.parent / "key"
         self.verdict_on = lambda epic, walk: walk.verdict("card")  # what the owner is shown of a walk's risk; the runner knows better
+        self.preflight_on = lambda epic, walk: "none"  # and what the preflight shows of it
         self.checked = {}  # what has been verified: ssh-keygen takes a while, and is asked often
 
     def has_key(self):
@@ -144,6 +145,8 @@ class Approval:
             return f"its epic lands {epic.lands}, which is not what you were shown; look at it again"
         if choice["verdict"] != (self.verdict_on(epic.name, walk) or {"verdict": "none"})["verdict"]:  # @spec WORK-APPROVAL-024
             return "the verdict on its risk is not the one you were shown; look at it again"
+        if choice["preflight"] != ("none" if walk.state == "amending" else self.preflight_on(epic, walk)):  # @spec WORK-PREFLIGHT-051
+            return "what was found out about its card is not what you were shown; look at it again"
         return None
 
     # @spec WORK-APPROVAL-020, WORK-APPROVAL-021, WORK-APPROVAL-022, WORK-APPROVAL-025, WORK-APPROVAL-026

@@ -40,6 +40,7 @@ Because of this there is no program that watches an agent's every command. What 
 |---|---|---|
 | Record | `docs/intent/work/record/`: a post and its rules, its revisions, the events of an epic, the states that follow from them, and how they are stored. Owns `WORK-RECORD`. | Built |
 | Review | `docs/intent/work/review/`: the kinds of review and which one a walk gets. Owns `WORK-REVIEW`. | Built |
+| Preflight | `docs/intent/work/preflight/`: what is looked at and tried while a card is a draft, and the numbers a walk gets for new specs. Owns `WORK-PREFLIGHT`. | Built |
 | Approval | `docs/intent/work/approval/`: the owner's key and password, what is signed, and when an approval holds. Owns `WORK-APPROVAL`. | Built |
 | Desk | `docs/intent/work/desk/`: the owner's service and the socket agents ask it over. Owns `WORK-DESK`. | Built |
 | Runner | `docs/intent/work/runner/`: starting a session, taking its work back, merging or holding it, and reaching a session. Owns `WORK-RUNNER`. | Built |
@@ -54,6 +55,8 @@ sequenceDiagram
   participant D as Desk (owner's account)
   participant A as Agent session (agent account)
   A->>D: post an epic
+  D->>A: the card's checks, to try in a closed room
+  D-->>A: what the card may have forgotten
   D-->>O: a draft waits
   O->>D: answers, corrections, or what should be different
   A->>D: a revision

@@ -25,7 +25,7 @@ The hands then:
 1. `take` the walk: what its session is told (*While it runs*), and a bundle of the branch it goes into.
 2. Make `<paths.work>/<epic>/<walk>/`, a repo with what the bundle holds and the branch `walk/<walk>` checked out, and beside it `<walk>.json`, which holds what `take` gave and the session's ID. What is there from an earlier try is moved aside to `<walk>.<n>` and never reused.
 3. Mark the folder as trusted in the agent account's `~/.claude.json`, the way Claude Code documents, so that no question about it waits at the start.
-4. Report `started` with the session ID and the commit it starts from. The desk refuses a commit that is not in what the walk was given to start from.
+4. Report `started` with the session ID and the commit it starts from. The desk refuses a commit that is not in what the walk was given to start from, and gives the walk its numbers for new specs (Preflight).
 5. Start a tmux session named `<epic>_<walk>`, on a tmux server of the hands' own whose socket is `<paths.work>/.tmux`, running Claude Code in that folder with the driver's model that was approved, in permission mode `auto`, with a session ID the hands chose and a prompt that names the skill for walks, the card and the mode.
 
 A stop of the hands between the last two leaves a walk that is running with no session. It is brought back like any other, and starts from the beginning when Claude Code has no transcript of it.
@@ -75,6 +75,8 @@ It finds its walk from the folder it is run in. `hand-in` refuses while the fold
 **When the owner stops a walk**, the hands end its session. The folder stays.
 
 **When a walk that had failed goes on with an addendum**, it is running and has no session, and the hands bring its session back in its folder like any other. Any agent can propose the addendum for a walk that has failed, with `lid-homelab amend <epic> <walk> <file>`, since the session itself has ended by then. The owner can write one on the page. The walk goes on at once, whatever else is under way: the owner has just decided so, and files that two walks change are met when the second is merged.
+
+**Beside the sessions** the hands try the checks of cards that are still drafts, one card at a time (Preflight). That runs in a thread of its own, so a check of five minutes keeps no session waiting.
 
 ## Reaching a session
 

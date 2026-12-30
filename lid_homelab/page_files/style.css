@@ -138,6 +138,12 @@ button:disabled, button.main:disabled { background: #d9dbe6; color: var(--soft);
 .risk { padding: 12px 14px; border: 2px solid var(--edge); background: #ffe2a3; }
 .risk.low { background: #d3f8de; }
 .pickone > .risk { border-width: 2px 0; }
+.way { padding: 12px 14px; border-bottom: 2px solid var(--edge); display: flex; flex-direction: column; gap: 8px; }
+.risk + .way { margin-top: -2px; }
+.tried { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.tried li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.tried li span { color: var(--soft); }
+.tried li.off span { color: var(--bad); font-weight: 600; }
 .ways { padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 4px; }
 .ways label.pick { align-items: flex-start; padding: 8px 0; }
 .ways small { display: block; font: 400 14px/20px var(--body); color: var(--soft); }

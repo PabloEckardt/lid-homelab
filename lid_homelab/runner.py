@@ -10,6 +10,7 @@ import sys
 from .apply import change_of, folder_of, problems_of
 from .approval import handed_in
 from .merge import Lab, Moved, NotTaken, full, gathering, overlaps
+from .preflight import Preflight
 from .record import BESIDE, LAB, Refused
 from .review import strictest
 from .risk import Risk
@@ -28,7 +29,9 @@ class Runner:
     def __init__(self, record, approval, labs, own=()):
         """labs: {name: Lab} of the repos that cards may name."""
         self.record, self.approval, self.labs, self.risk = record, approval, labs, Risk(record, labs, own)
+        self.preflight = Preflight(record, labs, lambda: (self.risk.tips, self.risk.absent))
         approval.verdict_on = lambda epic, walk: self.risk.now(epic, walk, "card")
+        approval.preflight_on = lambda epic, walk: self.preflight.shows(epic, walk)["value"]
         self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
         self.waiting = {}    # (epic, walk): how many commands wait on the desk now
         self.blocked = {}    # (epic, walk): what the owner has to put right before it can start
@@ -141,7 +144,7 @@ class Runner:
         return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": walk.agreed["mode"],
                 "risk": judged and {"verdict": judged["verdict"], "reasons": judged["reasons"]},
                 "review": strictest(w.agreed.get("review", "standard") for w in whole), "models": walk.agreed.get("models"),
-                "lands": found.lands, "landing": walk.lands, "with": [w.card for w in whole[1:]]}
+                "lands": found.lands, "landing": walk.lands, "numbers": (walk.last("started") or {}).get("numbers", {}), "with": [w.card for w in whole[1:]]}
 
     # @spec WORK-RUNNER-003
     def take(self, epic, name, file, change=contextlib.nullcontext):
@@ -168,7 +171,8 @@ class Runner:
         lab = self.lab_of(walk)
         if not lab.has(self.refs(found, walk)[0], base):
             raise Refused(f"{str(base)[:64]} is not in what {name} was given to start from")
-        self.add(epic, name, "started", by="agent", session=session, base=base)
+        got = self.preflight.numbers(found, walk, base)
+        self.add(epic, name, "started", by="agent", session=session, base=base, **({"numbers": got} if got else {}))
 
     # ---- What the hands do next ----
 

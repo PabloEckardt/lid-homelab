@@ -65,7 +65,8 @@ class Base(test_merge.Base):
     def chosen(self, epic, walk, mode="auto", **more):
         """What the owner agrees to with a walk, as it stands now."""
         found = self.record.epic(epic)
-        return {**AGREED, "card": found.walks[walk].in_question[1], "asked": found.asked, "lands": found.lands, "mode": mode, "verdict": self.verdict_on(epic, walk), **more}
+        return {**AGREED, "card": found.walks[walk].in_question[1], "asked": found.asked, "lands": found.lands, "mode": mode, "verdict": self.verdict_on(epic, walk),
+                "preflight": "none" if found.walks[walk].state == "amending" else self.runner.preflight.shows(found, found.walks[walk])["value"], **more}
 
     def approve(self, epic, **modes):
         self.runner.approval.approve(PASSWORD, epic, {w: self.chosen(epic, w, m) for w, m in modes.items()})

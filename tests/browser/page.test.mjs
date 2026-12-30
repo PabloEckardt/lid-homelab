@@ -479,3 +479,51 @@ test("nothing of what an agent wrote ran, and nothing went wrong unseen", async 
   assert.equal(await run("return document.querySelectorAll('main img, main script').length"), 0);
   assert.deepEqual(logs, []);
 });
+
+// @spec WORK-PAGE-078, WORK-PAGE-079, WORK-PAGE-080, WORK-PAGE-081
+test("what is found out about a draft before it is approved", async () => {
+  const lamps = (one, two = {}) => ({ name: "lamps", request: "Switch my lamps on at dusk.", done: "They are on at dusk.", lands: "each", walks: [
+    card("timer", { change: "Add a timer.", scope: ["services/lamps/**"], checks: [{ run: "test -e services/backup.timer", now: "passes" }, { run: "test -e services/lamps", now: "fails" }], ...one }),
+    card("rules", { change: "Let the timer reach the lamps.", scope: ["services/lamps/rules"], checks: [{ run: "sh tests/lamps.sh", now: "fails" }], ...two })] });
+  await tell("post", lamps());
+  await go("#/lamps");
+  await sees(`\`sh tests/lamps.sh\` runs tests/lamps.sh, which is not in the repo`);
+  await sees("light review \u00b7 1 warning".replace("light", "standard"));
+  await sees("What it has to pass is being tried.");
+  await sees("timer and rules change the same files. Added all at once");
+  await tell("tried", [0, ""], [0, `It is there. ${EVIL}`]);
+  await tell("tried", [2, "sh: tests/lamps.sh: not found"]);
+  await sees("passed, as the plan says");
+  await sees("passed, and the plan says that it fails today");
+  await sees("failed, as the plan says");
+  await sees("just now");
+  // The risk check would have the owner guide one, and then says what would change that
+  await tell("read", { timer: "low", rules: "high" }, "It opens a port.");
+  await sees("What would let the agent do it alone is being looked for.");
+  await tell("advise", "split", "Have the rules listen on this machine alone.");
+  await sees("Have the rules listen on this machine alone.");
+  // A new warning while the password is typed
+  await readAll();
+  await type("f-approve-lamps-password", PASSWORD);
+  await type("f-back-lamps", "Not before six.");
+  const pressed = id => press(`follow-lamps/${id}`);
+  await pressed("rules-way");
+  await pressed("rules-0");
+  await until("document.getElementById('follow-lamps/rules-0').disabled", "it can be added twice");
+  const said = await run("return document.getElementById('f-back-lamps').value");
+  assert.match(said, /^Not before six\.\n\nrules: Have the rules listen on this machine alone\.\n\nrules: `sh tests\/lamps\.sh` runs /);
+  assert.equal(await run("return document.getElementById('f-approve-lamps-password').value"), PASSWORD);
+  assert.equal((await tell("state", "lamps")).sent_back, null, "it was sent by itself");
+  await picture("13-beforehand");
+  await picture("13-beforehand-narrow", 390);
+  await picture("13-beforehand-dark", 1100, true);
+  await tell("post", { ...lamps(), name: "bulbs", walks: [lamps().walks[0]] });
+  await tell("revise", lamps({}, { scope: Array.from({ length: 13 }, (_, i) => `services/lamps/${i}`) }), 1);
+  await sees("This walk is large: its scope has 13 paths.");
+  await sees("This has changed while you typed your password. Look at what is new, and type it again.");
+  await press("s-hints-lamps/timer");
+  await sees("The walk timer of the epic bulbs changes the same files, and can be approved as well.");
+  await press("b-back-lamps");
+  await sees("You sent this back");
+  assert.match((await tell("state", "lamps")).sent_back, /^Not before six/);
+});

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import signal
+import subprocess
 import time
 import unittest
 from pathlib import Path
@@ -11,6 +12,23 @@ from unittest import mock
 from lid_homelab import config, install, root
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class Processes(unittest.TestCase):
+    # @spec INSTALL-064
+    def test_what_a_process_has_started(self):
+        p = subprocess.Popen(["sh", "-c", "sh -c 'sleep 30 & echo $!; wait' & wait"], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            inner = p.stdout.readline().strip()
+            found = install.below(str(p.pid))
+            self.assertIn(inner, found)
+            self.assertEqual(len(found), 3)
+            self.assertNotIn(str(os.getpid()), found)
+            self.assertEqual((install.below("0"), install.below("")), (set(), set()))  # what systemd says of a service that is stopped
+        finally:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            p.stdout.close()
 
 
 class Decisions(unittest.TestCase):

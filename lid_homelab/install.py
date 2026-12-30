@@ -40,7 +40,7 @@ OWN_PLUGIN = "lid-homelab"  # this package's skills, put beside LID
 
 SUPPORTED = "this supports Debian 12 or later and Fedora 43 or later, on x86-64 or ARM64"
 OLDEST = {"debian": 12, "fedora": 43}
-PACKAGES = ("git", "tmux", "sudo", "util-linux", "claude-code")
+PACKAGES = ("git", "tmux", "sudo", "util-linux", "bubblewrap", "claude-code")
 PROCPS = {"debian": "procps", "fedora": "procps-ng"}
 OPENSSH = {"debian": "openssh-client", "fedora": "openssh"}  # ssh-keygen
 APT_KEY, APT_LIST = "/etc/apt/keyrings/claude-code.asc", "/etc/apt/sources.list.d/claude-code.list"
@@ -639,8 +639,9 @@ WantedBy=multi-user.target
 def write_services(made, owner, agent, reader):
     folder(made, os.path.dirname(DESK))
     units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
-             # Sessions outlive a restart of the hands, which find them again.
-             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\n")),
+             # Sessions outlive a restart of the hands, which find them again. When memory runs out, what they run goes before the owner's services, and
+             # one command that is ended for it does not take the hands along.
+             HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", (f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\nOOMPolicy=continue\nOOMScoreAdjust=500\n")),
              READER: unit_text("the reader, which has a model read for risk", reader, "reader", (f"After={name_of(DESK)}\n", "UMask=0077\nRuntimeDirectory=lid-homelab-reader\nRuntimeDirectoryMode=0700\n")),
              # What it runs is the owner's, so nothing that root may do is taken from it. A change that a stop cuts short is taken back at the next start,
              # when what it may need is up.
@@ -685,14 +686,30 @@ def stop_services(made):
 
 
 def its_own(name):
-    """Processes that uninstall ends itself: the hands' service, all of the reader's, and the manager systemd starts for an account when sudo is used."""
+    """Processes that uninstall ends itself: the hands' service with what it has started, all of the reader's, and the manager systemd starts for an account
+    when sudo is used. A session is not below the hands: tmux, which runs it, leaves them at once."""
     if not os.path.isdir(BOOTED):
         return set()
-    found = {run("systemctl", "show", "-p", "MainPID", "--value", name_of(HANDS)).stdout.strip()}
-    for unit, below in ((manager(name), "/init.scope"), (name_of(READER), "")):
+    found = below(run("systemctl", "show", "-p", "MainPID", "--value", name_of(HANDS)).stdout.strip())
+    for unit, part in ((manager(name), "/init.scope"), (name_of(READER), "")):
         group = run("systemctl", "show", "-p", "ControlGroup", "--value", unit).stdout.strip()
         with contextlib.suppress(OSError):
-            found |= set(Path(f"/sys/fs/cgroup{group}{below}/cgroup.procs").read_text().split()) if group else set()
+            found |= set(Path(f"/sys/fs/cgroup{group}{part}/cgroup.procs").read_text().split()) if group else set()
+    return found
+
+
+def below(pid):
+    """A process and all that descend from it, as numbers in text. systemd says 0 of a service that does not run, and from 0 all others descend."""
+    if pid in ("", "0"):
+        return set()
+    parents = {}
+    for status in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError, IndexError):
+            parents[status.parent.name] = status.read_text(errors="replace").rpartition(")")[2].split()[1]  # the name before that can hold anything
+    found, new = set(), {pid}
+    while new:
+        found |= new
+        new = {child for child, parent in parents.items() if parent in new} - found
     return found
 
 

@@ -57,7 +57,9 @@ A merged walk whose change is *ready to apply*, *was taken back* or *needs your 
 
 **An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do. A graph shows its walks and what each waits on.
 
-**A draft is a picture.** As long as a walk can be approved, its box in the graph also says what the owner is about to decide on: who the risk check proposes should drive and the first reason, the kind of review, how many questions are open, and its repo and machine where these are not the lab's own. A frame stands around walks that land together, with the branch they land on. A box leads to the walk's card further down on the same screen, where the owner answers, corrects and chooses.
+**A draft is a picture.** As long as a walk can be approved, its box in the graph also says what the owner is about to decide on: who the risk check proposes should drive and the first reason, the kind of review, how many questions are open, how many warnings the preflight has, and its repo and machine where these are not the lab's own. A frame stands around walks that land together, with the branch they land on. A box leads to the walk's card further down on the same screen, where the owner answers, corrects and chooses.
+
+**What the preflight found** stands on the card of each walk that can be approved: its warnings, how each check ended when it was tried and when that was, or that it is still being tried, and, folded, the hints for the agent. Under a `manual` verdict stands what would make it `auto`. A button beside each of the two puts the words into the form that sends the draft back, for the owner to change and send.
 
 **What the owner has not seen** is shown on each card that revisions have changed, as the old and the new text of each part that differs from what they last left there (Record), until they approve the walk or send the epic back. The request, the done line and how the epic lands are shown in the same way. A card that is new says so, and a walk that was taken out is named.
 

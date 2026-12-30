@@ -74,6 +74,23 @@ The reader asks the desk for something to read, as the hands ask for something t
 
 The reader hands back what the model answered. The desk checks the form, and takes a `low` for what it is worth: a reader that has gone wrong can wave through what the rules passed, and nothing that they found.
 
+### What would make it automatic
+
+A `manual` verdict on a card that can still be approved comes with a *way* to `auto`, so that the owner does not have to guide what could have gone by itself.
+
+**Where the rules found something**, the package says which paths of the scope it was. When the scope has others, it says that these would be judged by themselves once the paths that were found are in a small walk of their own. It cannot say how, since a model is not asked about a card in which a rule has found something. When the scope has none, the walk stays with the owner, and the page says so.
+
+**Where the model found something**, the model is asked once more, with instructions of their own: given the card and the reason that it is `manual`, what would take that reason away? It answers with one of these, and a sentence or two:
+
+| Way | Means |
+|---|---|
+| `answer` | The owner can settle it with an answer on the draft, and the sentence asks the question |
+| `split` | One part holds the risk and can be a walk of its own |
+| `add` | Something is missing that the card can ask for, such as an undo that is tried, or a copy made first |
+| `none` | It stays with the owner |
+
+This never changes a verdict. A card that is revised is judged anew like any other, by the rules and the instructions that were measured. The model is asked for a way only after all else is read. When it gives no answer that can be used in three times, there is none, and nothing waits for it.
+
 ### When it does not answer
 
 | What | Then |
@@ -107,7 +124,9 @@ A verdict is an event, `judged`, about one walk. It changes no state.
 | `reasons` | One or more sentences |
 | `model` | The model that read it, or `null` when the rules alone decided |
 
-It is written once for the same content. The walk's session is told its card's verdict with the card, and takes less trouble over a walk with low risk (Skills).
+A way to `auto` that the model gave is an event as well, `advised`, with `of` as in the verdict that it belongs to, the `way`, its `text` and the `model`. What the package says of the rules' findings is worked out when it is shown.
+
+Each is written once for the same content. The walk's session is told its card's verdict with the card, and takes less trouble over a walk with low risk (Skills).
 
 ## Decisions & Alternatives
 
@@ -119,6 +138,7 @@ It is written once for the same content. The walk's session is told its card's v
 | How the reader gets its text | It asks the desk | The desk starts it through `sudo` | As for the hands: nobody gains a right to run programs as another account. |
 | A reading for each epic or each card | Each epic | Each card | It costs one call, and a card is easier to judge beside the others. |
 | Lines in tests | Read by the model alone | Judged by the rules like any other; passed over by both | In the first walk of a real agent the rules named disks, the kernel and backups for sample text in its tests, and one real thing, a new account, stood among them. An owner who is shown mostly false alarms stops reading them. Passing over them altogether would leave a test that deletes data to nobody. |
+| A way to `auto` | A question of its own to the model, after the verdict | A further field in the verdict's answer | The measured result holds for the instructions as they are. A model that also has to be helpful could talk itself out of a risk. |
 | Published container ports | Always `manual` | Left to the model | On a rented machine without a firewall such a port faces the internet, and nothing in the change shows which kind of machine this is. |
 | What a failed reading does to work | Held after 10 minutes | Merged on the rules alone; waits for ever | The first lets a cut line decide. The second leaves a session waiting on something the owner has not been told of. |
 

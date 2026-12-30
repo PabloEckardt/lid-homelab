@@ -79,6 +79,14 @@ class Skills(unittest.TestCase):
         named = re.search(r"It can change (.*?),? each given whole", SKILLS["walk"])[1]
         self.assertEqual(set(re.findall(r"`(\w+)`", named)), set(AMENDABLE))
 
+    # @spec WORK-SKILLS-008
+    def test_what_was_found_beforehand(self):
+        said = next(line for line in SKILLS["post"].splitlines() if line.startswith("4. "))
+        for part in ("one revision", "before the owner reads", "warning", "hint", "`to_make_it_auto`"):
+            self.assertIn(part, said)
+        self.assertIn("without a network", next(line for line in SKILLS["post"].splitlines() if line.startswith("- `checks`")))
+        self.assertIn("New specs take the `numbers` that the card gives", SKILLS["walk"])
+
     # @spec WORK-SKILLS-006
     def test_the_interview_comes_first(self):
         said = next(line for line in SKILLS["post"].splitlines() if "lid-homelab interview" in line)

@@ -49,7 +49,7 @@ A JSON object, every key required and no other accepted:
 - `change` is one change that can be checked by itself. "And also" makes it two walks.
 - `why` is what goes wrong without it.
 - `validate` is what somebody can look at. Agents have no rights on the machine: what only root can do is checked by the walk's own scripts.
-- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` now shows that the walk did something.
+- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` now shows that the walk did something. Each is tried beforehand in a fresh copy of the repo, without a network, the machine's data or your home folder.
 - `try` is one real use of the result and what it works on, which must be safe, or null.
 - `scope` lists every path the change must touch, documents and tests included; `/**` covers all below a folder. Work outside it is returned.
 - `waits_on` names walks of this epic that come first.
@@ -63,5 +63,7 @@ Never put a password, a key or a token in a card. Say plainly what a walk does t
 
 1. `lid-homelab post <file>`. A refusal names everything that is wrong. Ask before you change the owner's words.
 2. Tell the owner its name, its walks and what you were unsure of. They answer, correct and approve on the page (`lid-homelab page` says how to open it). Never ask for the password.
-3. `lid-homelab draft <epic> --wait` returns once the owner has done something with it. That can take hours, so run it in the background.
-4. If they sent it back, change the post that it prints, keep their answers and corrections, and run `lid-homelab revise <file> --of <revision>`. To wait again, after this or when there was nothing to change, run `lid-homelab draft <epic> --wait --after <event>` with the `event` it printed last, until all is approved.
+3. `lid-homelab draft <epic> --wait` returns once the checks and the risk show something for you, or the owner has done something. Run it in the background: that can take hours.
+4. Follow up every warning and hint in one revision, before the owner reads the draft: add the missing file, mend the check, leave a hint that is wrong. `to_make_it_auto` says what would let the walk run without the owner. Do that where the request stays whole, and never word a risk away.
+5. If they sent it back, change the post that it prints and keep their answers and corrections.
+6. `lid-homelab revise <file> --of <revision>` posts the new version. To wait again, after this or when there was nothing to change, run `lid-homelab draft <epic> --wait --after <event>` with the `event` it printed last, until all is approved.

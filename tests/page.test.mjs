@@ -154,6 +154,55 @@ test("a box of a draft says what the owner is about to decide on", () => {
   assert.equal(V.brief({ ...w(), risk: { card: null, waits: "" } })[0], "Risk check: under way");
 });
 
+// @spec WORK-PAGE-081
+test("a box of a draft counts its warnings", () => {
+  const w = n => ({ ...walk("one"), card: whole(), risk: { card: null, waits: "" }, review: { kind: "light" }, preflight: { value: "warned", warnings: Array(n).fill("x"), hints: ["y"] } });
+  assert.deepEqual([0, 1, 2].map(n => V.brief(w(n))[1]), ["light review", "light review \u00b7 1 warning", "light review \u00b7 2 warnings"]);
+});
+
+// @spec WORK-PAGE-078
+test("what was found out about a draft beforehand", () => {
+  const checks = [{ run: "a", now: "passes" }, { run: "b", now: "fails" }], end = (ended, said = "") => ({ ended, said });
+  const w = (tried, trying, card = {}) => ({ ...walk("one"), card: whole({ checks, ...card }), preflight: { value: "clear", warnings: ["w"], hints: [], tried, trying } });
+  assert.equal(V.ahead(walk("one")), null);
+  const got = V.ahead(w({ at: "2026-01-01T00:00:00Z", checks: [end(0), end(1)], try: null }, null));
+  assert.deepEqual([got.at, got.state, got.warnings], ["2026-01-01T00:00:00Z", "", ["w"]]);
+  assert.deepEqual(got.checks.map(c => [c.run, c.words, c.off]), [["a", "passed, as the plan says", false], ["b", "failed, as the plan says", false]]);
+  const off = V.ahead(w({ at: "x", checks: [end(2, "No."), end(0)], try: end(null) }, null, { try: { run: "c", on: "a copy" } }));
+  assert.deepEqual(off.checks.map(c => [c.words, c.off, c.said]), [["failed, and the plan says that it passes today", true, "No."], ["passed, and the plan says that it fails today", true, ""], ["did not end in time", false, ""]]);
+  const tries = n => V.ahead(w({ at: "x", checks: [end(null), end(127)], try: end(n) }, null, { try: { run: "c", on: "a copy" } })).checks;
+  assert.deepEqual(tries(0).map(c => [c.words, c.off]), [["did not end in time", true], ["failed, since a command or a file in it was not found", false], ["ran", false]]);
+  assert.deepEqual([tries(1), tries(127)].map(all => [all.at(-1).words, all.at(-1).off]), Array(2).fill(["failed, which it may until the work is done", false]));
+  assert.match(V.ahead(w(null, "")).state, /is being tried/);
+  assert.match(V.ahead(w(null, "no room")).state, /could not be tried: no room/);
+  assert.equal(V.ahead(w(null, null, { checks: [] })).state, "");
+  assert.equal(V.choice({ asked: "q", lands: "each" }, { ...w(null, ""), risk: { card: null } }, {}).preflight, "clear");
+  assert.notEqual(V.warned([w(null, "")]), V.warned([walk("one")]));
+});
+
+// @spec WORK-PAGE-079
+test("what would let the agent do it alone", () => {
+  const way = got => V.way({ risk: { way: got } });
+  assert.equal(way(null), null);
+  assert.deepEqual(way({ way: null, text: "" }), ["What would let the agent do it alone is being looked for.", false]);
+  assert.deepEqual(way({ way: "split", text: "Take out the timer." }), ["Take out the timer.", true]);
+  assert.deepEqual(way({ way: "none", text: "It deletes." }), ["It stays with you: It deletes.", false]);
+});
+
+// @spec WORK-PAGE-080
+test("a warning goes behind what the owner has typed, once", () => {
+  const one = V.added("", walk("one"), "It is large.");
+  assert.equal(one, "one: It is large.");
+  assert.equal(V.added("Twice a day.\n", walk("one"), "It is large."), "Twice a day.\n\none: It is large.");
+  assert.equal(V.added(one, walk("one"), "It is large."), one);
+});
+
+test("what the history says of it", () => {
+  assert.deepEqual(V.told({ kind: "tried", by: "agent", checks: [{ ended: 0, said: "Fine." }, { ended: 1, said: "No film." }], try: null }, "alex"), ["The agent tried what the plan has to pass", "No film."]);
+  assert.match(V.told({ kind: "advised", by: "desk", way: "add", text: "Copy it." }, "alex").join(), /looked for .*,Copy it\./);
+  for (const kind of ["tried", "advised"]) assert.ok(V.isBeside({ kind }));
+});
+
 // @spec WORK-PAGE-044
 test("what comes next", () => {
   const e = epic("photos", null, []), next = (w, on = e) => V.next(on, w);

@@ -8,6 +8,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 - **You ask in plain words.** "Back up my photos every night." An agent writes a plan, with questions for you where something is unclear.
 - **Nothing starts without you.** You read each plan on a web page, answer, correct it or send it back, and approve it with a password that agents never see.
+- **A plan is tried before you read it.** What it forgot, what else changes the same files and whether its checks work today is found out while it is a draft. When a plan needs you, the page says what would let the agent do it alone.
 - **Care follows what is at stake.** A note gets a light review, a change to how your data is stored a thorough one. You see which is proposed and why, and choose the review and the AI models yourself.
 - **Agents build it for you.** They design, test and write each change under an account of their own, without root. Let one work alone, or guide it step by step.
 - **Risky changes come to you.** Fixed rules and an AI model look for danger, such as deleting data, opening ports or creating accounts. Harmless ones, such as a new document, can go in without another question.

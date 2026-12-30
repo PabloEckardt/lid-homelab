@@ -3,6 +3,7 @@
 Design: docs/intent/work/desk/desk-design.md
 """
 import contextlib
+import json
 import os
 import pwd
 import shlex
@@ -22,12 +23,13 @@ from . import page, wire
 from .apply import Applier
 from .approval import Approval
 from .merge import Lab, NotTaken, plain
-from .record import Record, Refused, is_name
+from .preflight import is_for_the_agent, read
+from .record import APPROVABLE, Record, Refused, is_name
 from .runner import Runner
 
 LINE_LIMIT, BUNDLE_LIMIT = 30, 600
 MAX_OPEN = 32
-WAIT, WAIT_NEXT = 60, 15
+WAIT, WAIT_NEXT, WAIT_READ = 60, 15, 30
 OWNER, AGENT, READER = "owner", "agent", "reader"
 WALK = {"epic": str, "walk": str}
 # verb: (who may ask, {key: type})
@@ -45,6 +47,9 @@ VERBS = {
     "amend": ((AGENT,), {**WALK, "why": str, "changes": dict}),
     "hand-in": ((AGENT,), {**WALK, "bundle": int}),
     "wait": ((AGENT,), WALK),
+    "to-try": ((AGENT,), {}),
+    "tried": ((AGENT,), {"id": str, "ends": list}),
+    "untried": ((AGENT,), {"id": str, "problem": str}),
     "to-read": ((READER,), {}),
     "read": ((READER,), {"id": str, "found": list, "model": str}),
     "unread": ((READER,), {"id": str, "problem": str, "asked": str, "model": str}),
@@ -109,12 +114,28 @@ class Desk:
 
     def post(self, who, post):
         with self.change():
-            return {"epic": self.record.post(post.encode(errors="surrogatepass"), who)}
+            epic = self.record.post(post.encode(errors="surrogatepass"), who)
+        return {"epic": epic, "preflight": self.found_in(epic)}
+
+    # @spec WORK-DESK-024
+    def found_in(self, name):
+        """What the preflight shows of the drafts in an epic, once their repos have been read, or after a while."""
+        self.until(lambda: not self.runner.preflight.is_unread(self.record.sound(name)), WAIT_READ)
+        with self.changed:
+            return self.drafts(self.record.sound(name))
+
+    def drafts(self, epic):
+        """{"walks": {walk: what the preflight shows of it}, "ways": {walk: what would make it automatic, as far as that is known}, "together": the walks that could
+        land together}"""
+        drafts = [] if epic.over or epic.damaged else [w for w in epic.walks.values() if w.state in APPROVABLE]
+        ways = {w.name: way["text"] for w in drafts if (way := self.runner.risk.way(epic.name, w)) and way["way"] not in (None, "none")}
+        return {"walks": {w.name: self.runner.preflight.shows(epic, w) for w in drafts}, "ways": ways, "together": self.runner.preflight.together(epic)}
 
     # @spec WORK-DESK-021, WORK-DESK-022
     def revise(self, who, post, of):
         """By the command. Agents have it on the owner's account too, so it is an agent's word whoever runs it."""
-        return self.write_anew(AGENT, post, of)
+        got = self.write_anew(AGENT, post, of)
+        return {**got, "preflight": self.found_in(json.loads(post)["name"])}
 
     def write_anew(self, by, post, of):
         with self.change():
@@ -122,11 +143,18 @@ class Desk:
 
     # @spec WORK-DESK-019
     def follow(self, who, epic, after):
-        """The epic, once the owner has done something with it since so many events of it."""
+        """The epic, once the owner has done something with it since so many events of it, or all of its drafts has been looked at and that tells of
+        something for the agent."""
         def look():
             found = self.record.sound(epic)
-            return self.shown(found, {}) if any(e["by"] == OWNER for e in found.events[max(after, 0):]) else None
+            new = found.events[max(after, 0):]
+            told = any(is_for_the_agent(e, found.walks[e["walk"]]) for e in new if e.get("walk") in found.walks)
+            return self.shown(found, {}) if any(e["by"] == OWNER for e in new) or told and not self.is_looking(found) else None
         return {"epic": self.until(look, WAIT)}
+
+    def is_looking(self, epic):
+        """Whether something about the drafts of an epic is still to be read or tried."""
+        return self.runner.risk.is_reading(epic.name) or self.runner.preflight.is_unread(epic) or self.runner.preflight.is_untried(epic)
 
     def show(self, who, epic):
         with self.changed:
@@ -135,9 +163,11 @@ class Desk:
             return {"epics": [self.shown(e, kept) for e in epics]}
 
     def shown(self, epic, kept):
-        walks = [{"name": w.name, "state": w.state, "quiet": (epic.name, w.name) in self.runner.quiet, "kept": kept.get((epic.name, w.name))}
+        found, risk = self.drafts(epic), self.runner.risk
+        walks = [{"name": w.name, "state": w.state, "quiet": (epic.name, w.name) in self.runner.quiet, "kept": kept.get((epic.name, w.name)),
+                  **({"risk": risk.now(epic.name, w, "card"), "way": risk.way(epic.name, w), "preflight": found["walks"][w.name]} if w.name in found["walks"] else {})}
                  for w in epic.walks.values()]
-        return {"name": epic.name, "state": epic.state, "damaged": epic.damaged, "post": epic.post, "revision": epic.revision, "events": epic.events, "walks": walks}
+        return {"name": epic.name, "state": epic.state, "damaged": epic.damaged, "post": epic.post, "revision": epic.revision, "events": epic.events, "walks": walks, "together": found["together"]}
 
     # @spec WORK-RUNNER-029
     def next(self, who, sessions):
@@ -227,6 +257,53 @@ class Desk:
             self.runner.risk.unread(id, plain(problem, 500).strip() or "The reader gave no reason.", asked == "yes", plain(model).strip() or "unknown")
             self.runner.take_up()
         return {}
+
+    # @spec WORK-DESK-023, WORK-PREFLIGHT-020
+    def to_try(self, who, out):
+        """A card whose commands the hands are to try, with a bundle of its branch in `out`."""
+        trial = self.until(self.runner.preflight.offer, WAIT_NEXT)
+        if trial:
+            try:
+                commit, = Lab(self.runner.labs[trial["repo"]].repo).give([trial["branch"]], out)
+            except NotTaken as e:
+                self.untried(who, trial["id"], str(e))
+                trial = None
+            else:
+                with self.changed:
+                    self.runner.preflight.given(trial["id"], commit)
+        return {"trial": trial}
+
+    def tried(self, who, id, ends):
+        with self.change():
+            self.runner.preflight.tried(id, ends)
+        return {}
+
+    def untried(self, who, id, problem):
+        with self.change():
+            self.runner.preflight.untried(id, problem)
+        return {}
+
+    # @spec WORK-PREFLIGHT-001
+    def look_ahead(self):
+        """Read the repos of cards that are drafts, for as long as the desk runs. Only this thread waits for git."""
+        while not self.ending:
+            try:
+                with self.changed:
+                    wanted = None if self.ending else self.runner.preflight.to_read()
+                    if not wanted:
+                        self.changed.wait(5)
+                        continue
+                key, what = wanted
+                try:
+                    found = read(*what)
+                except NotTaken as e:
+                    found = {"design": False, "uses": [], "more": 0, "missing": [], "problem": str(e)}
+                with self.changed:
+                    self.runner.preflight.found[key] = found
+                    self.changed.notify_all()
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                time.sleep(5)
 
     # @spec WORK-DESK-018
     def take_up(self):
@@ -326,17 +403,20 @@ class Desk:
                 if set(doc) != set(keys) or not all(isinstance(doc[k], t) and type(doc[k]) is not bool for k, t in keys.items()):
                     raise Refused(f"{verb} takes {', '.join(keys)}")
                 out = None
-                if verb in ("hand-in", "take"):
+                if verb in ("hand-in", "take", "to-try"):
                     tmp = after.enter_context(tempfile.TemporaryDirectory(prefix=".bundle-", dir=self.state))
                 if verb == "hand-in":
                     if not 0 < doc["bundle"] <= wire.MAX_BUNDLE:
                         raise Refused("a bundle is at most 512 MiB")
                     path = Path(tmp) / "in"
+                    path.touch(0o600)
                     with open(path, "wb") as f:
                         wire.read_bundle(conn, rest, doc["bundle"], f, BUNDLE_LIMIT)
                     doc["bundle"] = path
-                elif verb == "take":
-                    out = doc["out"] = open(Path(tmp) / "out", "w+b")
+                elif verb in ("take", "to-try"):
+                    path = Path(tmp) / "out"
+                    path.touch(0o600)
+                    out = doc["out"] = open(path, "w+b")
                 with out or contextlib.nullcontext():
                     got = getattr(self, verb.replace("-", "_"))(who, **doc)
                     wire.send(conn, {"ok": got}, out)
@@ -440,4 +520,5 @@ def main(config, path=wire.SOCKET, page_path=page.SOCKET):
         signal.signal(number, lambda *_: threading.Thread(target=desk.end).start())
     threading.Thread(target=desk.take_up, daemon=True).start()
     threading.Thread(target=desk.watch, daemon=True).start()
+    threading.Thread(target=desk.look_ahead, daemon=True).start()
     desk.run()

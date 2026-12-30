@@ -3,6 +3,7 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 from . import config, desk, hands, install, interview, page, reader, root, why, wire
 from .record import Refused
@@ -81,37 +82,57 @@ def walk(cfg, args):
 
 def text_in(file):
     try:
-        return sys.stdin.read() if file == "-" else open(file, encoding="utf-8").read()
+        return sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
         raise hands.Trouble(f"{file} cannot be read: {e}") from None
 
 
+# @spec WORK-DESK-024
+def found(preflight):
+    """What the preflight found in the repo at once, as lines after an answer."""
+    lines = [f"{walk}: {'warning' if kind == 'warnings' else 'hint'}: {text}" for walk, shows in preflight["walks"].items() for kind in ("warnings", "hints") for text in shows[kind]]
+    lines += [f"{walk}: to make it auto: {text}" for walk, text in preflight["ways"].items()]
+    if preflight["together"]:
+        lines.append(f"{' and '.join(preflight['together'])} change the same files. Landing together, they are built on each other and reviewed as one.")
+    return "".join(f"\n{line}" for line in ["", "A look at the repo found this. Follow it up before the owner reads the draft:", *lines]) if lines else ""
+
+
 def post(cfg, args):
-    epic = wire.ask("post", post=text_in(args.file))["epic"]
+    got = wire.ask("post", post=text_in(args.file))
+    epic = got["epic"]
     return (f"{epic} is posted. It is a draft: nothing starts until the owner approves it on the page.\n"
-            f"To wait for what they say of it: lid-homelab draft {epic} --wait")
+            f"Its checks are tried now, and its risk is read. To wait for that, and for what the owner says: lid-homelab draft {epic} --wait" + found(got["preflight"]))
 
 
 # @spec WORK-DESK-021
 def revise(cfg, args):
-    return f"This is revision {wire.ask('revise', post=text_in(args.file), of=args.of)['revision']}. The owner sees what it changes."
+    got = wire.ask("revise", post=text_in(args.file), of=args.of)
+    return f"This is revision {got['revision']}. The owner sees what it changes." + found(got["preflight"])
 
 
-# @spec WORK-DESK-020
+# @spec WORK-DESK-020, WORK-DESK-025
 def draft(cfg, args):
     epic = wire.ask("show", epic=args.epic)["epics"][0]
-
-    def since(epic):
-        """The number of the event after which the owner's words are new: the one that is named, or when an agent last posted or revised the epic."""
-        return args.after or max((n for n, e in enumerate(epic["events"], 1) if e["by"] == "agent" and e["kind"] in ("posted", "revised")), default=1)
-    while args.wait and not any(e["by"] == "owner" for e in epic["events"][since(epic):]):
+    # What is new since the event that is named, or since an agent last posted or revised the epic.
+    after = args.after or max((n for n, e in enumerate(epic["events"], 1) if e["by"] == "agent" and e["kind"] in ("posted", "revised")), default=1)
+    while args.wait:
         try:
-            epic = wire.ask("follow", epic=args.epic, after=since(epic))["epic"] or wire.ask("show", epic=args.epic)["epics"][0]
+            if got := wire.ask("follow", epic=args.epic, after=after)["epic"]:
+                epic = got
+                break
         except wire.Broken:
             time.sleep(hands.AGAIN)
-    said = [{key: value for key, value in e.items() if key in ("at", "kind", "walk", "text", "revision", "mode", "answer", "reason")} for e in epic["events"][since(epic):] if e["by"] == "owner"]
-    return json.dumps({"revision": epic["revision"], "event": len(epic["events"]), "state": epic["state"], "walks": {w["name"]: w["state"] for w in epic["walks"]}, "the_owner": said, "post": epic["post"]},
-                      indent=1, ensure_ascii=False)
+    said = [{key: value for key, value in e.items() if key in ("at", "kind", "walk", "text", "revision", "mode", "answer", "reason")} for e in epic["events"][after:] if e["by"] == "owner"]
+    return json.dumps({"revision": epic["revision"], "event": len(epic["events"]), "state": epic["state"], "walks": {w["name"]: w["state"] for w in epic["walks"]},
+                       "the_owner": said, "found": {w["name"]: finding(w) for w in epic["walks"] if "preflight" in w}, "post": epic["post"]}, indent=1, ensure_ascii=False)
+
+
+def finding(walk):
+    """What was found out about a card that is a draft."""
+    risk, shows = walk["risk"], walk["preflight"]
+    return {"verdict": risk and {"verdict": risk["verdict"], "reasons": risk["reasons"]}, "to_make_it_auto": walk["way"] and (walk["way"]["text"] or "is being looked for"),
+            "warnings": shows["warnings"], "hints": shows["hints"],
+            "checks": "tried" if shows["tried"] else "none" if shows["trying"] is None else f"could not be tried: {shows['trying']}" if shows["trying"] else "are being tried"}
 
 
 def main(argv=None):
@@ -136,7 +157,7 @@ def main(argv=None):
     asks.set_defaults(run=work_command(post))
     drafts = commands.add_parser("draft", help="print an epic's post as it is now, and what the owner has said of it")
     drafts.add_argument("epic")
-    drafts.add_argument("--wait", action="store_true", help="wait until the owner has done something with it since an agent last revised it")
+    drafts.add_argument("--wait", action="store_true", help="wait until the owner has done something with it since an agent last revised it, or its checks and its risk show something to follow up")
     drafts.add_argument("--after", type=int, metavar="EVENT", help="count what the owner has done since this event, as draft printed it, and not since the last revision")
     drafts.set_defaults(run=work_command(draft))
     again = commands.add_parser("revise", help="give an epic a new version of its post")

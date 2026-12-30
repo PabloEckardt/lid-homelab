@@ -51,7 +51,7 @@ What the owner agrees to with a walk:
 | `lands` | How its epic lands: `each` or `together` |
 | `mode` | `auto` or `manual` |
 | `verdict` | The verdict on the card that the owner was shown: `auto`, `manual` or `none` (Risk) |
-| `preflight` | What the owner was shown of a trial of the card before the walk; `none` is the only value |
+| `preflight` | What the preflight had shown: `warned`, `clear` or `none` (Preflight) |
 | `review` | The kind of review: `light`, `standard`, `precise` or `security` (Review) |
 | `tool` | The agent tool; `claude-code` is the only one |
 | `models` | A model for each role: `driver`, `reviewer`, `worker`, `final`, by the name the tool takes |

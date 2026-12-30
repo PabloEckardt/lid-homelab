@@ -21,6 +21,10 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 - [x] **RISK-032**: For a walk in another repo than the lab's, the text of a reading shall hold the lab repo's `AGENTS.md` as it is checked out as the owner's rules, and that repo's `AGENTS.md` on the walk's branch as a part of its own that is said to ask for more care and never for less; if either repo is not there, then the desk shall show no verdict on that walk.
 - [x] **RISK-033**: If the rules for one card cannot be read, then that card shall have no verdict, and the desk shall judge the other cards all the same.
 - [x] **RISK-034**: Where an epic lands together, the text of a reading of its cards shall say so, and when the way in which an epic lands changes, the desk shall judge its cards anew.
+- [x] **RISK-035**: Where the rules made a card `manual`, the page and the command `draft` shall name the paths of its scope that a rule found, and say that the others would be judged by themselves without these, or, where there are no others, that the walk stays with the owner.
+- [x] **RISK-036**: While the verdict on a card that can be approved is `manual` by the model's reason, the desk shall have the model asked once, with the text of the card's reading, the reason and instructions of their own, for a way that the design's table names, and shall add an `advised` event with the answer.
+- [x] **RISK-037**: If the model gave no usable answer for a way in three times, then the desk shall not ask for that way again until it is started anew, and nothing shall wait for it.
+- [x] **RISK-038**: An `advised` event shall change no verdict, and the page shall show a way only with the verdict that it was given for.
 - [x] **RISK-010**: The rules shall find each reason of the design's table in a line that does what the table names for it, and shall give the reason, what was found and where.
 - [x] **RISK-011**: The rules shall find nothing in the scripts, unit file and container file of a plain service that listens on the loopback address.
 - [x] **RISK-012**: The rules shall judge added and removed lines of work, except in documents and tests, and not the lines around them.
@@ -41,7 +45,7 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 - [x] **RISK-024**: When the model could not be asked for a reading, or Claude Code failed at no cost and for no reason that lies in the text, the desk shall offer it again after 10 seconds, then 40, then 160, then every 300, and shall show the last reason with each walk it is about.
 - [x] **RISK-025**: If work has waited 10 minutes for a reading, then the desk shall hold it with the reason; a branch that moves meanwhile shall not start the time anew.
 - [x] **RISK-026**: If an answer comes for a reading that the desk no longer wants, then the desk shall take nothing from it.
-- [x] **RISK-027**: The desk shall offer readings of work before those of changes, and these before those of cards.
+- [x] **RISK-027**: The desk shall offer readings of work before those of changes, these before those of cards, and these before questions for a way to `auto`.
 - [x] **RISK-028**: When the desk is started again, it shall offer the readings that the record shows to be missing.
 
 - [x] **RISK-029**: The page shall show, and an approval shall name, only the verdict that a card has under the owner's present rules, and none while it is still to be read; the same holds for what the page shows of a change. A session shall be told the verdict that the owner was shown. While the lab repo is not there, nothing shall be read and no verdict shown.

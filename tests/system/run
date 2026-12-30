@@ -25,9 +25,10 @@ exec /sbin/init"""
 
 
 def booted(image):
-    """The output and status of the Services story. With SYS_ADMIN added, this systemd would try mounts it cannot do, and have no journal."""
+    """The output and status of the Services story. With SYS_ADMIN added, this systemd would try mounts it cannot do, and have no journal. All of /proc is
+    there, and SELinux on the host lets it mount, or no account could make the closed room in which checks are tried."""
     more = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
-    name = subprocess.run(["podman", "run", "-d", "--rm", "--systemd=always", "-v", f"{ROOT}:/src:ro,z", image, "sh", "-c", BOOT],
+    name = subprocess.run(["podman", "run", "-d", "--rm", "--systemd=always", "--security-opt", "unmask=ALL", "--security-opt", "label=type:container_engine_t", "-v", f"{ROOT}:/src:ro,z", image, "sh", "-c", BOOT],
                           stdout=subprocess.PIPE, text=True, check=True, timeout=300).stdout.strip()
     try:
         wait = "for i in $(seq 240); do [ -d /run/systemd/system ] && systemctl is-system-running --wait; [ -d /run/systemd/system ] && exit; sleep 1; done"

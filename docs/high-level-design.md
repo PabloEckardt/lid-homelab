@@ -20,6 +20,8 @@ A *walk* is one change taken through LID, from design to code, by one agent sess
 
 **A draft is talked over until it is signed.** An epic is posted as a draft. The owner sees it as a picture: its walks, what each waits on, how risky each is, how it will be reviewed and what is still open. They answer questions, change it or send it back in place, and it becomes binding only by their signature. What was signed never changes by itself.
 
+**A card is tried while it is a draft.** Most walks that fail could have been told beforehand. So the package looks for files that a card forgets, for other work on the same files and for a walk that is too large, and runs the card's own checks on the code as it is today, in a room where they can touch nothing. What it finds goes to the agent that wrote the card, and what stands in the walk's way to the owner as well. It refuses nothing.
+
 **A walk that needs more than its card allows asks for it.** It proposes an *addendum*: exactly what would differ, and why. The owner signs that difference, and the walk goes on with its work kept. One is signed for each card. A walk that fails again gets a new card, and the rest of its epic is left alone.
 
 **Walks can land together.** Work normally reaches the owner's branch walk by walk. Where walks build on the same files, their epic can be made to *land together*: the walks share one tree, one after another, and what they made is reviewed, tried and added as a whole.
@@ -27,6 +29,8 @@ A *walk* is one change taken through LID, from design to code, by one agent sess
 ### Risk decides who drives
 
 Every walk gets a *verdict*: `auto`, where an agent carries it through, or `manual`, where the package recommends that the owner drives it and inspects each step. A verdict comes with its reason in a sentence. It is a recommendation: the owner may override it either way, and the override is signed and recorded with the verdict it replaced.
+
+A `manual` verdict on a card also says what would make it `auto`: a question that the owner can answer on the draft, a risky part that can be a small walk of its own, or something that is missing, such as an undo. What the fixed rules find stays with the owner, and then the most that can be done is to split it off.
 
 A verdict is reached three times, each on firmer evidence: on the walk's card when it is posted, on the actual diff before it merges, and on the exact commands before they are applied. A walk whose risk rises on the way stops and waits for the owner.
 

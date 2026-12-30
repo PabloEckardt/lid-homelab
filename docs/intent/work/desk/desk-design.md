@@ -42,6 +42,8 @@ The account at the other end is read from the socket (`SO_PEERCRED`), never from
 | `amend` | yes | no | Proposes an addendum to a walk's card (Record) |
 | `hand-in` | yes | no | Hands in a walk's finished work |
 | `wait` | yes | no | Waits for the answer to a question, or for what became of the work |
+| `to-try` | yes | no | Waits for a card whose checks are to be tried, and gives it with a bundle of its branch (Preflight) |
+| `tried`, `untried` | yes | no | Says how the checks ended, or why they could not be tried |
 | `note` | no | yes | Adds a note |
 
 The reader's account may ask for a reading (`to-read`, which waits as `next` does), and say what came of it (`read`, `unread`): Risk. It may ask for nothing else, and no other account may ask for these.
@@ -54,11 +56,11 @@ What is only the owner's, approving above all, goes through the page and not thi
 
 ## Waiting
 
-`next`, `wait` and `follow` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do), and then asked again. A waiting request can be cut off and simply asked again: what it may change, a walk that is failed because its approval does not hold or a check that is taken up, would come about the same way without it.
+`next`, `to-try`, `wait` and `follow` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do, and for `to-try`), and then asked again. A waiting request can be cut off and simply asked again: what it may change, a walk that is failed because its approval does not hold or a check that is taken up, would come about the same way without it.
 
 ## The terminal
 
-`lid-homelab post <file>` posts an epic. `lid-homelab draft <epic>` prints the epic's post with its revision, the state of each walk, and what the owner has said since an agent last revised it. With `--wait` it first waits until the owner has done something with the epic since an agent last posted or revised it, which may be so already. It also prints the number of the epic's last event, and `--after <event>` counts from that instead: an answer needs no revision, and an agent that waits again would otherwise be told of the same answer at once. `lid-homelab revise <file> --of <revision>` revises. So an agent that has posted an epic can wait for the owner's word on it and act on that word, for as long as its session lasts, and another agent can take it up later.
+`lid-homelab post <file>` posts an epic, and prints what the preflight finds in the repo at once, for which it waits 30 seconds at most. `lid-homelab revise` does the same. `lid-homelab draft <epic>` prints the epic's post with its revision, the state of each walk, the verdict on it with what would make it `auto`, what the preflight found, and what the owner has said since an agent last revised it. With `--wait` it first waits until the owner has done something with the epic since an agent last posted or revised it, which may be so already, or until everything about the draft has been read and tried and something of it is for the agent: a check that ended otherwise than its card says, or a way to make a walk `auto`. It also prints the number of the epic's last event, and `--after <event>` counts from that instead: an answer needs no revision, and an agent that waits again would otherwise be told of the same answer at once. `lid-homelab revise <file> --of <revision>` revises. So an agent that has posted an epic can wait for the owner's word on it and act on that word, for as long as its session lasts, and another agent can take it up later.
 
 ## Starting and stopping
 

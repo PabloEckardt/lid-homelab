@@ -75,6 +75,7 @@ class Lab:
         page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
         self.desk.applier.socket = str(TOP / "root.sock")
         threading.Thread(target=self.desk.watch, daemon=True).start()
+        threading.Thread(target=self.desk.look_ahead, daemon=True).start()
 
     def end(self):
         self.desk.end()
@@ -90,7 +91,11 @@ class Lab:
     def approve(self, epic, walk, password):
         found = self.desk.record.epic(epic)
         got = self.desk.approval.verdict_on(epic, found.walks[walk])
-        self.desk.approve(epic, {walk: {**AGREED, "card": found.walks[walk].sha256, "asked": found.asked, "lands": found.lands, "verdict": got["verdict"] if got else "none"}}, found.revision, password)
+        self.desk.approve(epic, {walk: {**AGREED, "card": found.walks[walk].sha256, "asked": found.asked, "lands": found.lands, "verdict": got["verdict"] if got else "none",
+                                         "preflight": self.desk.runner.preflight.shows(found, found.walks[walk])["value"]}}, found.revision, password)
+
+    def state(self, epic):
+        return {"sent_back": self.desk.record.epic(epic).sent_back}
 
     def approved(self, epic, walk):
         said = self.desk.record.epic(epic).walks[walk].agreed
@@ -141,6 +146,21 @@ class Lab:
             got = judge.offer()
             judge.read(got["id"], [{"walk": w, "risk": risks[w], "reason": reason} for w in got["walks"]], "a-model")
             self.desk.runner.take_up()
+
+    def advise(self, way, text):
+        """What the reader does with the question what would let the agent do a walk alone."""
+        judge = self.desk.runner.risk
+        with self.desk.change():
+            reading = next(r for r in judge.wanted.values() if r.about == "way")
+            judge.read(reading.id, [{"walk": w, "way": way, "text": text} for w in reading.names], "a-model")
+
+    def tried(self, *ends):
+        """What the hands do: the next card's commands end so."""
+        ahead = self.desk.runner.preflight
+        with self.desk.change():
+            number = ahead.offer()["id"]
+            ahead.given(number, git(LAB, "rev-parse", "main"))
+            ahead.tried(number, [{"ended": ended, "said": said} for ended, said in ends])
 
     def unread(self, problem):
         with self.desk.change():

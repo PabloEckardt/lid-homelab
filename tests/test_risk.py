@@ -74,7 +74,7 @@ class Cards(Base):
         self.assertEqual([event[k] for k in ("by", "about", "verdict", "reasons", "model")], ["desk", "card", "auto", ["Because."], "m"])
         self.assertEqual(self.events("two")[0]["verdict"], "manual")
         self.assertEqual({self.state_of(w) for w in ("one", "two", "three")}, {"posted"})
-        self.assertIsNone(self.judge.offer())
+        self.assertEqual([(r.about, list(r.names)) for r in self.judge.wanted.values()], [("way", ["two"])])
 
     # @spec RISK-008
     def test_the_same_content_is_judged_once(self):
@@ -158,7 +158,7 @@ class Cards(Base):
         self.commit(self.repo, {"AGENTS.md": "B.\n"})
         self.answer("low")
         self.commit(self.repo, {"AGENTS.md": "A.\n"})
-        self.assertIsNone(self.judge.offer())
+        self.assertEqual(self.judge.offer()["about"], "way")
         self.assertEqual(self.verdict_on("photos", "one"), "manual")
         self.approve("photos", one="auto")
         self.assertEqual(self.last()["verdict"], "manual")
@@ -471,6 +471,93 @@ class Landing(test_runner.Together):
 
 for name in [name for name in dir(test_runner.Together) if name.startswith("test_")]:
     setattr(Landing, name, None)  # those run in their own module
+
+
+class Ways(Base):
+    """What would make a card that is manual go by itself."""
+
+    def way(self, walk="one"):
+        self.judge.sweep()
+        epic = self.record.epic("photos")
+        return self.judge.way("photos", epic.walks[walk])
+
+    def advise(self, way="split", text="Take the timer out.", **more):
+        got = self.judge.offer()
+        self.judge.read(got["id"], [{"walk": w, "way": way, "text": text, **more} for w in got["walks"]], "m")
+        return got
+
+    # @spec RISK-035
+    def test_what_a_rule_found(self):
+        self.post(card(scope=["services/films/**", "services/backup/**", "README.md"]), card("two", scope=["services/backup/**", "docs/films.md"]), card("three"))
+        self.assertEqual(self.way(), {"way": "split", "text": "What needs you is services/backup/**. With that in a small walk of its own, the risk of the rest would be judged by itself: services/films/**."})
+        self.assertEqual(self.way("two"), {"way": "none", "text": "What this walk changes is always for you to guide."})
+        self.assertIsNone(self.way("three"))
+        self.answer("low")
+        self.assertIsNone(self.way("three"))
+        self.assertEqual(self.judge.wanted, {})  # a rule's finding is explained without the model
+
+    # @spec RISK-036, RISK-038
+    def test_what_the_model_found(self):
+        self.commit(self.repo, {"AGENTS.md": "Never touch the piano.\n"})
+        self.post(card(change="Play the piano."), card("two"))
+        self.answer(one="high", reason="It plays the piano.")
+        verdict = self.verdict_on("photos", "one")
+        self.assertEqual(self.way(), {"way": None, "text": ""})
+        self.assertTrue(self.judge.is_reading("photos"))
+        self.assertIsNone(self.judge.problem("photos", "one"))  # its risk is known, and it can be approved meanwhile
+        got = self.advise()
+        self.assertEqual((got["about"], got["walks"]), ("way", ["one"]))
+        for says in ("Never touch the piano.", "Play the piano.", "why the card of one is not automatic]\nIt plays the piano.", "the epic's other cards]"):
+            self.assertIn(says, got["text"])
+        event = self.record.epic("photos").walks["one"].events[-1]
+        self.assertEqual({k: event[k] for k in ("kind", "by", "way", "text", "model")}, {"kind": "advised", "by": "desk", "way": "split", "text": "Take the timer out.", "model": "m"})
+        self.assertEqual(self.way(), {"way": "split", "text": "Take the timer out."})
+        self.assertEqual((self.verdict_on("photos", "one"), verdict), ("manual", "manual"))
+        self.assertFalse(self.judge.is_reading("photos"))
+        self.assertIsNone(self.judge.offer())  # once
+        self.restart()
+        self.judge.sweep()
+        self.assertIsNone(self.judge.offer())
+        # Another card has another verdict, and the way was not found for that
+        self.record.revise(json.dumps(post("photos", walks=[card(change="Tune the piano."), card("two")])).encode(), "agent", 1)
+        self.judge.sweep()
+        self.assertIsNone(self.way())
+        self.answer(one="high")
+        self.assertEqual(self.way(), {"way": None, "text": ""})
+
+    # @spec RISK-036
+    def test_only_for_what_can_be_approved(self):
+        self.post()
+        self.answer("high")
+        self.approve("photos", one="manual")
+        self.judge.sweep()
+        self.assertEqual((self.way(), self.judge.wanted), (None, {}))
+
+    # @spec RISK-037
+    def test_no_way_is_found(self):
+        self.post()
+        self.answer("high")
+        for bad in range(3):
+            self.judge.sweep()
+            got = self.judge.offer()
+            with self.assertRaisesRegex(Refused, "cannot be used"):
+                self.judge.read(got["id"], [{"walk": "one", "way": "hide it", "text": "x"}], "m")
+            self.now += LATE
+        self.judge.sweep()
+        self.assertEqual((self.judge.wanted, self.way(), self.verdict_on("photos", "one"), len(self.events())), ({}, None, "manual", 1))
+        self.restart()
+        self.judge.clock = lambda: self.now
+        self.judge.sweep()
+        self.assertEqual(self.judge.offer()["about"], "way")
+
+    # @spec RISK-036
+    def test_an_answer_of_the_wrong_form(self):
+        good = {"walk": "one", "way": "add", "text": "Copy it first."}
+        for bad in (None, [], [good, good], [{**good, "walk": "two"}], [{**good, "walk": 1}], [{**good, "way": "auto"}], [{**good, "text": ""}], [{**good, "text": 1}], [{**good, "text": "a" * 5000}],
+                    [{**good, "more": 1}], [{"walk": "one", "risk": "low", "reason": "x"}]):
+            with self.subTest(bad):
+                self.assertTrue(risk.way_problem(bad, {"one": "x"}))
+        self.assertIsNone(risk.way_problem([good], {"one": "x"}))
 
 
 class Work(Base):

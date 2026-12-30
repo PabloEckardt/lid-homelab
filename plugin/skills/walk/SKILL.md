@@ -27,7 +27,7 @@ Work handed in is read for risk, and held for the owner when it has any. When a 
 
 The owner approved this walk to run by itself. That is LID's authorization to consolidate its stops, for this change alone:
 
-1. **Design and specs first.** Then have them reviewed, before you write a test. When the card's `risk` has the verdict `auto`, leave this review out.
+1. **Design and specs first.** New specs take the `numbers` that the card gives for their prefix. Then have them reviewed, before you write a test. When the card's `risk` has the verdict `auto`, leave this review out.
 2. **Tests that fail, then code.**
 3. **Run the card's `checks`**, what `validate` says, its `try` where it has one, and the repo's own checks.
 4. **Have the whole change reviewed**, then hand it in.
@@ -40,7 +40,7 @@ The owner drives. Say in a few lines how you would go about it, and wait. Stop w
 
 ## Ask, or decide
 
-Ask when the answer is the owner's to give:
+Ask the owner when:
 
 - the card can be read in two ways that lead to different work;
 - it goes against a design document;
@@ -65,4 +65,4 @@ It can change `change`, `validate`, `checks`, `try` and `scope`, each given whol
 
 ## The last commit
 
-Its message is what the owner reads about this walk, now and in a year: what changed and why, what you ran and what it said, which findings you left, and what was not checked.
+Its message is what the owner reads about this walk: what changed and why, what you ran and what it said, the findings you left, what was not checked.

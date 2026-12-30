@@ -112,7 +112,7 @@ def walk_view(desk, epic, walk, kept):
     risk, quiet = desk.runner.risk, walk.state == "running" and (epic.name, walk.name) in desk.runner.quiet
     got = {"name": walk.name, "state": walk.state, "card": walk.card, "sha256": walk.sha256, "events": walk.events, "commit": handed_in(walk), "machine": walk.machine, "kept": kept, "quiet": quiet,
            "posted": None if walk.posted == walk.card else walk.posted, "gathered": walk.gathered is not None, "lands": walk.lands,
-           "risk": {"card": risk.now(epic.name, walk, "card"), "change": risk.now(epic.name, walk, "change"), "waits": risk.problem(epic.name, walk.name)}}
+           "risk": {"card": risk.now(epic.name, walk, "card"), "change": risk.now(epic.name, walk, "change"), "waits": risk.problem(epic.name, walk.name), "way": risk.way(epic.name, walk)}}
     # @spec WORK-PAGE-067
     got |= {"fresh": walk.seen is None, "seen": None if walk.seen in (None, walk.card) else walk.seen, "agreed": walk.agreed, "proposal": walk.proposal,
             "amendable": walk.state == "failed" and walk.began and not walk.amended and walk.proposed < MAX_PROPOSED}
@@ -120,6 +120,7 @@ def walk_view(desk, epic, walk, kept):
         got["before"] = walk.before
     if walk.state in (*APPROVABLE, "amending") and not epic.over:  # @spec WORK-PAGE-063
         card = walk.in_question[0]
+        got["preflight"] = desk.runner.preflight.shows(epic, walk) if walk.state in APPROVABLE else None
         got["review"] = dict(zip(("kind", "path"), propose(card, desk.repos.get(card["repo"], NO_LISTS), desk.own)))
     return got
 
@@ -135,7 +136,7 @@ def view(desk, name):
         if epic.post:
             now = epic.terms()
             got |= {"request": epic.post["request"], "done": epic.post["done"], "lands": epic.lands, "asked": epic.asked, "revision": epic.revision, "sent_back": epic.sent_back, "back": sorted(epic.back),
-                    "settled": any(w.signed for w in epic.all.values()), "seen": None if epic.seen == now else epic.seen}
+                    "settled": any(w.signed for w in epic.all.values()), "together": runner.preflight.together(epic), "seen": None if epic.seen == now else epic.seen}
         epics.append(got)
     return {"owner": name, "start": desk.start, "password_set": desk.approval.has_key(), "epics": epics, "models": desk.models, "repos": list(desk.repos)}
 

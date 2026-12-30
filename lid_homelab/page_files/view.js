@@ -42,7 +42,7 @@ const DID = {
   held: "kept the work for your review", merged: "added the work to its repo", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
   applying: "applied the change to the machine", "not-applied": "could not begin to apply the change", applied: "ran the scripts, and the result passed its test", "rolled-back": "ran the scripts, which failed, and undid them",
   undoing: "asked to undo the change", "not-undone": "could not begin to undo the change", undone: "undid the change", broken: "ran the scripts, which failed, and could not undo all of it", "set-aside": "set the change aside",
-  trashed: "moved the epic to the trash", restored: "took the epic out of the trash",
+  trashed: "moved the epic to the trash", restored: "took the epic out of the trash", tried: "tried what the plan has to pass",
 };
 
 const MACHINE_FILL = { "to-apply": "to-apply", applying: "running", applied: "applied", "rolled-back": "failed", undoing: "running", undone: "stopped", broken: "failed", "set-aside": "stopped" };
@@ -147,7 +147,7 @@ export function risk(walk, about) {
 }
 
 /** Whether an event is beside a walk's course, and changes nothing about it. */
-export const isBeside = event => ["noted", "judged"].includes(event.kind);
+export const isBeside = event => ["noted", "judged", "advised", "tried"].includes(event.kind);
 
 // ---- What a card says ----
 
@@ -182,12 +182,48 @@ export function differs(was, now) {
 
 export const openQuestions = walk => (walk.card.questions || []).filter(q => q.answer === null);
 
+// ---- What was found out beforehand ----
+
+const ENDS = { passes: ["passed, as the plan says", "failed, and the plan says that it passes today"], fails: ["passed, and the plan says that it fails today", "failed, as the plan says", "failed, since a command or a file in it was not found"] };
+const NOT_FOUND = 127;  // a shell's word for a command that is not there
+const ended = (end, [passed, failed, absent = failed]) => end.ended === null ? "did not end in time" : end.ended === NOT_FOUND ? absent : end.ended ? failed : passed;
+
+/** What was found out about a walk that can be approved, or null: {warnings, hints, at, state, checks: [{run, words, off, said}]}. at: when its commands were
+ *  tried; state: what to say where they were not; off: whether one ended otherwise than the plan says, which says nothing of the try. */
+// @spec WORK-PAGE-078
+export function ahead(walk) {
+  if (!walk.preflight) return null;
+  const { warnings, hints, tried, trying } = walk.preflight, { checks, try: attempt } = whole(walk.card);
+  const state = trying === null ? "" : trying ? `What it has to pass could not be tried: ${trying}` : "What it has to pass is being tried.";
+  const all = tried ? [...checks.map((c, i) => [c.run, tried.checks[i], ENDS[c.now], c.now === "passes"]), ...(attempt ? [[attempt.run, tried.try, ["ran", "failed, which it may until the work is done"], null]] : [])] : [];
+  return { warnings, hints, at: tried?.at ?? null, state, checks: all.map(([run, end, words, passes]) => ({ run, words: ended(end, words), off: passes !== null && (end.ended === null || (end.ended === 0) !== passes), said: end.said })) };
+}
+
+/** What would let the agent do a walk alone, as [words, whether the agent could follow it up], or null. */
+// @spec WORK-PAGE-079
+export function way(walk) {
+  const got = walk.risk.way;
+  if (!got) return null;
+  if (got.way === null) return ["What would let the agent do it alone is being looked for.", false];
+  return got.way === "none" ? [`It stays with you: ${got.text}`, false] : [got.text, true];
+}
+
+/** What stands in the form that sends a draft back once this was added to it: behind what is there, and only once. */
+// @spec WORK-PAGE-080
+export function added(there, walk, words) {
+  const line = `${walk.name}: ${words}`;
+  return there.includes(line) ? there : [there.trimEnd(), line].filter(Boolean).join("\n\n");
+}
+
+/** What the owner is warned of now, as one text to compare. */
+export const warned = walks => JSON.stringify(walks.map(w => w.preflight?.warnings ?? []));
+
 /** What a box of a draft says of what the owner is about to decide on, line by line. */
 export function brief(walk) {
-  const got = walk.risk.card, { repo, machine } = walk.card, open = openQuestions(walk).length;
+  const got = walk.risk.card, { repo, machine } = walk.card, open = openQuestions(walk).length, warnings = walk.preflight?.warnings.length;
   return [
     got ? got.verdict === "auto" ? "The agent works alone: low risk" : `You guide it: ${(got.reasons[0] || "").split("\n")[0]}` : risk(walk, "card")[0],
-    `${walk.review.kind} review${open ? ` \u00b7 ${count(open, "open question")}` : ""}`,
+    [`${walk.review.kind} review`, open && count(open, "open question"), warnings && count(warnings, "warning")].filter(Boolean).join(" \u00b7 "),
     [repo && repo !== "lab" ? `repo ${repo}` : "", machine && machine !== "main" ? `machine ${machine}` : ""].filter(Boolean).join(" \u00b7 "),
   ].filter(Boolean);
 }
@@ -250,7 +286,7 @@ export function stricter(walk) {
 
 /** What is signed for a walk. */
 export function choice(epic, walk, { mode, review, models }) {
-  return { card: (walk.proposal ?? walk).sha256, asked: epic.asked, lands: epic.lands, mode, verdict: verdict(walk), preflight: "none", review, tool: "claude-code", models, way: "merge", ...(walk.proposal ? { from: walk.sha256 } : {}) };
+  return { card: (walk.proposal ?? walk).sha256, asked: epic.asked, lands: epic.lands, mode, verdict: verdict(walk), preflight: walk.preflight?.value ?? "none", review, tool: "claude-code", models, way: "merge", ...(walk.proposal ? { from: walk.sha256 } : {}) };
 }
 
 /** Which card has been read: another card under the same name is another card. */
@@ -314,6 +350,8 @@ export function told(event, owner) {
   const who = { owner, agent: "The agent", desk: "lid-homelab" }[event.by];
   const said = event.question ?? event.answer ?? event.reason ?? event.why ?? event.text ?? (event.reasons ? event.reasons.join("\n") : "");
   if (event.kind === "judged") return [`Risk check read the ${{ card: "plan", work: "work", change: "scripts" }[event.about]}: ${event.verdict === "auto" ? "low risk" : "look closely"}`, said];
+  if (event.kind === "advised") return ["lid-homelab looked for what would let the agent do it alone", said];
+  if (event.kind === "tried") return [`${who} ${DID.tried}`, [...event.checks, event.try].filter(e => e?.ended).map(e => e.said).filter(Boolean).join("\n")];
   if (event.kind === "revised") return [`${who} changed the draft, which is now version ${event.revision}`, said];
   if (["approved", "amended"].includes(event.kind)) return [`${who} ${event.kind === "approved" ? "approved" : "signed the change to its plan"}: ${event.mode === "auto" ? "agent works alone" : "you guide it"}${event.review ? `, ${event.review} review` : ""}${event.verdict === event.mode ? "" : event.verdict === "none" ? ", before the risk check was done" : ", against the advice of the risk check"}`, said];
   return [`${who} ${DID[event.kind] ?? event.kind}`, said];

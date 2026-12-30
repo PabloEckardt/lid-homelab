@@ -26,6 +26,8 @@ Used when an owner asks for an epic to be posted. What it settles:
 - **The scope names every file the change must touch**, its design documents included, and nothing for good measure. Work outside it is returned, so the agent reads the repo before it writes the card.
 - **What is not settled is a question on the card**, with the answers to pick from and what follows from each, and not decided by the agent. The owner answers on the draft.
 - **A check that fails today** is named for each thing that only the change can bring about. A check that passes before the walk has begun does not show that it was done.
+- **What the preflight finds is the agent's to follow up,** before the owner reads the draft: it reads each file that a hint names and widens the scope where the walk has to change it, puts right a check that ended otherwise than its card says, and takes the way to `auto` that needs no word of the owner's, such as splitting off a risky part. It does so in one revision.
+- **A check needs nothing from outside the repo.** It is tried without a network and away from the machine's services.
 - **A lab repo without a commit is not a lab yet.** The owner has to go through the interview first, in a terminal and as themselves. An agent that is not told so sends them to run it inside the session, where it cannot work.
 
 ## `walk`
