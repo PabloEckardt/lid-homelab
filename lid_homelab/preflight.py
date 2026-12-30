@@ -13,6 +13,7 @@ import secrets
 import shlex
 import time
 
+from .config import OWN_WAY
 from .merge import Lab, NotTaken, in_scope, overlaps, plain
 from .record import APPROVABLE, MAIN, MOST_SAID, Refused
 from .rules import DOCUMENTS, TESTS
@@ -133,8 +134,8 @@ def names_of(program, often):
 
 
 # @spec WORK-PREFLIGHT-001, WORK-PREFLIGHT-002, WORK-PREFLIGHT-003, WORK-PREFLIGHT-007, WORK-PREFLIGHT-008, WORK-PREFLIGHT-010
-def read(lab, commit, card, others):
-    """What a repo tells of a card at this commit. others: the scopes of the walks that come before it."""
+def read(lab, commit, card, others, skill=None):
+    """What a repo tells of a card at this commit. others: the scopes of the walks that come before it; skill: the repo's own for walks, or None."""
     entries = [entry.split("\t", 1) for entry in lab.git("ls-tree", "-r", "-z", commit)[1].decode(errors="surrogateescape").split("\0") if entry]
     modes = {path: head.split(" ")[0] for head, path in entries}
     inside = {path for path in modes if in_scope(path, card["scope"])}
@@ -142,6 +143,8 @@ def read(lab, commit, card, others):
     there = [path for scope in (card["scope"], *others) for path in scope]
     found = {"design": DESIGN in modes and DESIGN not in inside, "uses": [], "more": 0,
              "missing": sorted({(command, path) for command in commands_of(card) for path in files_run(command) if path not in modes and path not in folders and not in_scope(path, there)})}
+    if skill and modes.get(f".claude/skills/{skill}/SKILL.md", "")[:3] != "100":
+        found["skill"] = f".claude/skills/{skill}/SKILL.md"
     often = collections.Counter(map(posixpath.basename, modes))
     called = collections.defaultdict(set)
     for path in sorted(path for path in inside if is_program(path, modes[path]) and not TESTS.search(path))[:PROGRAMS]:
@@ -182,10 +185,10 @@ def numbers(lab, commit, card, taken):
 
 
 class Preflight:
-    def __init__(self, record, labs, tips, clock=time.monotonic, away=lambda machine: None):
+    def __init__(self, record, labs, tips, clock=time.monotonic, away=lambda machine: None, way_of=lambda card: dict.fromkeys(OWN_WAY)):
         """tips: what tells ({repo: {branch: commit}, or None where the repo is not to be used}, {repo: why}). away: why a machine tries
-        nothing now, or None."""
-        self.record, self.labs, self.tips, self.clock, self.away = record, labs, tips, clock, away
+        nothing now, or None. way_of: what the config says of the own way of a card's repo."""
+        self.record, self.labs, self.tips, self.clock, self.away, self.way_of = record, labs, tips, clock, away, way_of
         self.found = {}     # {what was read: what it told}
         self.read_at = {}   # {what was read: when}
         self.last = {}      # {(epic, walk): (the card's SHA-256, the commit, when it was tried)}
@@ -222,7 +225,7 @@ class Preflight:
 
     def key(self, epic, walk, commit):
         card = walk.card
-        return card["repo"], commit, digest(card["merge_into"], card["scope"], commands_of(card), sorted(w.card["scope"] for w in self.before(epic, walk)))
+        return card["repo"], commit, digest(card["merge_into"], card["scope"], commands_of(card), sorted(w.card["scope"] for w in self.before(epic, walk)), self.way_of(card)["skill"])
 
     # @spec WORK-PREFLIGHT-001
     def to_read(self):
@@ -236,7 +239,7 @@ class Preflight:
                 unfit = "start" in self.found.get(key, ()) and self.clock() - self.read_at.get(key, 0) > RETRY  # which its owner may have put right
                 if (key not in self.found or unfit) and not first:
                     self.read_at[key] = self.clock()
-                    first = key, (Lab(self.labs[walk.card["repo"]].repo), commit, walk.card, [w.card["scope"] for w in self.before(epic, walk)])
+                    first = key, (Lab(self.labs[walk.card["repo"]].repo), commit, walk.card, [w.card["scope"] for w in self.before(epic, walk)], self.way_of(walk.card)["skill"])
         self.found, self.read_at = ({key: value for key, value in kept.items() if key in wanted} for kept in (self.found, self.read_at))
         return first
 
@@ -255,6 +258,8 @@ class Preflight:
         found = self.found.get(self.key(epic, walk, commit)) if commit else None
         if why := why or found and found.get("start"):
             warnings.append(f"This walk could not start: {why}.")
+        if found and "skill" in found:  # @spec WORK-WAYS-004
+            warnings.append(f"Your config names a skill for walks in this repo, and {card['merge_into']} has no {found['skill']}. This walk would not start.")
         for command, path in found["missing"] if found else ():
             warnings.append(f"`{command}` runs {plain(path)}, which is not in the repo, and the scope lets no walk add it.")
         others = list(itertools.islice(self.beside(epic, card), OTHERS + 1))
@@ -284,6 +289,11 @@ class Preflight:
             hints.append(f"{DESIGN} is not in the scope. A walk that changes what the repo is for, or how its parts work together, needs it.")
         if found and "problem" in found:
             hints.append(f"The repo could not be searched for what uses the files of the scope: {found['problem']}.")
+        way = self.way_of(card)
+        if way["landing"] and epic.lands == "each" and (names := [name for name in card["waits_on"] if epic.walks[name].state != "merged"]):  # @spec WORK-WAYS-037
+            hints.append(f"It starts only when the work of {', '.join(names)} has landed, which in this repo is for the owner to do. Walks that land together do not wait for that.")
+        if way["prepare"] and commands_of(card):  # @spec WORK-WAYS-011
+            hints.append(f"Its checks are not tried while it is a draft. A copy of this repo has to be made ready first, with `{way['prepare']}`, which often needs the network, and there is none where checks are tried.")
         trying = self.trying(epic, walk, tried)
         value = "warned" if warnings else "none" if not found or "problem" in found or trying is not None else "clear"
         return {"value": value, "warnings": warnings, "hints": hints, "tried": tried, "trying": trying}
@@ -291,7 +301,7 @@ class Preflight:
     def trying(self, epic, walk, tried=None):
         """Why the commands of a card were not tried as it is now, or could not be tried again: a reason, "" while that is on its way, or None."""
         of, problem = self.problems.get((epic.name, walk.name), (None, ""))
-        if not commands_of(walk.card) or tried and of != walk.sha256:
+        if not commands_of(walk.card) or self.way_of(walk.card)["prepare"] or tried and of != walk.sha256:
             return None
         if of == walk.sha256:
             return problem
@@ -329,7 +339,7 @@ class Preflight:
         self.last, self.problems = ({key: value for key, value in kept.items() if key in there} for kept in (self.last, self.problems))
         for epic, walk in drafts:
             key, (commit, _) = (epic.name, walk.name), self.tip(walk.card)
-            if not commit or not commands_of(walk.card) or walk.card["machine"] != machine:
+            if not commit or not commands_of(walk.card) or walk.card["machine"] != machine or self.way_of(walk.card)["prepare"]:
                 continue
             of, on, at = self.last.get(key, (None, None, None))
             before = tried_as_it_is(walk)
@@ -407,7 +417,7 @@ class Preflight:
 
 def is_waiting(walk):
     """Whether its work is finished and not on its branch."""
-    return walk.state == "held" or bool(walk.gathered) and walk.state != "merged"
+    return walk.state in ("held", "to-land") or bool(walk.gathered) and walk.state != "merged"
 
 
 def tried_as_it_is(walk):

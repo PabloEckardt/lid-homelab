@@ -3,6 +3,7 @@
 Every answer is worked out from the record, so nothing is lost when the desk is restarted.
 Design: docs/intent/work/runner/runner-design.md
 """
+import calendar
 import collections
 import contextlib
 import shlex
@@ -12,6 +13,7 @@ import time
 from . import report
 from .apply import change_of, folder_of, problems_of
 from .approval import handed_in
+from .config import OWN_WAY
 from .merge import Lab, Moved, NotTaken, full, gathering, overlaps
 from .preflight import Preflight
 from .record import BESIDE, LAB, MAIN, Refused
@@ -23,6 +25,7 @@ AT_ONCE = 3
 STILL = 60      # seconds a screen stands still before its session is taken to be idle
 QUIET = 600     # and before the owner is told
 AWAY = 180      # seconds without a word from a machine's hands
+DAY = 86400     # how long the branch of work that has landed is left there, for what lands it to be done with it
 BUSY = ("running", "waiting", "checking")
 TRIES = 3
 HAND_INS = 50   # of a walk since it was started, or its card was last changed; one that needs more goes round in a circle
@@ -31,16 +34,21 @@ HAND_INS = 50   # of a walk since it was started, or its card was last changed; 
 class Runner:
     """Every method but hand_in, take and look is called with the desk's lock held."""
 
-    def __init__(self, record, approval, labs, own=(), clock=time.monotonic):
-        """labs: {name: Lab} of the repos that cards may name. The machines that they may name are the record's."""
+    def __init__(self, record, approval, labs, own=(), clock=time.monotonic, ways=None):
+        """labs: {name: Lab} of the repos that cards may name, and ways: {name: what the config says of its own way}. The machines that they may name are the record's."""
         self.record, self.approval, self.labs, self.risk = record, approval, labs, Risk(record, labs, own)
-        self.preflight = Preflight(record, labs, lambda: (self.risk.tips, self.risk.absent), away=self.away)
+        self.ways = ways or {}
+        self.preflight = Preflight(record, labs, lambda: (self.risk.tips, self.risk.absent), away=self.away, way_of=self.way_of)
+        approval.way_on = self.signed_way
         approval.verdict_on = lambda epic, walk: self.risk.now(epic, walk, "card")
         approval.preflight_on = lambda epic, walk: self.preflight.shows(epic, walk)["value"]
         self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
         self.waiting = {}    # (epic, walk): how many commands wait on the desk now
         self.blocked = {}    # (epic, walk): what the owner has to put right before it can start
         self.quiet = set()   # walks whose session has shown nothing new for a while
+        self.looked = {}     # (epic, walk): (the desk's merge, where its branch stood when it was looked for there), of work that the owner lands
+        self.unseen = {}     # (epic, walk): why it cannot be looked for
+        self.tidied = set()  # (branch, merge) of the desk's own branches that are gone, or are not the desk's any more
         self.clock = clock
         self.begun = clock()
         self.heard = {}      # {machine: when its hands last asked for anything}
@@ -59,6 +67,105 @@ class Runner:
         if why:
             raise NotTaken(why)
         return lab
+
+    # ---- A repo's own way ----
+
+    def way_of(self, card):
+        """What the config says now of the own way of a card's repo, None for what it does not say."""
+        return {key: self.ways.get(card["repo"], {}).get(key) for key in OWN_WAY}
+
+    # @spec WORK-APPROVAL-037
+    def signed_way(self, card):
+        """What the owner signs of it."""
+        way = self.way_of(card)
+        return {"way": "branch" if way["landing"] else "merge", **({"skill": way["skill"]} if way["skill"] else {})}
+
+    # @spec WORK-WAYS-020
+    def hands_over(self, whole):
+        """Whether the work of these walks is for the owner to land. The desk may always do less than was agreed to, and never more."""
+        return any((w.agreed or {}).get("way") == "branch" or self.way_of(w.card)["landing"] for w in whole)
+
+    # @spec WORK-WAYS-005, WORK-WAYS-006
+    def skill_problem(self, lab, epic, walk):
+        """Why a walk cannot start by the repo's skill that it was approved with, or None."""
+        if not (skill := walk.agreed.get("skill")):
+            return None
+        into, folder = walk.card["merge_into"], f".claude/skills/{skill}"
+        tip = lab.tip(into)
+        start = self.last_gathered(epic) or tip
+        if report.text_in(lab, start, f"{folder}/SKILL.md") is None:
+            return f"it was approved with the skill {skill}, and {into} has no {folder}/SKILL.md"
+        if walk.agreed["review"] == "own" and start != tip and report.blob(lab, start, folder) != report.blob(lab, lab.text("merge-base", start, tip), folder):
+            return f"the gathered work of its epic has changed its skill, {folder}, which says how it is reviewed. Look at that change, and approve this walk with another kind of review"
+        return None
+
+    # @spec WORK-WAYS-025, WORK-WAYS-026, WORK-WAYS-029, WORK-WAYS-043
+    def see_landed(self, epic, walk):
+        """Look for work that the owner lands on the branch that it is for, once that has moved."""
+        key, made = (epic.name, walk.name), walk.last("handed-over")["commit"]
+        try:
+            lab = self.lab_of(walk)
+            tip = lab.tip(walk.card["merge_into"])
+        except NotTaken as e:
+            self.looked.pop(key, None)
+            self.unseen[key] = str(e)
+            return
+        try:
+            if self.looked.get(key) != (made, tip):
+                self.looked[key] = made, tip  # first, so that what fails is not tried again and again, with everything waiting for it
+                self.unseen.pop(key, None)
+                if landed := lab.landed_at(made, tip, self.record.folder.parent):
+                    self.write_merged(lab, epic, walk, made, landed)
+        except Exception as e:  # one walk's work does not keep the others waiting
+            self.unseen[key] = str(e) if isinstance(e, NotTaken) else f"{type(e).__name__}: {e}"
+
+    # @spec WORK-WAYS-023, WORK-WAYS-024, WORK-WAYS-026
+    def to_land(self, epic, walk):
+        """What the owner has to know to land a walk's work: {"text", "how": what the config says of it, or None}."""
+        event, into, key = walk.last("handed-over"), walk.card["merge_into"], (epic.name, walk.name)
+        landing, lab = self.way_of(walk.card)["landing"], self.labs.get(walk.card["repo"])
+        said = [f"Its work is on the branch {event['branch']}" + (f" of {lab.repo}" if lab else "") + f", for you to land on {into}."]
+        said.append(f"This page sees by itself when {into} has it. Where it lands in another copy of the repo, pull {into} here afterwards.")
+        if key in self.unseen:
+            said.append(f"It cannot be looked for now: {self.unseen[key]}.")
+        elif key in self.looked and self.moved(lab, *self.looked[key]):
+            said.append(f"{into} has moved since, and the work was not found in it. If it has landed, and was changed on the way or since, say so here.")
+        return {"text": "\n".join(said), "how": landing and landing.replace("{branch}", event["branch"])}
+
+    @staticmethod
+    def moved(lab, made, tip):
+        """Whether a branch that stands at tip has moved since work was handed over by this merge."""
+        return lab is not None and lab.text("rev-parse", "--verify", "--quiet", f"{made}^1", ok=(0, 1, 128)) != tip
+
+    # @spec WORK-WAYS-027, WORK-WAYS-028
+    def landed(self, name, walk, seen):
+        """The owner says that work has landed, whatever the branch looks like."""
+        epic, found = self.walk(name, walk)
+        if seen != len(found.events):
+            raise Refused("something has happened since your page showed this; look again")
+        if found.state != "to-land":
+            raise Refused(f"{walk} is {found.state}, and its work is not for you to land")
+        lab, made, into = self.lab_of(found), found.last("handed-over")["commit"], found.card["merge_into"]
+        tip = lab.tip(into)
+        if not self.moved(lab, made, tip):
+            raise Refused(f"{into} has not moved since the work was handed over. Where it has landed in another copy of the repo, pull {into} here first")
+        self.write_merged(lab, epic, found, made, tip, by="owner")
+
+    # @spec WORK-WAYS-031
+    def tidy(self):
+        """Remove the desk's own branches that nobody is to land any more."""
+        for epic in self.record.epics():
+            for walk in epic.all.values() if not epic.damaged else ():
+                over = [e for e in walk.events if e["kind"] == "handed-over"]
+                merged = walk.last("merged") if walk.state == "merged" else None
+                if merged and calendar.timegm(time.strptime(merged["at"], "%Y-%m-%dT%H:%M:%SZ")) > time.time() - DAY:
+                    continue
+                for event in over[:-1] if walk.state == "to-land" else over:
+                    key = event["branch"], event["commit"]
+                    if key not in self.tidied:
+                        with contextlib.suppress(NotTaken):
+                            if self.lab_of(walk).drop(*key):
+                                self.tidied.add(key)
 
     # ---- The machines ----
 
@@ -132,6 +239,8 @@ class Runner:
         under_way = [(e, w) for e in epics for w in e.walks.values() if w.state in BUSY or w.state == "amending" and w.before == "running"]
         busy = [(w.card["repo"], w.card["scope"]) for _, w in under_way]
         taken = {e.name for e, _ in under_way if e.lands == "together"} | {e.name for e in epics if e.lands == "together" and any(w.state == "held" for w in e.walks.values())}
+        taken |= {e.name for e in epics if e.lands == "together" and any(w.state == "to-land" for w in e.walks.values())}
+        away = [(w.card["repo"], part.card["scope"], f"{e.name}/{w.name}", w.card["merge_into"]) for e in epics for w in e.walks.values() if w.state == "to-land" for part in self.landing(e, w)]
         on = collections.Counter(w.card["machine"] for _, w in under_way)
         offered, kept, self.blocked = [], {}, {}
         for epic in epics:
@@ -145,7 +254,10 @@ class Runner:
                 try:
                     if walk.card["machine"] not in self.record.machines:
                         raise NotTaken(f"the config has no machine {walk.card['machine']}")
-                    self.lab_of(walk).check_ready(walk.card["merge_into"])
+                    lab = self.lab_of(walk)
+                    lab.check_ready(walk.card["merge_into"])
+                    if why := self.skill_problem(lab, epic, walk):
+                        raise NotTaken(why)
                 except NotTaken as e:
                     kept[key] = self.blocked[key] = str(e)
                     continue
@@ -157,6 +269,8 @@ class Runner:
                     kept[key] = f"{AT_ONCE} walks are under way" + (f" on {walk.card['machine']}" if len(self.record.machines) > 1 else "")
                 elif any(repo == walk.card["repo"] and overlaps(walk.card["scope"], scope) for repo, scope in busy):  # @spec WORK-RUNNER-083
                     kept[key] = "a walk under way changes the same files"
+                elif there := next(((name, into) for repo, scope, name, into in away if repo == walk.card["repo"] and overlaps(walk.card["scope"], scope)), None):  # @spec WORK-WAYS-032
+                    kept[key] = f"the work of {there[0]} changes the same files, and is not on {there[1]} yet"
                 else:
                     offered.append(key)
                     busy.append((walk.card["repo"], walk.card["scope"]))
@@ -176,9 +290,15 @@ class Runner:
         whole = self.landing(found, walk)
         return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": walk.agreed["mode"],
                 "risk": judged and {"verdict": judged["verdict"], "reasons": judged["reasons"]},
+                "skill": walk.agreed.get("skill"), "prepare": self.way_of(walk.card)["prepare"],  # @spec WORK-WAYS-003
                 "review": walk.agreed.get("review", "standard"), "models": walk.agreed.get("models"),
                 "reviews": [{"review": name, "model": (walk.agreed.get("models") or {}).get("final" if name in LAST else "reviewer")} for name in self.asks(walk, whole)],
                 "report": report.path_of(epic, name), "lands": found.lands, "landing": walk.lands, "numbers": (walk.last("started") or {}).get("numbers", {}), "with": [w.card for w in whole[1:]]}
+
+    @staticmethod
+    def last_gathered(epic):
+        """The commit with all that an epic has gathered and not landed, or None."""
+        return next((e["commit"] for e in reversed(epic.events) if e["kind"] == "gathered" and e["walk"] in epic.walks and epic.walks[e["walk"]].gathered == e["commit"]), None)
 
     # @spec WORK-RUNNER-003
     def take(self, epic, name, file, change=contextlib.nullcontext):
@@ -192,8 +312,7 @@ class Runner:
             refs = self.refs(found, walk)
             # Work that is being checked may be there already, where a stop came before that was written down.
             if found.lands == "together" and not any(w.state == "checking" for w in found.walks.values()):  # @spec WORK-RUNNER-078
-                last = next((e["commit"] for e in reversed(found.events) if e["kind"] == "gathered" and e["walk"] in found.walks and found.walks[e["walk"]].gathered == e["commit"]), None)
-                lab.follow(epic, last or walk.card["merge_into"])
+                lab.follow(epic, self.last_gathered(found) or walk.card["merge_into"])
         commits = Lab(lab.repo).give(refs, file)
         return {**told, "base": commits[0], "refs": [{"ref": full(ref), "as": "epic/gathered" if ref == gathering(epic) else f"desk/{ref}"} for ref in refs]}
 
@@ -224,7 +343,7 @@ class Runner:
             state = walks[key].state if key in own else None
             if key[0] in damaged:
                 continue  # what cannot be read is left as it is
-            if state in (None, "posted", "approved", "stopped") or state in ("merged", "gathered", "failed") and still >= STILL:
+            if state in (None, "posted", "approved", "stopped") or state in ("merged", "gathered", "failed", "to-land") and still >= STILL:
                 jobs.append({"do": "end", "epic": key[0], "walk": key[1]})
         for key, walk in walks.items():
             if walk.state != "running" or key not in own:
@@ -250,7 +369,7 @@ class Runner:
         if last is None or last["kind"] in ("approved", "started", "asked", "proposed", "handed-in"):
             return None
         said = {"answered": last.get("answer"), "returned": last.get("reason"), "failed": last.get("reason"), "declined": last.get("reason"),
-                "held": "\n".join(last.get("reasons", [])), "merged": last.get("commit"), "amended": last.get("mode")}
+                "held": "\n".join(last.get("reasons", [])), "handed-over": last.get("branch"), "merged": last.get("commit"), "amended": last.get("mode")}
         return {"what": last["kind"], "said": said.get(last["kind"], "")}
 
     # ---- What becomes of work ----
@@ -261,7 +380,7 @@ class Runner:
             raise Refused(f"{name} is {walk.state}; work is handed in while a walk is running")
         return found, walk
 
-    # @spec WORK-RUNNER-034, WORK-RUNNER-037, WORK-RUNNER-075
+    # @spec WORK-RUNNER-034, WORK-RUNNER-037, WORK-RUNNER-075, WORK-WAYS-008
     def terms(self, lab, epic, walk):
         """(what the walk's work is judged by, the names of the walks whose changes it brings, why it is held whatever is in it, what its report is held to)"""
         refs, whole = self.refs(epic, walk), self.landing(epic, walk)
@@ -271,8 +390,8 @@ class Runner:
             reasons.append(f"you approved it together with {', '.join(left)}, and the work of {'that is' if len(left) == 1 else 'those is'} not in it")
         scope = [path for w in whole for path in (*w.card["scope"], f"{folder_of(epic.name, w.name)}/**", report.path_of(epic.name, w.name))]  # @spec WORK-REVIEW-013
         return ({"base": walk.last("started")["base"], "scope": scope, "into": refs[-1], "mode": "manual" if any(w.agreed["mode"] == "manual" for w in whole) else "auto",
-                 "gathered": lab.tip(refs[0]) if walk.lands else None}, [w.name for w in whole], reasons,
-                {"reviews": self.asks(walk, whole), "plants": any(w.agreed.get("review", "standard") != "light" for w in whole), "returned": self.returned(walk),
+                 "gathered": lab.tip(refs[0]) if walk.lands else None, "moves": self.gathers(epic, walk) or not self.hands_over(whole), "before": [e["commit"] for e in reversed(walk.events) if e["kind"] == "handed-over"]}, [w.name for w in whole], reasons,
+                {"reviews": self.asks(walk, whole), "plants": any(w.agreed.get("review", "standard") not in ("light", "own") for w in whole), "returned": self.returned(walk),
                  "others": {w.name: w.gathered for w in epic.walks.values() if w is not walk and w.gathered}} if "review" in walk.agreed else None)
 
     @staticmethod
@@ -362,7 +481,7 @@ class Runner:
 
     # @spec WORK-RUNNER-049, WORK-RUNNER-060, WORK-RUNNER-062, WORK-RUNNER-063, WORK-RUNNER-064, WORK-RUNNER-072
     def conclude(self, epic, name):
-        """Merge, gather, return or hold the work of a walk that is checking, or held and accepted; or leave it, while its risk is read. Safe to do
+        """Merge, hand over, gather, return or hold the work of a walk that is checking, or held and accepted; or leave it, while its risk is read. Safe to do
         again after a stop."""
         found, walk = self.walk(epic, name)
         lab, commit = self.lab_of(walk), handed_in(walk)
@@ -371,7 +490,8 @@ class Runner:
         accepted, reasons, said = self.approval.accepted(epic, name), [], ""
         for _ in range(TRIES):
             made = lab.merged(commit, into, base, signed)
-            if made is None:
+            put = None if made or terms[0]["moves"] else lab.handed_over(commit, epic, name, signed, self.handed(walk))
+            if made is None and put is None:
                 verdict = self.judge(lab, epic, terms, commit)
                 if verdict.returned:
                     self.add(epic, name, "returned", reason="\n".join(verdict.returned))
@@ -390,11 +510,16 @@ class Runner:
                 if reasons:
                     break
                 try:
-                    made = lab.merge(commit, into, verdict, self.message(found, walk) + signed)
+                    if terms[0]["moves"]:
+                        made = lab.merge(commit, into, verdict, self.message(found, walk) + signed)
+                    else:
+                        put = lab.hand_over(commit, verdict, self.message(found, walk) + signed, epic, name)
                 except Moved as e:
                     said = str(e)
                     continue
-            if gathers:
+            if put:
+                self.add(epic, name, "handed-over", commit=put[0], branch=put[1])
+            elif gathers:
                 self.add(epic, name, "gathered", commit=made)
                 self.land(epic)
             else:
@@ -406,6 +531,11 @@ class Runner:
         else:
             raise Refused("it could not be merged yet", *reasons)
 
+    @staticmethod
+    def handed(walk):
+        """The merges of a walk's work that were handed over."""
+        return {e["commit"] for e in walk.events if e["kind"] == "handed-over"}
+
     def message(self, epic, walk):
         """What the merge says it brings, for git's log."""
         whole = self.landing(epic, walk)
@@ -414,13 +544,18 @@ class Runner:
         return f"Land {epic.name}\n\n" + "".join(f"{w.name}: {w.card['change']}\n\n" for w in [*whole[1:], walk])
 
     # @spec APPLY-004, WORK-RUNNER-077
-    def write_merged(self, lab, epic, walk, commit):
-        """The walk that landed them is written down last, so that a stop on the way leaves it to be found."""
+    def write_merged(self, lab, epic, walk, commit, landed=None, by="desk"):
+        """commit: the desk's merge, and landed: the one by which the owner brought it to the branch, where they did. The walk that landed them is written last,
+        so that a stop on the way leaves it to be found."""
         # Work can have been gathered after the merge, when a stop came between the two.
         others = [w for w in self.landing(epic, walk)[1:] if lab.git("merge-base", "--is-ancestor", w.gathered, commit, ok=(0, 1))[0] == 0]
-        for w in [*others, walk]:
-            has = change_of(lab, commit, epic.name, w.name)[0] is not None
-            self.add(epic.name, w.name, "merged", commit=commit, **({"change": True} if has else {}))
+        has = {w.name for w in [*others, walk] if change_of(lab, commit, epic.name, w.name)[0] is not None}
+        events = [{"kind": "merged", "by": by, "walk": w.name, "commit": commit, **({"change": True} if w.name in has else {}), **({"landed": landed} if landed else {})} for w in [*others, walk]]
+        if landed:  # in one step, since the owner's word cannot be found again after a stop
+            self.record.add_all(epic.name, events)
+        else:
+            for event in events:
+                self.add(epic.name, event.pop("walk"), event.pop("kind"), **event)
 
     # @spec WORK-RUNNER-063, WORK-RUNNER-077
     def take_up(self):
@@ -430,6 +565,8 @@ class Runner:
             if epic.damaged or epic.over:
                 continue
             for walk in list(epic.walks.values()):
+                if walk.state == "to-land":
+                    self.see_landed(epic, walk)
                 if walk.state == "held" and self.approval.accepted(epic.name, walk.name):
                     with contextlib.suppress(NotTaken):
                         self.finish(epic, walk)
@@ -450,6 +587,7 @@ class Runner:
                     with contextlib.suppress(Refused):
                         self.give_back(epic.name, walk.name, ["It could not be settled, and the desk's log says why."])
             self.land(epic.name)
+        self.tidy()
         self.risk.sweep()
 
     def finish(self, epic, walk):
@@ -458,6 +596,8 @@ class Runner:
         signed = f"Epic: {epic.name}\nWalk: {walk.name}\nApproval: {walk.agreed['approval']}\n"
         if made := lab.merged(handed_in(walk), walk.card["merge_into"], walk.last("started")["base"], signed):
             self.write_merged(lab, epic, walk, made)
+        elif put := lab.handed_over(handed_in(walk), epic.name, walk.name, signed, self.handed(walk)):
+            self.add(epic.name, walk.name, "handed-over", commit=put[0], branch=put[1])
 
     # @spec WORK-RUNNER-064
     def accept(self, password, epic, name, card, commit, tip, tree):
@@ -474,6 +614,7 @@ class Runner:
         self.conclude(epic, name)
 
     # @spec WORK-PAGE-011
+    # @spec WORK-WAYS-036
     def look(self, epic, name, change=contextlib.nullcontext):
         """What the owner is shown of handed-in work: what the merge does to the branch, or did, or, for a walk whose epic another one lands, what it
         brought to what is gathered. Done without the desk's lock."""
@@ -482,7 +623,7 @@ class Runner:
             commit = handed_in(walk)
             if commit is None:
                 raise Refused(f"{name} has handed in nothing yet")
-            lab, merged, gathered = Lab(self.lab_of(walk).repo), walk.last("merged"), walk.last("gathered")
+            lab, merged, gathered = Lab(self.lab_of(walk).repo), walk.last("merged") or walk.state == "to-land" and walk.last("handed-over"), walk.last("gathered")
             # While it lands its epic, what it gathered is shown until it has handed in the whole.
             alone = not walk.lands or walk.events.index(gathered) > walk.events.index(walk.last("handed-in"))
             made = gathered if gathered and (walk.gathered and alone or merged and not walk.last("landing")) else merged
@@ -492,7 +633,7 @@ class Runner:
             terms = None if made else self.terms(lab, found, walk)
         if made:
             one, other, held = f"{made['commit']}^1", made["commit"], []
-            whole = [walk, *(w for w in found.all.values() if w is not walk and made is merged and (w.last("merged") or {}).get("commit") == made["commit"])]
+            whole = whole if walk.state == "to-land" else [walk, *(w for w in found.all.values() if w is not walk and made is merged and (w.last("merged") or {}).get("commit") == made["commit"])]
         else:
             verdict = self.judge(lab, epic, terms, commit)
             if verdict.tree is None:

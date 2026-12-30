@@ -30,6 +30,9 @@ A program that cannot be sure what the file means does not start. A misspelt key
 | `paths.state` | The record, approvals and verdicts | `/var/lib/lid-homelab` |
 | `repos.<name>.path` | Another repo of the owner's that walks may be for, under the name that cards use. `lab` is always `paths.lab` and takes no path | |
 | `repos.<name>.security`, `.precise`, `.light` | Paths of that repo, or of `lab`, that ask for this kind of review (`docs/intent/work/review/review-design.md` § Which one a walk gets) | none |
+| `repos.<name>.skill` | A skill in that repo that tells sessions how to do a walk there (`docs/intent/work/ways/ways-design.md` § Its own skill) | none |
+| `repos.<name>.prepare` | A command that makes a fresh copy of that repo ready to work in, which sessions run first (§ Making a folder ready, there) | none |
+| `repos.<name>.landing` | How the owner lands a branch there. With it the desk puts finished work on a branch of its own and does not merge it (§ Its own landing, there) | none |
 | `machines.<name>.key` | The public ssh key with which another machine that runs sessions asks this one, under the name that cards use (`docs/intent/machines/machines-design.md`). `main` is always this machine | |
 | `models.driver` | The model proposed for the driver of a walk, by the name the agent tool takes (`docs/intent/work/work-design.md` § Terms) | `opus` |
 | `models.reviewer` | The one proposed for the reviewer | `opus` |
@@ -57,6 +60,7 @@ On a machine that only runs sessions for the main one, the same file has a table
 - **Accounts** are Linux account names: a lower-case letter or underscore, then up to 31 lower-case letters, digits, underscores or hyphens. None may be `root`, and the three must differ: an agent sharing the owner's account can approve its own work, and one sharing the reader's can judge it.
 - **Paths** are absolute, at least two folders deep, and written plainly: no `.` or `..`, no doubled or trailing slash, no control characters. None of the three, nor the config file's own folder, is the same as another or lies inside it, so that a folder the agent account may write never holds the record, the lab repo or this file. This is judged on the text. Whether a path passes through a link on the real machine is for the program that creates the folders.
 - **Repos** are named like walks: 1 to 50 lower-case letters, digits and hyphens, starting with a letter or digit. Each but `lab` has a `path`, and its path keeps the rules for paths, those on overlapping included: a repo inside the folder that the agent account writes would let an agent choose the programs that git starts with the owner's rights.
+- **A repo's skill** is named as Claude Code names skills: up to 64 lower-case letters, digits and hyphens, no hyphen first, last or doubled. **`prepare` and `landing`** are one line of at most 300 characters that can be seen, since they stand in a session's prompt and on the page.
 - **Machines** are named like walks, and none is called `main`. No two have the same key, which would leave open who is asking.
 - **An ssh key** is an Ed25519 public key as OpenSSH writes it, `ssh-ed25519` and the 68 characters after it, without a comment.
 - **An address** is 1 to 253 letters, digits, dots, colons and hyphens and does not start with a hyphen, which ssh would take for an option. The port of ssh is a whole number from 1 to 65535.

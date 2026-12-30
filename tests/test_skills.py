@@ -93,6 +93,12 @@ class Skills(unittest.TestCase):
         for part in ("lid-homelab machine list", "services here", "ships a change", "`main`"):
             self.assertIn(part, said)
 
+    # @spec WORK-SKILLS-014
+    def test_what_no_card_asks(self):
+        said = next(line for line in SKILLS["post"].splitlines() if line.startswith("- `merge_into`"))
+        for part in ("own skill", "pushing and landing stay the owner's", "ask nothing"):
+            self.assertIn(part, said)
+
     # @spec WORK-SKILLS-009, WORK-SKILLS-011
     def test_the_reviews(self):
         """What each review looks for is tested in test_report.py, with what the desk asks of the report."""
@@ -106,6 +112,17 @@ class Skills(unittest.TestCase):
         for limit in ("Three rounds", "two of `hostile`"):
             self.assertIn(limit, text)
 
+    # @spec WORK-SKILLS-013
+    def test_a_repo_with_its_own_way(self):
+        text = (PLUGIN / "skills/walk/own-way.md").read_text()
+        start = SKILLS["walk"].split("## The commands")[0]
+        for part in ("`skill`", "`prepare`", "`own-way.md`"):
+            self.assertIn(part, start)
+        for part in (".claude/skills/<skill>/SKILL.md", ".git/info/exclude", "Push nothing", "nothing that lands", "*Not checked*", "*Decided*", "at least one made", "`own`", "Planted:"):
+            self.assertIn(part, text)
+        self.assertEqual(self.check_commands(text), {"ask"})
+        self.assertLess(len(text.split()), 400)
+
     # @spec WORK-SKILLS-006
     def test_the_interview_comes_first(self):
         said = next(line for line in SKILLS["post"].splitlines() if "lid-homelab interview" in line)
@@ -114,10 +131,10 @@ class Skills(unittest.TestCase):
 
     # @spec WORK-SKILLS-005
     def test_prompts(self):
-        for text in (hands.START, hands.LANDS, hands.NEWS, hands.GO_ON):
+        for text in (hands.START, hands.CARD, hands.SKILL, hands.LANDS, hands.NEWS, hands.GO_ON):
             for name in re.findall(r"lid-homelab:([a-z-]+)", text):
                 self.assertIn(name, SKILLS)
-        self.check_commands(hands.START.replace("lid-homelab:walk", "") + hands.NEWS)
+        self.check_commands(hands.CARD + hands.NEWS)
 
 
 if __name__ == "__main__":

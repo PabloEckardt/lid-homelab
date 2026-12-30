@@ -108,8 +108,8 @@ def left_as_it_was(lab, tree, epic, walk, commit, returned, others):
 # @spec WORK-REVIEW-012
 def problems_of(lab, tree, epic, walk, reviews, plants):
     """What is wrong with the report of a walk's work, as reasons to return it. reviews: the names of those that it has to tell of, one twice where it was
-    made twice; plants: whether it has
-    to say which fault was planted."""
+    made twice, or none where
+    any review will do; plants: whether it has to say which fault was planted."""
     path = path_of(epic, walk)
     text = text_in(lab, tree, path)
     if text is None:
@@ -123,7 +123,8 @@ def problems_of(lab, tree, epic, walk, reviews, plants):
     if empty := [part for part in PARTS if part in said and not said[part]]:
         found.append(f"nothing stands below {', '.join(f'`## {part}`' for part in empty)}")
     rows, other = table_of(said.get("Reviews", ""))
-    if missing := [*(collections.Counter(reviews) - collections.Counter(row[0].strip("`").lower() for row in rows if all(row))).elements()]:
+    if missing := [*(collections.Counter(reviews) - collections.Counter(row[0].strip("`").lower() for row in rows if all(row))).elements(),
+                   *([] if reviews or any(map(all, rows)) else ["at least one review"])]:
         odd = " One of its rows has not four cells; a `|` within a cell is written `\\|`." if any(line.strip().startswith("|") for line in other.splitlines()) else ""
         found.append(f"the table below `## Reviews` has no whole row for {', '.join(missing)}" + (f", or not as many as were asked for.{odd}" if odd or len(set(reviews)) < len(reviews) else "") if rows else
                      "below `## Reviews` has to stand a table that begins with the lines `| Review | Model | Found | Mended |` and `|---|---|---|---|`, "

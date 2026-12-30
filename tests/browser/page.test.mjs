@@ -38,13 +38,24 @@ async function until(code, what) {
 // Capitals on the screen may be the style's, so words are compared without regard to them.
 const says = words => `(document.querySelector('main')?.innerText.toLowerCase() ?? "").includes(${JSON.stringify(words.toLowerCase())})`;
 const sees = words => until(says(words), `it does not show: ${words}`);
-async function type(id, words) {
-  assert.ok(await run(`const e = document.getElementById(${JSON.stringify(id)}); if (!e) return false; e.focus(); return true`), `there is no field ${id}`);
+async function type(id, words, anew = false) {
+  await until(`document.getElementById(${JSON.stringify(id)})`, `there is no field ${id}`);
+  assert.ok(await run(`const e = document.getElementById(${JSON.stringify(id)}); if (!e) return false; e.focus(); if (${anew}) e.select(); return true`), `there is no field ${id}`);
   await send("Input.insertText", { text: words });
+}
+// Where a button is once it lies still: what the page has asked for may still arrive above it.
+async function place(id) {
+  for (let i = 0, last; i < 100; i++) {
+    const at = await run(`const e = document.getElementById(${JSON.stringify(id)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); await new Promise(requestAnimationFrame); const f = e.getBoundingClientRect(), x = f.x + f.width / 2, y = f.y + f.height / 2; return e.isConnected && e.contains(document.elementFromPoint(x, y)) ? [x, y] : null`);
+    if (at && String(at) === String(last)) return at;
+    last = at;
+    await sleep(60);
+  }
+  assert.fail(`the button ${id} does not lie still, or something covers it`);
 }
 async function press(id) {
   await until(`document.getElementById(${JSON.stringify(id)})`, `there is no button ${id}`);
-  const at = await run(`const e = document.getElementById(${JSON.stringify(id)}); e.scrollIntoView({ block: 'center' }); await new Promise(requestAnimationFrame); const f = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [f.x + f.width / 2, f.y + f.height / 2]`);
+  const at = await place(id);
   for (const kind of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type: kind, x: at[0], y: at[1], button: "left", clickCount: 1 });
 }
 const go = async hash => { await run(`location.hash = ${JSON.stringify(hash)}`); await sleep(100); };
@@ -385,8 +396,7 @@ test("a walk on another machine", async () => {
   await go("#/games");
   await press("s-correct-games/sort");
   assert.equal(await run("return document.getElementById('f-correct-games/sort/machine').value"), "main");
-  await run("document.getElementById('f-correct-games/sort/machine').value = ''");
-  await type("f-correct-games/sort/machine", "attic");
+  await type("f-correct-games/sort/machine", "attic", true);
   await press("b-correct-games/sort");
   await until("/machine attic/.test(document.querySelector('.graph').textContent) && [...document.querySelectorAll('#w-sort dd')].some(e => e.innerText === 'attic')", "it does not say which machine");
   await tell("approve", "games", "sort", PASSWORD);
@@ -401,6 +411,41 @@ test("a walk on another machine", async () => {
   await picture("14-another-machine");
   await tell("silent", "attic", 3);
   await sees("Nothing to do. An agent is at work on it.");
+});
+
+// @spec WORK-WAYS-023, WORK-WAYS-026, WORK-WAYS-027, WORK-WAYS-040
+test("work in a repo with its own way", async () => {
+  await tell("post", { name: "prices", request: "Show the price with tax.", done: "It does.", lands: "each", walks: [card("tax", { repo: "shop", scope: ["src/**"], change: "Add the tax." })] });
+  await go("#/prices");
+  await sees("Proposed: the repo's own, from its skill our-way");
+  await sees("The agent works as the repo's own skill our-way says.");
+  await sees("put on a branch in your repo shop for you to land");
+  await readAll();
+  await click("approve-prices/tax", "-mode-auto");
+  await type("f-approve-prices-password", PASSWORD);
+  await picture("15-own-way");
+  await press("b-approve-prices");
+  await until("!document.getElementById('b-approve-prices')", "it was not approved");
+  assert.equal((await tell("approved", "prices", "tax")).review, "own");
+  await tell("start", "prices", "tax");
+  await tell("hand_in", "prices", "tax", { "src/price.py": "print(1.19)\n", "src/.envrc": "TAX=19\n", "docs/walks/prices/tax.md": REPORT });
+  await go("#/prices/tax");  // held first, like any other work with such a file
+  await type("f-accept-prices/tax-password", PASSWORD);
+  await sees("Puts these changes on a branch in your repo shop, for you to land on main.");
+  await press("b-accept-prices/tax");
+  await sees("Your turn: land its work, the way this repo does it.");
+  await go("#");
+  await sees("ready for you to land");
+  await go("#/prices/tax");
+  await sees("make land BRANCH=lid-homelab/prices/tax");
+  await sees("print(1.19)");
+  await press("b-landed-prices/tax");
+  await sees("main has not moved since the work was handed over");
+  await picture("16-to-land");
+  await tell("land", "prices", "tax");
+  await sees("Nothing to do. Its work is in your repo shop.");
+  await sees("print(1.19)");
+  await picture("17-landed");
 });
 
 // @spec WORK-PAGE-024, WORK-PAGE-067, WORK-PAGE-074, WORK-PAGE-077

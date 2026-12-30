@@ -48,6 +48,7 @@ What waits for the owner is one of these, for a walk:
 | *look* | Its work is `held`; the reasons are shown |
 | *failed*, *stopped* | It ended so; the reason is shown |
 | *guided* | It is `running` and the owner guides it: its agent works with them, and cannot finish without them |
+| *to land* | Its work is on a branch for the repo's own landing (Ways); the branch is named, with what the config says of how to land it |
 | *quiet* | Its session stands still (Runner) |
 | *no word* | It is running, or is approved and waits for nothing else, and nothing is heard from the machine that its card names, or that has to be updated or is not in the config any more (Runner). What the owner can do is said: see whether it is on, reaches this one and runs its service; update it; or add it again |
 | *cannot start* | It is approved and something keeps it from starting that the owner has to put right: the lab repo or its branch is not there |

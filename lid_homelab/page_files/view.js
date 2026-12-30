@@ -4,7 +4,7 @@
 export const STATES = {
   posted: ["needs your approval", "yours"], approved: ["approved", "run"], running: ["running", "run"], waiting: ["has a question", "yours"],
   checking: ["being checked", "run"], held: ["ready for your review", "yours"], merged: ["done", "good"], failed: ["failed", "bad"], stopped: ["stopped", "bad"],
-  amending: ["asks to change its plan", "yours"], gathered: ["waits for the others", "good"],
+  amending: ["asks to change its plan", "yours"], gathered: ["waits for the others", "good"], "to-land": ["ready for you to land", "yours"],
   "needs-owner": ["needs you", "yours"], working: ["under way", "run"], closed: ["closed", "good"], trashed: ["in the trash", ""], damaged: ["damaged", "bad"],
 };
 /** How a merged walk's change stands on the machine. */
@@ -14,7 +14,7 @@ export const MACHINE = {
 };
 /** The same words for what waits as for how it stands. */
 export const LABELS = {
-  approve: STATES.posted[0], question: STATES.waiting[0], addendum: STATES.amending[0], "not landed": "not in your repo yet", look: STATES.held[0], failed: STATES.failed[0], stopped: STATES.stopped[0],
+  approve: STATES.posted[0], question: STATES.waiting[0], addendum: STATES.amending[0], "not landed": "not in your repo yet", look: STATES.held[0], "to land": STATES["to-land"][0], failed: STATES.failed[0], stopped: STATES.stopped[0],
   "to-apply": MACHINE["to-apply"][0], "rolled-back": MACHINE["rolled-back"][0], broken: MACHINE.broken[0],
   drive: "you guide it", quiet: "may be stuck", "no word": "no word from its machine", "cannot start": "cannot start", close: "ready to close", damaged: "damaged",
 };
@@ -39,7 +39,7 @@ const DID = {
   "sent-back": "sent the draft back", proposed: "asked to change its plan", declined: "declined the change to its plan", gathered: "put the work with that of the other walks",
   landing: "had this walk put the work of all walks together",
   posted: "posted the request", started: "started", asked: "asked", answered: "answered", "handed-in": "handed in its work", returned: "sent the work back",
-  held: "kept the work for your review", merged: "added the work to its repo", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
+  held: "kept the work for your review", "handed-over": "put the work on a branch for you to land", merged: "added the work to its repo", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
   applying: "applied the change to the machine", "not-applied": "could not begin to apply the change", applied: "ran the scripts, and the result passed its test", "rolled-back": "ran the scripts, which failed, and undid them",
   undoing: "asked to undo the change", "not-undone": "could not begin to undo the change", undone: "undid the change", broken: "ran the scripts, which failed, and could not undo all of it", "set-aside": "set the change aside",
   trashed: "moved the epic to the trash", restored: "took the epic out of the trash", tried: "tried what the plan has to pass",
@@ -86,7 +86,7 @@ export function counts(epic) {
 const NEXT = {
   posted: ["Your turn: read the plan, then approve it."], amending: ["Your turn: it asks to change its plan. Sign the change, or decline it."],
   gathered: ["Nothing to do. Its work is done, and waits for the epic's other walks.", true], waiting: ["Your turn: answer its question."], checking: ["Nothing to do. Its work is being checked.", true],
-  held: ["Your turn: look at what it changes, then accept it or ask for changes."], failed: ["Your turn: it failed. Approve it again, or leave it."], stopped: ["Your turn: it was stopped. Approve it again, or leave it."],
+  held: ["Your turn: look at what it changes, then accept it or ask for changes."], "to-land": ["Your turn: land its work, the way this repo does it."], failed: ["Your turn: it failed. Approve it again, or leave it."], stopped: ["Your turn: it was stopped. Approve it again, or leave it."],
   "to-apply": ["Your turn: read its scripts, then apply them to the machine or set them aside."], applying: ["Nothing to do. It is being applied to the machine.", true], applied: ["Nothing to do. It is live on the machine.", true],
   "rolled-back": ["Your turn: it failed on the machine and was undone. Look at what its scripts said."], undoing: ["Nothing to do. It is being undone.", true], undone: ["Nothing to do. It was undone, and can be applied again.", true],
   broken: ["Your turn: put the machine right by hand, then say that you have."], "set-aside": ["Nothing to do. It was set aside, and can be applied later.", true],
@@ -132,8 +132,8 @@ export function inOrder(walks) {
 
 export const canApprove = walk => ["posted", "failed", "stopped"].includes(walk.state);
 export const hasSession = walk => ["running", "waiting", "checking"].includes(walk.state === "amending" ? walk.before : walk.state);
-export const canStop = walk => ["approved", "running", "waiting", "checking", "held", "amending"].includes(walk.state);
-export const isBusy = epic => epic.walks.some(w => hasSession(w) || w.state === "held" || ["applying", "undoing"].includes(w.machine));
+export const canStop = walk => ["approved", "running", "waiting", "checking", "held", "to-land", "amending"].includes(walk.state);
+export const isBusy = epic => epic.walks.some(w => hasSession(w) || ["held", "to-land"].includes(w.state) || ["applying", "undoing"].includes(w.machine));
 export const isDone = epic => epic.walks.every(w => w.state === "merged" && !["to-apply", "applying", "undoing", "rolled-back", "broken"].includes(w.machine));
 
 /** What becomes of a walk unless the owner chooses otherwise: what the verdict on its card proposes, and `manual` without one. */
@@ -225,7 +225,7 @@ export function brief(walk) {
   const got = walk.risk.card, { repo, machine } = walk.card, open = openQuestions(walk).length, warnings = walk.preflight?.warnings.length;
   return [
     got ? got.verdict === "auto" ? "The agent works alone: low risk" : `You guide it: ${(got.reasons[0] || "").split("\n")[0]}` : risk(walk, "card")[0],
-    [`${walk.review.kind} review`, open && count(open, "open question"), warnings && count(warnings, "warning")].filter(Boolean).join(" \u00b7 "),
+    [walk.review.kind === "own" ? "the repo's own review" : `${walk.review.kind} review`, open && count(open, "open question"), warnings && count(warnings, "warning")].filter(Boolean).join(" \u00b7 "),
     [repo && repo !== "lab" ? `repo ${repo}` : "", machine && machine !== "main" ? `machine ${machine}` : ""].filter(Boolean).join(" \u00b7 "),
   ].filter(Boolean);
 }
@@ -276,19 +276,23 @@ export const REVIEWS = {
   standard: ["Standard", "Other agents look at the design, at the tests and at the code, and one looks at the result afresh."],
   precise: ["Precise", "Other agents look at every step. For saved data and for what other things rely on."],
   security: ["Security", "As standard, and one more agent looks for ways to misuse it."],
+  own: ["The repo's own", "The reviews that the repo's own skill asks for. Its report says which were made."],
 };
-const STRICT = ["security", "precise", "standard", "light"];
+/** The kinds of review that can be chosen for a walk. */
+// @spec WORK-WAYS-040
+export const kinds = walk => Object.keys(REVIEWS).filter(kind => kind !== "own" || walk.way?.skill);
+const STRICT = ["security", "precise", "standard", "own", "light"];
 export const ROLES = { driver: "Does the work", reviewer: "Reviews on the way", worker: "Builds for it", final: "Reviews the result" };
 
 /** What is chosen beforehand for an addendum: the stricter of what was approved and what the new card would get. */
 export function stricter(walk) {
   const { mode, review } = walk.agreed;
-  return { mode: mode === "manual" || proposed(walk) === "manual" ? "manual" : "auto", review: STRICT.find(kind => kind === review || kind === walk.review.kind) };
+  return { mode: mode === "manual" || proposed(walk) === "manual" ? "manual" : "auto", review: STRICT.find(kind => kinds(walk).includes(kind) && (kind === review || kind === walk.review.kind)) };
 }
 
 /** What is signed for a walk. */
 export function choice(epic, walk, { mode, review, models }) {
-  return { card: (walk.proposal ?? walk).sha256, asked: epic.asked, lands: epic.lands, mode, verdict: verdict(walk), preflight: walk.preflight?.value ?? "none", review, tool: "claude-code", models, way: "merge", ...(walk.proposal ? { from: walk.sha256 } : {}) };
+  return { card: (walk.proposal ?? walk).sha256, asked: epic.asked, lands: epic.lands, mode, verdict: verdict(walk), preflight: walk.preflight?.value ?? "none", review, tool: "claude-code", models, way: "merge", ...walk.way, ...(walk.proposal ? { from: walk.sha256 } : {}) };
 }
 
 /** Which card has been read: another card under the same name is another card. */
@@ -355,8 +359,9 @@ export function told(event, owner) {
   if (event.kind === "advised") return ["lid-homelab looked for what would let the agent do it alone", said];
   if (event.kind === "tried") return [`${who} ${DID.tried}`, [...event.checks, event.try].filter(e => e?.ended).map(e => e.said).filter(Boolean).join("\n")];
   if (event.kind === "revised") return [`${who} changed the draft, which is now version ${event.revision}`, said];
-  if (["approved", "amended"].includes(event.kind)) return [`${who} ${event.kind === "approved" ? "approved" : "signed the change to its plan"}: ${event.mode === "auto" ? "agent works alone" : "you guide it"}${event.review ? `, ${event.review} review` : ""}${event.verdict === event.mode ? "" : event.verdict === "none" ? ", before the risk check was done" : ", against the advice of the risk check"}`, said];
-  return [`${who} ${DID[event.kind] ?? event.kind}`, said];
+  if (["approved", "amended"].includes(event.kind)) return [`${who} ${event.kind === "approved" ? "approved" : "signed the change to its plan"}: ${event.mode === "auto" ? "agent works alone" : "you guide it"}${event.review ? `, ${event.review === "own" ? "the repo's own" : event.review} review` : ""}${event.verdict === event.mode ? "" : event.verdict === "none" ? ", before the risk check was done" : ", against the advice of the risk check"}`, said];
+  if (event.landed) return [event.by === "owner" ? `${who} said that the work has landed` : `${who} found the work on its branch, where you landed it`, said];
+  return [`${who} ${DID[event.kind] ?? event.kind}`, said || (event.branch ?? "")];
 }
 
 /** How long ago, in words; the whole time is shown beside it. */

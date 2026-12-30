@@ -7,14 +7,14 @@ description: Carry out one approved walk of a lid-homelab, from its card to work
 
 You make the one change on the card. This folder has the owner's repo, on a branch of its own. Nothing here touches the owner's copy or the machine. What the machine needs you ship as a change: load the skill `change`.
 
-Start with `lid-homelab walk card`. Then read the design documents it touches, and load the skill `linked-intent-dev`.
+Start with `lid-homelab walk card`. When it shows a `skill` or `prepare`, read `own-way.md` beside this file. Then read the design documents it touches, and load the skill `linked-intent-dev`.
 
 ## The commands
 
 | Command | Use it |
 |---|---|
-| `lid-homelab walk card` | To see the card, your mode, the risk, the reviews and the models |
-| `lid-homelab walk ask "<question>"` | To ask the owner. It waits, which can take hours |
+| `lid-homelab walk card` | To see the card, your mode, the risk, reviews and models |
+| `lid-homelab walk ask "<question>"` | To ask the owner. It waits, maybe for hours |
 | `lid-homelab walk amend <file>` | To have the card changed. It waits too |
 | `lid-homelab walk hand-in` | When all is committed and reviewed |
 | `lid-homelab walk wait` | When one of these was cut off |
@@ -25,7 +25,7 @@ When a command that waits outlasts your tool's time limit, run `lid-homelab walk
 
 ## In `auto` mode
 
-The owner approved this walk to run by itself. That is LID's authorization to consolidate its stops, for this change alone. In their place come the reviews that the card's command lists. Read `reviews.md` beside this file first.
+The owner approved this walk to run by itself. That is LID's authorization to consolidate its stops, for this change alone. In their place come the reviews that are listed. Read `reviews.md` beside this file first.
 
 1. **Design and specs.** New specs take the `numbers` that the card gives for their prefix. Reviews: `design`, `specs`, `edges`.
 2. **Tests that fail** for the right reason. Review: `tests`.
@@ -36,11 +36,11 @@ The owner approved this walk to run by itself. That is LID's authorization to co
 
 Make the reviews that are listed, and no others. Have a fresh agent on the model `worker` write tests and code from your specs, and look at what it made.
 
-When work comes back, have what you change looked at too, and tell of it in the report.
+When work comes back, have what you change looked at, and tell of it in the report.
 
 ## In `manual` mode
 
-The owner drives. Say in a few lines how you would go about it, and wait. Stop wherever LID says to, and hand in when the owner says so. The listed reviews and the report are due here too (`reviews.md`): have each review made before you show the owner that step. Where they look themselves, or want one left out, its row says that.
+The owner drives. Say in a few lines how you would go about it, and wait. Stop wherever LID says to, and hand in when the owner says so. The reviews and the report are due here too: have each made before you show the owner that step. Where they look themselves, or want one left out, its row says that.
 
 ## Ask, or decide
 

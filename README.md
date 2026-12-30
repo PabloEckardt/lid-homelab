@@ -76,6 +76,8 @@ A walk that has a question, whose work you should look at, or that failed, stand
 
 Walks can work in other git repos of yours too. Name each in `/etc/lid-homelab/config.toml`, as [config.example.toml](config.example.toml) shows, and restart the desk with `sudo systemctl restart lid-homelab-desk`. The repo has to be on this machine and belong to you, and nobody else may be able to write to it. There you can also name the paths that call for a precise or a security review.
 
+A repo may have its own way of doing things, and keeps it. In the same place you can name the skill that tells agents how to work there, the command that makes a fresh copy ready, and how you land a branch. With the last one, finished work is put on a branch of its own instead of being merged. The page says how to land it, and sees when it is there. The [design](docs/intent/work/ways/ways-design.md) has the details.
+
 ## More machines
 
 Another machine can carry walks for this one, such as one with more memory. It runs agents' sessions and nothing else: the record, the page, your repos and every decision stay here.

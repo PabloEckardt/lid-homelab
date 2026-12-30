@@ -283,6 +283,38 @@ class Repo(Base):
         self.assertNotIn("outside of any walk", said)
         self.assertTrue(self.why("mine").startswith("No walk in the record changed mine."))
 
+    # @spec WHY-032, WORK-WAYS-036
+    def test_work_that_the_owner_lands(self):
+        self.runner.ways = {"lab": {"landing": "make land"}}
+        self.epic("photos", card(scope=["services/**"]))
+        self.started()
+        self.hand({"services/films": "x\n"})
+        self.assertEqual(self.state_of(), "to-land")
+        self.has(self.why("photos/one"), "Its work is on the branch lid-homelab/photos/one, and waits for you to land it.")
+        made = self.last()["commit"]
+        self.commit(self.repo, {"services/films": "before\n"}, "of the owner's own")
+        self.commit(self.repo, {"services/films": None}, "and taken out")
+        self.git(self.repo, "merge", "-q", "--squash", made)
+        self.git(self.repo, "commit", "-q", "-m", "squashed by the pipeline")
+        self.runner.take_up()
+        self.assertEqual(self.state_of(), "merged")
+        self.git(self.repo, "branch", "-D", "lid-homelab/photos/one")
+        said = self.why("services/films")
+        self.has(said, "photos/one", "Its merge changed services/films", made[:12], "outside of any walk", "of the owner's own", "and taken out")
+        self.assertNotIn("squashed by the pipeline", said)
+
+    # @spec WHY-032
+    def test_work_that_the_owner_says_has_landed(self):
+        """Where the branch stood when they said so can be anybody's commit."""
+        self.runner.ways = {"lab": {"landing": "make land"}}
+        self.epic("photos", card(scope=["services/**"]))
+        self.started()
+        self.hand({"services/films": "x\n"})
+        self.commit(self.repo, {"services/films": "x, changed on the way\n"}, "squashed by the pipeline")
+        self.commit(self.repo, {"services/films": "y\n"}, "a hotfix by somebody else")
+        self.runner.landed("photos", "one", len(self.record.epic("photos").walks["one"].events))
+        self.has(self.why("services/films"), "photos/one", "a hotfix by somebody else")
+
     # @spec WHY-015
     def test_a_walk_and_a_file_of_one_name(self):
         self.epic("services", card("films", scope=["x/**"]))

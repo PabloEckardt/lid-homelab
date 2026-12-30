@@ -27,6 +27,7 @@ Used when an owner asks for an epic to be posted. What it settles:
 - **What is not settled is a question on the card**, with the answers to pick from and what follows from each, and not decided by the agent. The owner answers on the draft.
 - **A check that fails today** is named for each thing that only the change can bring about. A check that passes before the walk has begun does not show that it was done.
 - **What the preflight finds is the agent's to follow up,** before the owner reads the draft: it reads each file that a hint names and widens the scope where the walk has to change it, puts right a check that ended otherwise than its card says, and takes the way to `auto` that needs no word of the owner's, such as splitting off a risky part. It does so in one revision.
+- **Pushing and landing are no questions.** The skill of a repo with its own way often ends in both. No walk does either, and an agent that reads such a skill and is not told so asks the owner about it.
 - **A check needs nothing from outside the repo.** It is tried without a network and away from the machine's services.
 - **A lab repo without a commit is not a lab yet.** The owner has to go through the interview first, in a terminal and as themselves. An agent that is not told so sends them to run it inside the session, where it cannot work.
 
@@ -47,6 +48,8 @@ Used by the session the hands start. It relies on LID's own skill for how a phas
 **A fault is planted.** The last reviewer breaks the work twice in a copy and looks whether the tests notice.
 
 **It asks** when the answer is the owner's to give: the card can be read in two ways that lead to different work, it would go against a design document, or it cannot be undone. Where the card says `narrow`, it takes the narrower of two readings instead and writes that down. **It proposes an addendum** when the change needs a file outside its scope or its checks are wrong, since an answer in words does not widen what the desk lets through. It asks one question, with the choices and what follows from each. It does not ask what it can find out.
+
+**A repo with its own way** (Ways) has a file beside the skill too, `own-way.md`. It says which of the two skills counts for what, and what no skill of a repo changes: the folder, the branch, that nothing is pushed or landed, how the owner is asked, and the report. A session reads it only where its card shows such a way.
 
 **It leaves a report** of one page in the repo, in the form that Review gives, and the desk returns work without it.
 

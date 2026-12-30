@@ -5,10 +5,10 @@ Design: docs/intent/work/review/review-design.md
 from . import rules
 from .merge import in_scope, is_obeyed, overlaps
 
-KINDS = ("light", "standard", "precise", "security")
+KINDS = ("light", "standard", "precise", "security", "own")
 # The reviews that each kind asks for, in their order.
 REVIEWS = {"light": ("final",), "standard": ("design", "tests", "code", "final"), "precise": ("design", "specs", "edges", "tests", "code", "final"),
-           "security": ("design", "tests", "code", "hostile", "final")}
+           "security": ("design", "tests", "code", "hostile", "final"), "own": ()}
 LAST = ("final", "whole")  # those of the model that the owner signed as `final`
 FOUND = {"security": (rules.NETWORK, rules.SECRETS, rules.RIGHTS, rules.EXPOSURE, rules.ITSELF), "precise": (rules.STORAGE, rules.BACKUPS)}
 
@@ -17,6 +17,8 @@ FOUND = {"security": (rules.NETWORK, rules.SECRETS, rules.RIGHTS, rules.EXPOSURE
 def reviews_of(kind, others=()):
     """The names of the reviews that a walk of this kind gets; others: the kinds of the walks that it lands. Those after `final` are of the joined work, so
     one can be there twice."""
+    if set(others) == {kind} == {"own"}:  # @spec WORK-WAYS-009
+        return ()
     more = [review for review, of in (("edges", "precise"), ("hostile", "security")) if of in (kind, *others)]
     return (*REVIEWS[kind], *((*more, "whole") if others else ()))
 
@@ -28,6 +30,8 @@ def propose(card, lists, own=()):
         for path in card["scope"]:
             if overlaps([path], lists[kind]) or kind == "security" and is_obeyed(path) or not is_document(path) and any(why in reasons for why, _ in rules.of_path(path, tuple(own))):
                 return kind, path
+    if lists.get("skill"):  # @spec WORK-WAYS-007
+        return "own", None
     return ("light" if all(is_document(path) or lies_in(path, lists["light"]) for path in card["scope"]) else "standard"), None
 
 

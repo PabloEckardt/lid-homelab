@@ -15,7 +15,7 @@ MAX_BUNDLE = 512 * 1024 * 1024
 PIECE = 256 * 1024
 # The form of what another machine's hands and sessions ask, and of the answers. It is counted up with every change of either, so that two machines with
 # different versions of the package do not misread each other.
-FORM = 1
+FORM = 2
 
 
 class Broken(Exception):

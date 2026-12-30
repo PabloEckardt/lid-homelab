@@ -5,6 +5,7 @@ Design: docs/intent/work/runner/runner-design.md, "Taking work back" and "Mergin
 """
 import contextlib
 import functools
+import itertools
 import os
 import posixpath
 import re
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+from collections import Counter
 from pathlib import Path
 
 from .record import MARKS, is_commit, marks, text_problem
@@ -32,6 +35,9 @@ LINK, SUBMODULE, NOTHING = "120000", "160000", "000000"
 MOST_COMMITS = 1000
 LARGE = 200 * 1024 * 1024
 SHOWN = 20
+LOOKS = 100
+SEARCH = 5      # and for that many seconds
+MOST_TEXT = 4 * 2 ** 20  # of a file whose lines are compared
 LIMIT = 60
 CHECKOUT_LIMIT = 1800
 MOST_SAID = 32 * 1024 * 1024
@@ -103,6 +109,11 @@ class Verdict:
 def gathering(epic):
     """The ref with the joined work of an epic whose walks land together."""
     return f"refs/lid-homelab/epic/{epic}"
+
+
+def over(epic, walk):
+    """The ref under which the desk keeps the merge that it handed over."""
+    return f"refs/lid-homelab/over/{epic}/{walk}"
 
 
 def full(name):
@@ -269,9 +280,11 @@ class Lab:
     # @spec WORK-RUNNER-042, WORK-RUNNER-043, WORK-RUNNER-044, WORK-RUNNER-045, WORK-RUNNER-046, WORK-RUNNER-047, WORK-RUNNER-048, WORK-RUNNER-049
     # @spec WORK-RUNNER-052, WORK-RUNNER-053
     # @spec WORK-RUNNER-075, WORK-RUNNER-076
-    def judge(self, commit, base, scope, into, mode, gathered=None):
+    def judge(self, commit, base, scope, into, mode, gathered=None, moves=True, before=()):
         """What becomes of the work. Both what its commits did and what the merge would do to the branch are held to the card.
-        gathered: for work that lands an epic, the commit with all that is gathered. All of that is judged then, and none needs to be added."""
+        gathered: for work that lands an epic, the commit with all that is gathered. All of that is judged then, and none needs to be added.
+        moves: whether the merge will move the branch, and with it the owner's checkout of it.
+        before: the merges of the same walk's work that the owner was to land."""
         tip, returned, held, blocked = self.tip(into), [], [], []
         if self.git("merge-base", "--is-ancestor", gathered or base, commit, ok=(0, 1))[0]:
             return Verdict(["it lacks some of the work that is gathered; refresh, and merge what that brings" if gathered else
@@ -290,6 +303,13 @@ class Lab:
             returned.append(f"these files are outside the card's scope: {names(outside)}")
         if code:
             returned.append(f"it does not merge into {called(into)} as it is now; these files conflict: {names(conflicts)}")
+        # @spec WORK-WAYS-042
+        if missing := self.left_out(tip, tree or self.text("rev-parse", f"{tip}^{{tree}}"), before):
+            why = f"{called(into)} has had commits of this work before and took back what they did, so git leaves that out of a merge, and these files lack something of it: {names(missing)}"
+            if self.git("merge-base", "--is-ancestor", tip, commit, ok=(0, 1))[0]:  # it has not
+                returned.append(f"{why}. Refresh, merge what that brings, bring back there what the walk still needs, as with git revert of the commit that took it back, and hand it in again")
+            else:  # its session has seen that, so it may have left it out on purpose
+                held.append(f"{why}. Look whether that is meant")
         if mode == "manual":
             held.append("you guide this walk, so its work waits for your review")
         obeyed = {path for path, _, _ in changes if is_obeyed(path)}
@@ -303,7 +323,7 @@ class Lab:
         written = sum(sizes.get(blob, 0) for _, _, blob in changes)  # one object may stand under many names
         if written > LARGE:
             held.append(f"its files are large, {written // 2 ** 20} MiB in all")
-        if not code:
+        if not code and moves:  # @spec WORK-WAYS-022
             try:
                 mine = self.in_the_way(tip, tree, into)
             except TooMuch:
@@ -393,14 +413,18 @@ class Lab:
 
     # ---- Merging ----
 
-    # @spec WORK-RUNNER-060, WORK-RUNNER-061, WORK-RUNNER-062
-    def merge(self, commit, into, verdict, message):
-        """Put the very tree that was judged on the branch, if the branch still stands where it did. Returns the merge commit."""
+    def join(self, tree, parents, message):
+        """A new commit in the owner's name, on no branch yet."""
         who = {}
         for key, default in (("user.name", "lid-homelab"), ("user.email", "lid-homelab@localhost")):
             who[key] = self.text("config", key, ok=(0, 1)) or default
-        made = self.text(*(x for k, v in who.items() for x in ("-c", f"{k}={v}")), "commit-tree", verdict.tree, "-p", verdict.tip, "-p", commit,
+        return self.text(*(x for k, v in who.items() for x in ("-c", f"{k}={v}")), "commit-tree", tree, *(x for parent in parents for x in ("-p", parent)),
                          "-F", "-", data=message.encode())
+
+    # @spec WORK-RUNNER-060, WORK-RUNNER-061, WORK-RUNNER-062
+    def merge(self, commit, into, verdict, message):
+        """Put the very tree that was judged on the branch, if the branch still stands where it did. Returns the merge commit."""
+        made = self.join(verdict.tree, (verdict.tip, commit), message)
         where = self.checked_out(into)
         if where:
             code, _ = self.git("merge", "-q", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", made, ok=(0, 1, 2, 128),
@@ -417,9 +441,108 @@ class Lab:
         """The commit by which the desk merged this work into the branch, or None. Its message ends in `signed`."""
         for line in self.text("rev-list", "--first-parent", "--merges", "--parents", full(into), f"^{base}").splitlines():
             made, _, *others = line.split()
-            if commit in others and self.text("log", "-1", "--format=%B", made).endswith(signed.strip()):
+            if commit in others and self.says(made, signed):
                 return made
         return None
+
+    def says(self, made, signed):
+        """Whether the message of a commit ends in this."""
+        return self.text("log", "-1", "--format=%B", made).endswith(signed.strip())
+
+    # ---- Work that the owner lands ----
+
+    def handed(self, epic, walk):
+        """{branch: [its commit, and the parents of that]} of those that the desk has made for a walk's work, or that have such a name."""
+        out = self.text("for-each-ref", "--format=%(refname:lstrip=2) %(objectname) %(parent)", f"refs/heads/lid-homelab/{epic}/")
+        found = {name: commits for name, *commits in map(str.split, out.splitlines())}
+        return {name: commits for name, commits in found.items() if re.fullmatch(rf"{re.escape(f'lid-homelab/{epic}/{walk}')}(\.[0-9]+)?", name)}
+
+    # @spec WORK-WAYS-020, WORK-WAYS-021
+    def hand_over(self, commit, verdict, message, epic, walk):
+        """Put the very tree that was judged on a new branch, as a merge into where the other one stands. Returns (the merge commit, the new branch)."""
+        made, there = self.join(verdict.tree, (verdict.tip, commit), message), self.handed(epic, walk)
+        name = f"lid-homelab/{epic}/{walk}"
+        branch = next(b for b in itertools.chain([name], (f"{name}.{n}" for n in itertools.count(2))) if b not in there)
+        self.git("update-ref", "-m", "lid-homelab: handed over", over(epic, walk), made)
+        self.git("update-ref", "-m", "lid-homelab: handed over", full(branch), made, "")  # and not where there is one by now
+        return made, branch
+
+    # @spec WORK-WAYS-035
+    def handed_over(self, commit, epic, walk, signed, known):
+        """(the merge, its branch) of this work where a stop came before that was written down, or None. known: the merges that were."""
+        for branch, (made, *parents) in self.handed(epic, walk).items():
+            if (made not in known and parents[1:] == [commit] and self.says(made, signed)
+                    and self.try_merge(parents[0], commit)[1] == self.text("rev-parse", f"{made}^{{tree}}")):
+                self.git("update-ref", "-m", "lid-homelab: handed over", over(epic, walk), made)
+                return made, branch
+        return None
+
+    def joined(self, made, tree):
+        """(the files that would still change if what the desk's merge changed were joined with a tree, those that cannot be joined). Both are taken as changes
+        to what the desk merged into, since the history also has what was taken out again."""
+        _, out = self.git("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", self.join(tree, (f"{made}^1",), "as it is"), made, ok=(0, 1))
+        whole, *files = out.decode(errors="surrogateescape").split("\0")
+        beside = {file for file in files if file}
+        return {path for path, _, _ in self.differ(tree, whole)} - beside, beside
+
+    # @spec WORK-WAYS-025, WORK-WAYS-041
+    def has_work(self, made, at, within):
+        """Whether the files at a commit have all that the desk's merge changed: True, False, or "beside others" where others have changed the same places and
+        its lines are still there. within: a folder for what git writes for this."""
+        with tempfile.TemporaryDirectory(prefix=".bundle-", dir=within) as folder:
+            aside = Lab(self.repo, folder)
+            lacks, beside = aside.joined(made, aside.text("rev-parse", "--verify", f"{at}^{{tree}}"))
+            return not lacks and all(aside.has_lines(made, at, file) for file in beside) and (not beside or "beside others")
+
+    def has_lines(self, made, at, path):
+        """Whether a file has, at a commit, every line that the desk's merge added to it, and none more of those that it took out."""
+        def lines(commit):
+            text = self.git("cat-file", "blob", f"{commit}:{path}", ok=(0, 128), most=MOST_TEXT + 1)[1]
+            return Counter(text.split(b"\n")) if len(text) <= MOST_TEXT else None
+        was, is_, now = lines(f"{made}^1"), lines(made), lines(at)
+        if None in (was, is_, now):
+            return False
+        return not (is_ - was) - now and not (was - is_) & (now - is_)
+
+    # @spec WORK-WAYS-025, WORK-WAYS-039, WORK-WAYS-041
+    def landed_at(self, made, tip, within):
+        """The commit that brought the work to a branch that stands at tip now, or None while it is not there."""
+        there, until = self.has_work(made, tip, within), time.monotonic() + SEARCH
+        if not there:
+            return None
+        whole, landed = there is True, tip
+        paths = sorted({path for path, _, _ in self.differ(f"{made}^1", made)})
+        if len(paths) > LOOKS:  # git holds every commit against each of them
+            paths = sorted({path.split("/")[0] for path in paths})[:LOOKS]
+        paths = [path for path in paths if "\n" not in path and "\r" not in path]
+        with contextlib.suppress(NotTaken):  # it is there, whichever commit brought it
+            for some in ([paths, []] if paths else [[]]):  # at last by every commit: a file may have had another name when it came
+                asked = "\n".join([landed, f"^{made}^1", "--", *some, ""]).encode(errors="surrogateescape")
+                for at in self.git("--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={LOOKS}", "--stdin", data=asked, limit=SEARCH)[1].decode().split():
+                    if time.monotonic() > until or not (there := self.has_work(made, at, within)):
+                        break
+                    whole, landed = whole or there is True, at
+                if time.monotonic() > until or not self.has_work(made, f"{landed}^1", within):
+                    break
+        return landed if whole else None
+
+    # @spec WORK-WAYS-042
+    def left_out(self, tip, tree, before):
+        """The files that lack something of this work in a tree, though the branch has had its commits and git takes them for known.
+        before: the merges of the same walk's work that were handed over, the last one first."""
+        had = next((made for made in before if not self.git("merge-base", "--is-ancestor", f"{made}^2", tip, ok=(0, 1))[0]), None)
+        gone = self.joined(had, self.text("rev-parse", f"{tip}^{{tree}}"))[0] if had else set()  # by the branch, and not by the session
+        return gone and gone & self.joined(had, tree)[0]
+
+    # @spec WORK-WAYS-031
+    def drop(self, branch, made):
+        """Remove a branch that the desk has made. Whether that is settled: one that is checked out stays for now, and one that stands elsewhere is not the desk's."""
+        if self.text("for-each-ref", "--format=%(objectname)", full(branch)) != made:  # which fails where the repo is away
+            return True
+        if self.checked_out(branch) or self.is_rebased(branch):
+            return False
+        self.git("update-ref", "-d", full(branch), made, ok=(0, 1, 128))
+        return True
 
 
 def leads_out(path, target):

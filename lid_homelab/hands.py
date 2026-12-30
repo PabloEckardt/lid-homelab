@@ -22,8 +22,12 @@ ENDS, HOUR = 3, 3600
 AGAIN = 2          # seconds before the desk is tried again
 AGAIN_REFUSED = 10  # and when it has said no to the question itself
 SCREEN = 1500
-START = ("Use the lid-homelab:walk skill. You are walk {walk} of epic {epic}, in {mode} mode, and this folder is yours alone. "
-         "Run `lid-homelab walk card` to see what the walk is to do.")
+START = ("Use the lid-homelab:walk skill. You are walk {walk} of epic {epic}, in {mode} mode, and this folder is yours alone.")
+CARD = " Run `lid-homelab walk card` to see what the walk is to do."
+PREPARE = " Before anything else, run `{prepare}` in this folder, which makes it ready to work in. What it leaves that git does not ignore, list in .git/info/exclude."
+SKILL = (" This repo has its own way of doing a walk: read .claude/skills/{skill}/SKILL.md in this folder, whole, and work as it says, with the card for whatever arguments it asks for. "
+         "The skill lid-homelab:walk counts for the card, questions, addenda, commits, branches and folders, the report, handing in and landing.")
+LISTED = " The reviews are those that the card lists, whatever the repo's skill says of reviews."
 LANDS = " The work of the epic's other walks is gathered, and it falls to this one to land it: run `lid-homelab walk refresh`, merge what it brings, and review and try the whole."
 MANUAL = " The owner drives this walk: read the card, say in a few lines how you would go about it, and wait for the owner to answer here."
 GO_ON = "Your session was cut off and has been brought back. Look at what is committed and what is not, and go on with the walk."
@@ -53,11 +57,21 @@ def fit(text):
     return "\n".join(line for line in lines if line.strip())[-SCREEN:] or "nothing"
 
 
+# @spec WORK-WAYS-001, WORK-WAYS-002, WORK-WAYS-010
+def first_prompt(epic, walk, mode, told):
+    """What a session is told at its start. told: what the desk said of the walk."""
+    skill, prepare = told.get("skill"), told.get("prepare")
+    parts = [START.format(epic=epic, walk=walk, mode=mode), prepare and PREPARE.replace("{prepare}", prepare), CARD, skill and SKILL.format(skill=skill), skill and told.get("review") != "own" and LISTED,
+             told.get("landing") and LANDS, mode == "manual" and MANUAL]
+    return "".join(filter(None, parts)).rstrip(";")  # tmux ends a command at an argument that ends in one
+
+
 class Hands:
     def __init__(self, work, path=wire.SOCKET, claude="/usr/bin/claude", tmux="/usr/bin/tmux"):
         self.work, self.path, self.claude, self.program = Path(work), path, claude, tmux
         self.begins = {}   # (epic, walk): (the session's ID, when it has to have begun)
         self.ends = {}     # (epic, walk): when its session was found ended
+        self.ended = set() # (epic, walk) whose session the desk has had ended, since it was last brought back
         self.stop = threading.Event()
         self.said = None
 
@@ -136,8 +150,7 @@ class Hands:
         if prompt and transcript(session):
             args = ["--resume", session, prompt]
         else:
-            lands = json.loads(folder.with_name(f"{walk}.json").read_text()).get("landing")
-            args = ["--session-id", session, START.format(epic=epic, walk=walk, mode=mode) + (LANDS if lands else "") + (MANUAL if mode == "manual" else "")]
+            args = ["--session-id", session, first_prompt(epic, walk, mode, json.loads(folder.with_name(f"{walk}.json").read_text()))]
         trust(folder)
         folder.with_name(f"{walk}.model").write_text(json.dumps(model))
         if not transcript(session):
@@ -175,6 +188,8 @@ class Hands:
     def resume(self, epic, walk, session, news, model, mode, live):
         if (epic, walk) in live:
             self.end(epic, walk)
+        elif (epic, walk) in self.ended:  # @spec WORK-WAYS-033
+            self.ended.discard((epic, walk))
         else:
             now = time.monotonic()
             ends = self.ends[epic, walk] = [t for t in self.ends.get((epic, walk), []) if now - t < HOUR] + [now]
@@ -208,6 +223,7 @@ class Hands:
                     self.resume(epic, walk, job["session"], job["news"], job["model"], job["mode"], live)
                 elif do == "end":
                     self.end(epic, walk)
+                    self.ended.add((epic, walk))
             except (Trouble, OSError, ValueError, KeyError) as e:
                 self.give_up(epic, walk, str(e) or type(e).__name__)
             except wire.Refusal as e:
@@ -295,6 +311,8 @@ TOLD = {
     "landing": "The work of all of the epic's walks is gathered, and it falls to you to land it. Run `lid-homelab walk refresh` and merge what it brings. "
                "`lid-homelab walk card` prints the cards of all of these walks. Have the joined result reviewed as a whole and try it, mend what is wrong, bring your report up to date, and hand it in.",
     "held": "The work is held for the owner to look at, and there is nothing for you to do. End here.\n{said}",
+    # @spec WORK-WAYS-034
+    "handed-over": "The work is taken, and is on the branch {said} of the owner's repo. The owner lands it, by the repo's own way, and there is nothing more to do for now. End here.",
     "merged": "The work is merged as {said}. The walk is done. End here.",
     "failed": "The walk has failed. End here.\n{said}",
     "stopped": "The owner has stopped the walk. End here.",
@@ -319,7 +337,7 @@ class Session:
     # @spec WORK-RUNNER-034
     def card(self):
         told = {"epic": self.epic, **self.ask("card")}
-        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", "review", "reviews", "report", "models", "lands", "landing", "request", "done", "card", *(key for key in ("numbers", "with") if told[key]))},
+        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", *(key for key in ("skill", "prepare") if told.get(key)), "review", "reviews", "report", "models", "lands", "landing", "request", "done", "card", *(key for key in ("numbers", "with") if told[key]))},
                           indent=1, ensure_ascii=False)
 
     # @spec WORK-RUNNER-020, WORK-RUNNER-021, WORK-RUNNER-032

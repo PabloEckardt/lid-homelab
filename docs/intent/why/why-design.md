@@ -43,7 +43,7 @@ The kinds of finding, the best first. The first three are facts, and the rest ar
 
 The walks of the best rank and kind are told in full, three at most. The others are listed with a line each, twenty at most, and with how many more there are. `lid-homelab why <epic>/<walk>` tells any of them in full.
 
-Commits of the owner's own to a path in the lab repo are listed with their date, author and subject, as made outside of any walk. What an agent committed on its walk's branch belongs to the walk, and a merge that only brought in what others had done is left out.
+Commits of the owner's own to a path in the lab repo are listed with their date, author and subject, as made outside of any walk. What an agent committed on its walk's branch belongs to the walk. So does the commit by which a repo's own landing brought the work to its branch (Ways); where it took several, the ones before it are listed. A merge that only brought in what others had done is left out.
 
 **When the record has nothing,** the command says that no walk brought the thing or names it, and that it was there before or came another way. It then shows where the documents of the lab repo speak of it, five lines at most: the interview has written down what the owner knew of what was there already. When something could not be searched, it draws no conclusion from finding nothing.
 

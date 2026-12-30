@@ -428,13 +428,13 @@ function chooser(epic, w, name, start, typing) {
   if (!typing || !offered.has(name) || start.mode === "manual") offered.set(name, start.mode);
   const mode = given(`${name}-mode`) || offered.get(name), review = given(`${name}-review`) || start.review, { offered: list } = S.view.models;
   const models = Object.fromEntries(Object.keys(V.ROLES).map(role => [role, given(`${name}-model-${role}`) || start.models[role]]));
-  const ways = [["auto", "The agent works alone", `It starts by itself. When the checks find nothing, its work is added to ${V.home(w)} without asking you again.`],
-    ["manual", "I guide it", "You work with the agent in its terminal, and look at the result before it is added."]];
-  const why = walk => walk.review.path ? `Proposed: ${walk.review.kind}, because of ${walk.review.path}` : `Proposed: ${walk.review.kind}`;
+  const ways = [["auto", "The agent works alone", `It starts by itself. When the checks find nothing, its work is ${w.over ? `put on a branch in ${V.home(w)} for you to land` : `added to ${V.home(w)} without asking you again`}.`],
+    ["manual", "I guide it", `You work with the agent in its terminal, and look at the result before it ${w.over ? "is given to you to land" : "is added"}.`]];
+  const why = walk => walk.review.kind === "own" ? `Proposed: the repo's own, from its skill ${walk.way.skill}` : walk.review.path ? `Proposed: ${walk.review.kind}, because of ${walk.review.path}` : `Proposed: ${walk.review.kind}`;
   return [[riskOf(w, "card"), wayOf(epic, w), choose(`${name}-mode`, `How ${w.name} is done`, ways, mode),
     // @spec WORK-PAGE-053
     V.against(w, mode) ? el("p", { className: "against", textContent: V.against(w, mode) }) : null,
-    el("div", { className: "more" }, pickFrom(`${name}-review`, "Kind of review", Object.entries(V.REVIEWS).map(([kind, [words]]) => [kind, words]), review, "review"), el("p", { className: "quiet", textContent: V.REVIEWS[review][1] }), el("p", { className: "small", textContent: why(w) }),
+    el("div", { className: "more" }, pickFrom(`${name}-review`, "Kind of review", V.kinds(w).map(kind => [kind, V.REVIEWS[kind][0]]), review, "review"), el("p", { className: "quiet", textContent: V.REVIEWS[review][1] }), el("p", { className: "small", textContent: why(w) }), w.way?.skill ? el("p", { className: "quiet", textContent: `The agent works as the repo's own skill ${w.way.skill} says.` }) : null,
       fold(`models-${name}`, `Models: ${models.driver} does the work`, [el("p", { className: "quiet" }, "lid-homelab starts the agent with the first of these. The others, and the kind of review, are what the agent is told to do. ", tip("models", name)),
         el("div", { className: "models" }, Object.entries(V.ROLES).map(([role, words]) => pickFrom(`${name}-model-${role}`, words, list, models[role])))])),
   ], V.choice(epic, w, { mode, review, models })];
@@ -498,7 +498,7 @@ function approval(epic, walks) {
   return panel("Your decision", el("fieldset", { className: "picks" }, el("legend", { className: "unseen", textContent: "Walks to approve" }), picks),
     // @spec WORK-PAGE-072
     together ? el("p", { textContent: "These walks are approved together, since their work is added all at once. The walk done last puts it together: it may change the files of all of them, so the model that does its work counts for the whole. When all are done, the whole is reviewed once more." }) : null,
-    el("p", {}, `Approving lets the agent start, without admin rights. Its work goes into ${[...new Set(chosen.map(V.home))].join(" and ") || "your lab repo"} `, tip("repo"), ". Scripts that need root come back to you first."),
+    el("p", {}, `Approving lets the agent start, without admin rights. Its work goes into ${[...new Set(chosen.map(w => w.over ? `a branch of its own in ${V.home(w)}` : V.home(w)))].join(" and ") || "your lab repo"} `, tip("repo"), ". Scripts that need root come back to you first."),
     form(key, { words: `Approve ${V.count(chosen.length, "walk")}`, main: true, fields: [pass(key)], action: "approve", make, blocked, done: "Approved. The agent starts by itself." }),
     form(`back-${epic.name}`, { words: "Send it back", tells: "Or have the plan changed. An agent changes it, and you see what is different.", fields: [[`back-${epic.name}`, "What should be different?"]], action: "send-back",
       make: () => written(`back-${epic.name}`, { epic: epic.name, of: epic.revision, text: given(`back-${epic.name}`) }), done: "Sent back." }));
@@ -634,7 +634,7 @@ function acceptForm(epic, walk, got) {
     changed ? el("div", { className: "told bad" }, el("p", { textContent: "The repo has changed since you opened this, and accepting would now change something else than you were shown. Look at the changes above again." }),
       el("button", { type: "button", id: `again-${epic.name}/${walk.name}`, textContent: "I have looked again", onclick: () => { looked.set(hold, effect); draw(); } })) : null,
     form(key, { words: "Accept this work", main: true, done: "Accepted.",
-      tells: `Adds these changes to ${walk.card.merge_into} in ${V.home(walk)}.${walk.lands ? " This is the work of all walks of the epic." : ""}${shown && shown.files.some(f => f.startsWith("changes/")) ? " Its scripts do not run yet. You decide that next." : ""}`, fields: [pass(key)], action: "accept", blocked,
+      tells: `${walk.over ? `Puts these changes on a branch in ${V.home(walk)}, for you to land on ${walk.card.merge_into}.` : `Adds these changes to ${walk.card.merge_into} in ${V.home(walk)}.`}${walk.lands ? " This is the work of all walks of the epic." : ""}${shown && shown.files.some(f => f.startsWith("changes/")) ? " Its scripts do not run yet. You decide that next." : ""}`, fields: [pass(key)], action: "accept", blocked,
       make: () => ({ epic: epic.name, walk: walk.name, card: walk.sha256, commit: shown.commit, tip: shown.tip, tree: shown.tree, password: given(`${key}-password`) }) }));
 }
 
@@ -698,6 +698,8 @@ function walkScreen(epic, walk) {
   if (walk.state === "waiting") left.push(panel("It asks", text(last.question),
     form(`answer-${key}`, { words: "Answer", main: true, fields: [[`answer-${key}`, "Your answer"]], action: "answer", make: () => written(`answer-${key}`, { ...about, text: given(`answer-${key}`) }), done: "Answered. The agent goes on." })));
   if (walk.state === "held") left.push(el("section", { className: "box warn" }, label("Why it waits for you"), text(last.reasons.join("\n"))));
+  // @spec WORK-WAYS-023, WORK-WAYS-026
+  if (walk.landing) left.push(el("section", { className: "box warn", id: "landing" }, label("How it gets there"), text(walk.landing.text), walk.landing.how ? command(`land-${key}`, walk.landing.how) : null));
   if (["failed", "stopped"].includes(walk.state) && last.reason) left.push(el("section", { className: "box warn" }, text(last.reason)));
   if (walk.state === "amending" && !epic.over) left.push(addendum(epic, walk, about));
   if (walk.amendable && !epic.over) left.push(amending(epic, walk));
@@ -705,7 +707,9 @@ function walkScreen(epic, walk) {
   if (V.hasSession(walk)) left.push(el("section", { className: "stack" }, label("Its session", "session"), command(key, `lid-homelab attach ${epic.name} ${walk.name}`),
     // @spec WORK-PAGE-083
     el("p", { className: "quiet", textContent: `Run this on ${(walk.card.machine ?? "main") === "main" ? "the lab machine" : `the machine ${walk.card.machine}`} to open it. All it shows comes from the agent, so never type a password there.` })));
-  const decide = walk.state !== "held" ? null : Object.assign(panel("Your decision", acceptForm(epic, walk, got),
+  const decide = !["held", "to-land"].includes(walk.state) ? null : Object.assign(panel("Your decision", walk.state === "held" ? acceptForm(epic, walk, got)
+    // @spec WORK-WAYS-027
+    : form(`landed-${key}`, { words: "It has landed", tells: `This page sees that by itself, unless the work was changed on the way. Say so only when ${walk.card.merge_into} has it.`, action: "landed", make: () => about, done: "Noted. What waited for it goes on." }),
     form(`return-${key}`, { words: "Ask for changes", tells: "Or have it changed. The agent goes on, and hands its work in again.", fields: [[`return-${key}`, "What should be different?"]], action: "return", make: () => written(`return-${key}`, { ...about, text: given(`return-${key}`) }), done: "Sent back to the agent." })), { id: "decide" });
   const plan = [label("The plan", "plan"), cardText(epic, walk)[1]], live = ["applied", "applying", "undoing"].includes(walk.machine);
   return [

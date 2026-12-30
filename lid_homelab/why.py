@@ -29,7 +29,7 @@ UNITS = (".service", ".timer", ".socket", ".path", ".mount", ".target", ".contai
 MACHINE = {"to-apply": "waits for you to apply it", "set-aside": "was set aside by you", "applying": "is being applied", "applied": "is applied",
            "rolled-back": "was tried and taken back", "undoing": "is being undone", "undone": "was undone", "broken": "is broken: it could not be taken back whole"}
 BECAME = {"not-applied": "Not applied", "applied": "Applied", "rolled-back": "Taken back", "not-undone": "Not undone", "undone": "Undone", "broken": "Broken", "set-aside": "Set aside"}
-REVIEWS = {"light": "a light review", "standard": "a standard review", "precise": "a precise review", "security": "a security review"}
+REVIEWS = {"light": "a light review", "standard": "a standard review", "precise": "a precise review", "security": "a security review", "own": "the reviews that the repo's own skill asks for"}
 PARTS = {"change": "what it changes", "validate": "how to see that it works", "checks": "its checks", "try": "its try", "scope": "the files it may change"}
 UNCHECKED = "signature could not be checked with your present key."
 
@@ -269,7 +269,8 @@ class Why:
             return self.changed(epic, walk, spec), lab.text("rev-list", f"{commit}^1..{commit}", "--", spec).split()
         merged = [(f"the merge of {epic.name}/{walk.name}", epic, walk) for epic, walk in self.walks if walk.last("merged") and walk.card["repo"] == name]
         for (_, epic, walk), (changed, commits) in self.each(merge, merged):
-            of_walks |= {walk.last("merged")["commit"], *commits}
+            # @spec WHY-032
+            of_walks |= {walk.last("merged")["commit"], walk.last("merged").get("landed") if walk.last("merged")["by"] == "desk" else None, *commits}
             if changed:
                 self.hit(epic, walk, CHANGED, f"Its merge changed {plain(path or '.', 200)} in the {name} repo.")
         try:
@@ -405,7 +406,8 @@ class Why:
                 rows.append(("Report", page, None))
             rows += [("Documents" if not n else "", document, None) for n, document in enumerate(documents[:SPOKEN] + ([f"and {len(documents) - SPOKEN} more"] if len(documents) > SPOKEN else []))]
         else:
-            rows.append(("State", f"The walk is {walk.state}, and nothing of it is merged.", None))
+            on = walk.state == "to-land" and walk.last("handed-over")["branch"]
+            rows.append(("State", f"Its work is on the branch {on}, and waits for you to land it." if on else f"The walk is {walk.state}, and nothing of it is merged.", None))
         rows += self.on_the_machine(epic, walk) if walk.machine else []
         return f"{epic.name}/{walk.name}{f' (its epic is {epic.over})' if epic.over else ''}\n" + "\n".join(row(*one) for one in rows)
 

@@ -5,11 +5,11 @@ description: Post an epic to this lab's record, a draft that the owner reads, an
 
 # Post an epic
 
-An epic is something the owner asked for, with the walks that deliver it. A walk is one change to a repo, made by one agent session. A post is a draft and starts nothing. The owner reads every card, so write for them.
+An epic is something the owner asked for, with its walks. A walk is one change to a repo, made by one agent session. A post is a draft and starts nothing. The owner reads every card, so write for them.
 
 ## Before you write
 
-- **The lab repo comes first.** When it has no commit yet, there is no lab to change. The owner has to run `lid-homelab interview` themselves, in a terminal outside of Claude Code. You cannot run it, and `!` in this session does not work either.
+- **The lab repo comes first.** While it has no commit, there is no lab to change. The owner has to run `lid-homelab interview` themselves, in a terminal outside of Claude Code. You cannot run it, nor does `!` in this session.
 - **Post only when the owner has asked for this post.** You may offer; then wait.
 - **Read the design documents** that the change touches, or you cannot name its scope.
 
@@ -43,26 +43,26 @@ A JSON object, every key required and no other accepted:
 }
 ```
 
-- `request` is what the owner said, in their words. Do not improve it.
+- `request` is what the owner said, in their words.
 - `done` is what the owner will see when the whole epic works.
 - `lands`: `each` walk's work goes in when it is done; `together` when half of it would leave something broken.
-- `change` is one change that can be checked by itself. "And also" makes it two walks.
+- `change` can be checked by itself. "And also" makes it two walks.
 - `why` is what goes wrong without it.
 - `validate` is what somebody can look at.
-- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` now shows that the walk did something. Each is tried beforehand in a fresh copy of the repo, without a network or the machine's data.
+- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` shows that the walk did something. Each is tried beforehand in a fresh copy of the repo, without a network or the machine's data.
 - `try` is one real use of the result and what it works on, which must be safe, or null.
-- `scope` lists every path the change must touch, documents and tests included; `/**` covers all below a folder. Work outside it is returned.
+- `scope` lists every path the change must touch, documents and tests too; `/**` covers all below a folder. Work outside it is returned.
 - `waits_on` names walks of this epic that come first.
-- `merge_into` is a branch that exists, nearly always the main one. `repo` is `lab` unless the owner has others.
+- `merge_into` is a branch that exists, nearly always the main one. `repo` is `lab` unless the owner has others. One with its own skill is worked in that way; but pushing and landing stay the owner's, so ask nothing about them.
 - `machine` is where the agent works (`lid-homelab machine list`). What has to see the services here, or ships a change, belongs on `main`.
-- `questions` are what is the owner's to settle, with choices and what follows from each.
+- `questions` are the owner's to settle, with choices and what follows from each.
 - `unclear`: `narrow` lets the session take the narrower of two readings where it would otherwise `ask`.
 
-Never put a password, a key or a token in a card. Say plainly what a walk does to data, storage, the network, remote access or secrets, and whether it can be undone: each card is read for risk.
+Never put a password, a key or a token in a card. Say plainly what a walk does to data, storage, the network, remote access or secrets, and whether it can be undone. That is read for risk.
 
 ## Posting, and staying with it
 
-1. `lid-homelab post <file>`. A refusal names everything that is wrong. Ask before you change the owner's words.
+1. `lid-homelab post <file>`. A refusal names all that is wrong. Ask before you change the owner's words.
 2. Tell the owner its name, its walks and what you were unsure of. They answer, correct and approve on the page (`lid-homelab page` says how to open it). Never ask for the password.
 3. `lid-homelab draft <epic> --wait` returns once the checks and the risk show something for you, or the owner has done something. Run it in the background: that can take hours.
 4. Follow up every warning and hint in one revision, before the owner reads the draft: add the missing file, mend the check, leave a hint that is wrong. `to_make_it_auto` says what would let the walk run without the owner. Do that where the request stays whole, and never word a risk away.

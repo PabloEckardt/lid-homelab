@@ -52,12 +52,13 @@ What the owner agrees to with a walk:
 | `mode` | `auto` or `manual` |
 | `verdict` | The verdict on the card that the owner was shown: `auto`, `manual` or `none` (Risk) |
 | `preflight` | What the preflight had shown: `warned`, `clear` or `none` (Preflight) |
-| `review` | The kind of review: `light`, `standard`, `precise` or `security` (Review) |
+| `review` | The kind of review: `light`, `standard`, `precise` or `security` (Review), or `own` where there is a `skill` |
+| `skill` | The repo's own skill for walks, by its name; left out where the config names none (Ways) |
 | `tool` | The agent tool; `claude-code` is the only one |
 | `models` | A model for each role: `driver`, `reviewer`, `worker`, `final`, by the name the tool takes |
-| `way` | How finished work reaches its branch; `merge`, by the desk, is the only value |
+| `way` | How finished work reaches its branch: `merge`, by the desk, or `branch`, handed to the owner on a branch of its own (Ways) |
 
-**What a signature can hold an agent to.** The desk and the hands see to the card, the mode, how the work lands, the tool and the driver's model. The kind of review and the other three models are what the session is told. The desk asks for a report that names each review and its model (Review), and no program can see whether they were made. The page says so where they are chosen.
+**What a signature can hold an agent to.** The desk and the hands see to the card, the mode, how the work lands and by whom, the tool and the driver's model. The kind of review and the other three models are what the session is told. The desk asks for a report that names each review and its model (Review), and no program can see whether they were made. The page says so where they are chosen.
 
 **Nothing is approved with a question open,** and an epic that lands together is approved whole: every walk of it that is still `posted` is in the statement.
 
@@ -93,6 +94,7 @@ A wrong password is told apart from every other failure, because the owner can d
 | Form | A signature made with a key the password unlocks | A password hash the desk checks | With a hash, whoever writes the record's files approves. A signature also holds for a reader that does not trust the desk. |
 | Tool | OpenSSH's `ssh-keygen` | A Python cryptography package; GnuPG | OpenSSH is on nearly every server and signs files since version 8.0. The other two are a dependency, and a keyring to look after. |
 | One statement for | An epic's chosen walks together | Each walk | Unlocking the key is made slow on purpose, about a third of a second each time, and one act of the owner's is one entry to read later. |
+| `skill` where there is none | Left out | Empty | Statements signed before a repo had one go on being right. |
 | Keys with one value | There from the start | A new form of the statement when there is a second value | The form is checked in several places, and a statement is read years later. A value that is not known is refused either way. |
 | What is signed of a choice | All of it, spelled out | Only what differs from the config's defaults | Defaults change, and a statement is read years later. |
 | Password for tidying | No | Every act signed | Asking for it at every turn trains an owner to type it without reading. |
@@ -100,6 +102,7 @@ A wrong password is told apart from every other failure, because the owner can d
 ## Relies on
 
 - Cards, revisions, addenda, events and the epic's folder (`record` § A post, § Revisions, § An addendum, § Events, § Storage; WORK-RECORD-001, WORK-RECORD-020, WORK-RECORD-040, WORK-RECORD-050, WORK-RECORD-060). Pinned by `test_holds_for_the_card_that_was_signed` in `tests/test_approval.py`.
+- A repo's `skill` and `landing` (Config § The file; CONFIG-057). Pinned by `tests/test_ways.py`.
 - Signing with `ssh-keygen -Y` and taking a password from `SSH_ASKPASS` (OpenSSH: https://man.openbsd.org/ssh-keygen, https://man.openbsd.org/ssh). Pinned by `tests/test_approval.py`, which runs the real program.
 
 ## References

@@ -38,7 +38,7 @@ Fixed rules come first. A walk is `manual` when it deletes data, or touches stor
 
 ### Care follows what is at stake
 
-How closely a walk is reviewed is a matter of its own, beside who drives it. There are four kinds of review, from a light one for documents to one that attacks the change as an enemy would. Rules on the paths a walk may change propose the kind, because guesses made beforehand turned out to be poor, and the owner signs it with the walk. The models that build and review are chosen and signed in the same way.
+How closely a walk is reviewed is a matter of its own, beside who drives it. There are four kinds of review, from a light one for documents to one that attacks the change as an enemy would. A repo with its own skill for doing changes can bring its own reviews instead. Rules on the paths a walk may change propose the kind, because guesses made beforehand turned out to be poor, and the owner signs it with the walk. The models that build and review are chosen and signed in the same way.
 
 Every walk leaves a report of one page in the repo it changes, in plain words: what changed, who looked at it and what they found, what was tried, and what nobody checked. An owner who does not read code judges a walk by it, and so does whoever comes back to the change in a year. It is the agent's own word on its work, and is shown as that.
 

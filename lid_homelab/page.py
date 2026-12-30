@@ -49,6 +49,7 @@ ACTIONS = {
     "set-aside": ({**WALK, "seen": int}, lambda desk, a: desk.owner("set-aside", **a)),
     "answer": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("answered", a["epic"], a["walk"], a["seen"], answer=a["text"])),
     "return": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("returned", a["epic"], a["walk"], a["seen"], reason=a["text"])),
+    "landed": ({**WALK, "seen": int}, lambda desk, a: desk.landed(**a)),
     "stop": (WALK, lambda desk, a: desk.owner("stopped", **a)),
     "revise": ({"post": dict, "of": int}, lambda desk, a: desk.write_anew("owner", json.dumps(a["post"]), a["of"])),
     "send-back": ({"epic": str, "of": int, "text": str}, lambda desk, a: desk.owner("sent-back", **a)),
@@ -79,6 +80,7 @@ def waiting(epic, runner, kept=None):
         last = next((e for e in reversed(walk.events) if e["kind"] not in BESIDE), {})
         key = (epic.name, walk.name)
         label, text = {"posted": ("approve", ""), "amending": ("addendum", last.get("why")), "waiting": ("question", last.get("question")), "held": ("look", "\n".join(last.get("reasons", []))),
+                       "to-land": ("to land", walk.state == "to-land" and "\n".join(filter(None, runner.to_land(epic, walk).values()))),
                        "failed": ("failed", last.get("reason")), "stopped": ("stopped", "")}.get(walk.state, (None, None))
         waits = walk.state == "running" or epic.ready(walk.name) and key not in kept
         if walk.state == "approved" and key in runner.blocked:
@@ -121,9 +123,15 @@ def walk_view(desk, epic, walk, kept):
             "amendable": walk.state == "failed" and walk.began and not walk.amended and walk.proposed < MAX_PROPOSED}
     if walk.state == "amending":
         got["before"] = walk.before
+    if walk.state == "to-land":
+        got["landing"] = desk.runner.to_land(epic, walk)
+    whole = desk.runner.landing(epic, walk) if walk.agreed else [walk]
+    got["over"] = desk.runner.hands_over(whole)
     if walk.state in (*APPROVABLE, "amending") and not epic.over:  # @spec WORK-PAGE-063
         card = walk.in_question[0]
         got["preflight"] = desk.runner.preflight.shows(epic, walk) if walk.state in APPROVABLE else None
+        got["way"] = desk.runner.signed_way(card)  # @spec WORK-WAYS-040
+        got["over"] = got["way"]["way"] == "branch" or desk.runner.hands_over(whole[1:])
         got["review"] = dict(zip(("kind", "path"), propose(card, desk.repos.get(card["repo"], NO_LISTS), desk.own)))
     return got
 

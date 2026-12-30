@@ -29,7 +29,7 @@ Because of this there is no program that watches an agent's every command. What 
 - A *card* is what a walk is to do: its change, why, how it is validated, its scope, and the repo and branch it goes into.
 - An epic is a *draft* until the owner approves a walk of it. A *revision* is a new version of an epic's post. A card can be revised as long as no approval stands on it.
 - An *addendum* is a change to the card of a walk that is under way or has failed. The owner signs it, and the walk goes on with its work kept.
-- How an epic *lands* is how its walks' work reaches their branch: `each` by itself, or all `together`.
+- How an epic *lands* is how its walks' work reaches their branch: `each` by itself, or all `together`. In a repo that lands its own way, the owner brings it there and not the desk (Ways).
 - A repo has a *name* in the config. `lab` is the lab repo. A machine has one too, and `main` is the machine that the desk runs on.
 - A walk's *mode* is `auto`, run by an agent on its own, or `manual`, driven by the owner, who attends the session. The owner sets the mode when approving. The verdict on the card (Risk) proposes it.
 - An *approval* is a statement, signed with the owner's password, that names an epic, its walks, each walk's card, what the epic was asked for, and what the owner chose for each: its mode, its kind of review, its agent tool and the models for the four *roles*, which are the *driver* that carries the walk out, the *reviewer* of its design, tests and code, the *worker* that builds under the driver, and the *final* reviewer.
@@ -40,6 +40,7 @@ Because of this there is no program that watches an agent's every command. What 
 |---|---|---|
 | Record | `docs/intent/work/record/`: a post and its rules, its revisions, the events of an epic, the states that follow from them, and how they are stored. Owns `WORK-RECORD`. | Built |
 | Review | `docs/intent/work/review/`: the kinds of review, which one a walk gets, and the report it leaves. Owns `WORK-REVIEW`. | Built |
+| Ways | `docs/intent/work/ways/`: a repo that has its own skill, its own way to make a folder ready, or its own landing. Owns `WORK-WAYS`. | Built |
 | Preflight | `docs/intent/work/preflight/`: what is looked at and tried while a card is a draft, and the numbers a walk gets for new specs. Owns `WORK-PREFLIGHT`. | Built |
 | Approval | `docs/intent/work/approval/`: the owner's key and password, what is signed, and when an approval holds. Owns `WORK-APPROVAL`. | Built |
 | Desk | `docs/intent/work/desk/`: the owner's service and the socket agents ask it over. Owns `WORK-DESK`. | Built |

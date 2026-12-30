@@ -70,7 +70,7 @@ class Desk:
         self.names = {key: name for name, key in (machines or {}).items()}  # of the other machines, by their keys
         self.record = Record(state, repos=tuple(repos), machines=(MAIN, *self.names.values()))
         self.approval = Approval(self.record)
-        self.runner = Runner(self.record, self.approval, {name: Lab(repo["path"], others=others) for name, repo in repos.items()}, own)
+        self.runner = Runner(self.record, self.approval, {name: Lab(repo["path"], others=others) for name, repo in repos.items()}, own, ways=repos)
         self.applier = Applier(self.runner)
         self.who = {agent: AGENT, owner: OWNER, **({} if reader is None else {reader: READER})}  # None is every stranger
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
@@ -362,6 +362,11 @@ class Desk:
             if walk is not None and seen is not None and seen != len(self.runner.walk(epic, walk)[1].events):
                 raise Refused("something has happened since your page showed this; look again")
             self.record.add(epic, {"kind": kind, "by": OWNER, **({} if walk is None else {"walk": walk}), **more})
+
+    # @spec WORK-WAYS-027
+    def landed(self, epic, walk, seen):
+        with self.change():
+            self.runner.landed(epic, walk, seen)
 
     def set_password(self, new):
         with self.change():

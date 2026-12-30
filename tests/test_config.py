@@ -17,6 +17,7 @@ from lid_homelab.cli import main
 ROOT = Path(__file__).resolve().parent.parent
 MINIMAL = 'format = 1\n[owner]\nname = "Alex"\naccount = "alex"\n'
 KEYS = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + c * 43 for c in "ABC"]
+NO_WAY = {"skill": None, "prepare": None, "landing": None}
 FAR = MINIMAL + f'[main]\naddress = "192.0.2.10"\nhost_key = "{KEYS[0]}"\ncalls_this = "workshop"\n'
 
 
@@ -137,11 +138,11 @@ class Contents(unittest.TestCase):
 
     # @spec CONFIG-040
     def test_repos(self):
-        self.assertEqual(config.parse(MINIMAL.encode()).repos, {"lab": {"path": "/srv/lid-homelab/lab", "security": [], "precise": [], "light": []}})
+        self.assertEqual(config.parse(MINIMAL.encode()).repos, {"lab": {"path": "/srv/lid-homelab/lab", "security": [], "precise": [], "light": [], **NO_WAY}})
         got = config.parse((MINIMAL + '[paths]\nlab = "/data/lab"\n[repos.lab]\nsecurity = ["services/proxy/**"]\n'
                             '[repos.web-shop]\npath = "/home/alex/src/shop"\nprecise = ["api/v1.json", "db/**"]\nlight = ["notes/**"]\n').encode()).repos
-        self.assertEqual(got, {"lab": {"path": "/data/lab", "security": ["services/proxy/**"], "precise": [], "light": []},
-                               "web-shop": {"path": "/home/alex/src/shop", "security": [], "precise": ["api/v1.json", "db/**"], "light": ["notes/**"]}})
+        self.assertEqual(got, {"lab": {"path": "/data/lab", "security": ["services/proxy/**"], "precise": [], "light": [], **NO_WAY},
+                               "web-shop": {"path": "/home/alex/src/shop", "security": [], "precise": ["api/v1.json", "db/**"], "light": ["notes/**"], **NO_WAY}})
 
     # @spec CONFIG-041
     def test_bad_repos(self):
@@ -166,6 +167,17 @@ class Contents(unittest.TestCase):
         for bad in ('"a"', '["/etc/x"]', '["a/../b"]', '["**/x"]', "[3]", '[""]'):
             for key in ("security", "precise", "light"):
                 self.assertTrue(any(f"repos.lab.{key}" in p for p in problems(MINIMAL + f"[repos.lab]\n{key} = {bad}\n")), (key, bad))
+
+    # @spec CONFIG-057, CONFIG-058
+    def test_a_repos_own_way(self):
+        got = config.parse((MINIMAL + '[repos.lab]\nlanding = "ask me"\n[repos.shop]\npath = "/data/shop"\nskill = "shop-changes2"\nprepare = "pnpm install && pnpm build"\n').encode()).repos
+        self.assertEqual([[got[name][key] for key in ("skill", "prepare", "landing")] for name in ("lab", "shop")], [[None, None, "ask me"], ["shop-changes2", "pnpm install && pnpm build", None]])
+        for key, good, bad in (("skill", ("a", "a" * 64, "1-b-c"), ('""', '"A"', '"a--b"', '"-a"', '"a-"', '"a b"', '"shop:walk"', '"/a"', f'"{"a" * 65}"', "3", "[]")),
+                               ("prepare", ("make", "x" * 300), ('""', '" "', '"a\\nb"', '"a\\u202eb"', f'"{"x" * 301}"', "true")), ("landing", ("land {branch}", "Ask Alex."), ('""', '"a\\tb\\u0000"', "1"))):
+            for value in good:
+                self.assertEqual(problems(f'{MINIMAL}[repos.lab]\n{key} = "{value}"\n'), [], value)
+            for value in bad:
+                self.assertTrue(any(f"repos.lab.{key}" in p for p in problems(f"{MINIMAL}[repos.lab]\n{key} = {value}\n")), (key, value))
 
     # @spec CONFIG-050
     def test_machines(self):
@@ -386,7 +398,7 @@ class Command(unittest.TestCase):
         code, out, _ = self.config("show", MINIMAL + "[page]\nport = 9000\n")
         self.assertEqual(code, 0)
         lines = {line.split(" = ")[0]: line for line in out.splitlines()}
-        self.assertEqual(set(lines), {*design_keys(), *(f"repos.lab.{key}" for key in ("security", "precise", "light"))})
+        self.assertEqual(set(lines), {*design_keys(), *(f"repos.lab.{key}" for key in ("security", "precise", "light", "skill", "prepare", "landing"))})
         self.assertRegex(lines["page.port"], r"9000 .*set in the file")
         self.assertRegex(lines["paths.state"], r"/var/lib/lid-homelab.*default")
         _, out, _ = self.config("show", MINIMAL + '[repos.shop]\npath = "/data/shop"\nprecise = ["api/**"]\n[repos.lab]\nlight = ["notes/**"]\n')
@@ -404,7 +416,7 @@ class Command(unittest.TestCase):
         doc = tomllib.loads(example.read_text())
         keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) and t not in ("repos", "machines") for k in v} | {"format"}
         self.assertEqual(keys, set(design_keys()))
-        self.assertEqual({key for name, repo in doc["repos"].items() if name != "lab" for key in repo}, {"path", "security", "precise", "light"})
+        self.assertEqual({key for name, repo in doc["repos"].items() if name != "lab" for key in repo}, {"path", "security", "precise", "light", "skill", "prepare", "landing"})
         self.assertEqual({key for machine in doc["machines"].values() for key in machine}, {"key"})
 
     # @spec CONFIG-035

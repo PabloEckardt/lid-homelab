@@ -20,6 +20,8 @@ Who drives a walk and how it is reviewed are two questions. A new firewall rule 
 | `precise` | What others rely on: saved data, file and wire formats, what other repos use |
 | `security` | A line between what is trusted and what is not |
 
+In a repo that has a skill of its own for walks there is a fifth, `own`, whose reviews are those that the skill asks for (Ways). What follows here is about the four.
+
 ## What each kind asks for
 
 Each kind is a list of reviews, in the order in which they come. A review is one fresh agent that looks once at one thing.

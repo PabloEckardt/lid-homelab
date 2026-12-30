@@ -151,6 +151,8 @@ The merge is a commit with two parents whose tree is the very one that was judge
 
 Held work is merged once an `accept` holds for the very merge that would be made (Approval). When the branch has moved since the owner was shown the work, the merge is another one, and the owner is asked to look again. The reasons for returning it are checked again, and neither the owner's checkout nor their rebase is touched, accepted or not.
 
+Where the owner lands work by means of their own, the same merge is made and put on a branch of its own, and neither the branch it is for nor a checkout is moved (Ways). `handed-over` is written then, and `merged` once the desk finds the work there.
+
 A repo that is not there or not in the config any more, that somebody else can write to, is a shallow clone, or does not have the branch under its own name keeps a walk from starting, and the page says so. So does a machine that the config does not have any more.
 
 ## Decisions & Alternatives
@@ -181,6 +183,7 @@ A repo that is not there or not in the config any more, that somebody else can w
 ## Relies on
 
 - What may be asked for (`desk` § Who may ask for what), approvals (`approval` § When an approval holds; WORK-APPROVAL-030, WORK-APPROVAL-032).
+- When work is handed over, and when it counts as landed (`docs/intent/work/ways/ways-design.md` § Its own landing; WORK-WAYS-020, WORK-WAYS-025). Pinned by `tests/test_ways.py`.
 - Which walks are ready, amending and gathered (`record` § An addendum, § States; WORK-RECORD-022, WORK-RECORD-060). Pinned by `tests/test_runner.py`.
 - The names and folders of repos (`docs/intent/config/config-design.md` § The file; CONFIG-040). Pinned by `tests/test_desk.py`.
 - `git merge-tree --write-tree`, in git 2.38 and later (https://git-scm.com/docs/git-merge-tree).

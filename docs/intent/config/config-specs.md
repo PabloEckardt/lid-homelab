@@ -32,6 +32,8 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/cli.py`,
 - [x] **CONFIG-054**: If a config file with a table `main` lacks `main.address`, `main.host_key` or `main.calls_this`, then the config loader shall refuse it and name each missing key.
 - [x] **CONFIG-055**: If a config file with a table `main` has any key but `format`, those of `owner`, `agent.account`, `paths.work` and those of `main`, then the config loader shall refuse it and say of each such key that it belongs in the main machine's file.
 - [x] **CONFIG-056**: If `main.address` is not 1 to 253 letters, digits, dots, colons and hyphens or starts with a hyphen, `main.host_key` is no key by CONFIG-051, `main.calls_this` is `main` or no name by CONFIG-041, `main.port` is not a whole number from 1 to 65535, or `main.account` is no account's name by CONFIG-005, then the config loader shall refuse the file and name the key.
+- [x] **CONFIG-057**: Where the file gives a repo, `lab` included, a `skill`, a `prepare` or a `landing`, the loader shall return it with the repo, and None for each that is not given.
+- [x] **CONFIG-058**: If a repo's `skill` is not 1 to 64 lower-case letters, digits and single hyphens between them, or its `prepare` or `landing` is not one line of 1 to 300 characters that can be seen, then the loader shall refuse the file and name the key.
 
 ## Loading the system file
 

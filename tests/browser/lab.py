@@ -16,7 +16,7 @@ from tests.test_record import AGREED, MODELS, repos  # noqa: E402
 
 PORT = 8765
 TOP = Path(tempfile.mkdtemp())
-STATE, LAB, WORK = TOP / "state", TOP / "lab", TOP / "work"
+STATE, LAB, SHOP, WORK = TOP / "state", TOP / "lab", TOP / "shop", TOP / "work"
 ENV = {"PATH": "/usr/bin:/bin", "HOME": str(TOP), "GIT_CONFIG_NOSYSTEM": "1", **{f"GIT_{who}_{what}": "a@example.invalid" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}}
 os.environ.update(ENV)
 approval.ROUNDS = 1
@@ -69,7 +69,9 @@ def lead():
 
 class Lab:
     def begin(self):
-        self.desk = desk.Desk(STATE, repos(LAB), os.getuid(), 2 ** 31 - 7, models={**MODELS, "offered": ["opus", "sonnet", "haiku"]}, machines={"attic": "a key"})
+        there = repos(LAB, shop=SHOP)
+        there["shop"] |= {"skill": "our-way", "landing": "make land BRANCH={branch}"}
+        self.desk = desk.Desk(STATE, there, os.getuid(), 2 ** 31 - 7, models={**MODELS, "offered": ["opus", "sonnet", "haiku"]}, machines={"attic": "a key"})
         self.desk.start = "cd /srv/lab && sudo -u agent -H /usr/bin/claude"
         self.desk.listen(TOP / "desk.sock")
         page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
@@ -91,7 +93,7 @@ class Lab:
     def approve(self, epic, walk, password):
         found = self.desk.record.epic(epic)
         got = self.desk.approval.verdict_on(epic, found.walks[walk])
-        self.desk.approve(epic, {walk: {**AGREED, "card": found.walks[walk].sha256, "asked": found.asked, "lands": found.lands, "verdict": got["verdict"] if got else "none",
+        self.desk.approve(epic, {walk: {**AGREED, **self.desk.runner.signed_way(found.walks[walk].card), "card": found.walks[walk].sha256, "asked": found.asked, "lands": found.lands, "verdict": got["verdict"] if got else "none",
                                          "preflight": self.desk.runner.preflight.shows(found, found.walks[walk])["value"]}}, found.revision, password)
 
     def state(self, epic):
@@ -101,8 +103,19 @@ class Lab:
         said = self.desk.record.epic(epic).walks[walk].agreed
         return {"mode": said["mode"], "review": said["review"], "worker": said["models"]["worker"]}
 
+    def repo(self, epic, walk):
+        return TOP / self.desk.record.epic(epic).walks[walk].card["repo"]
+
+    def land(self, epic, walk):
+        """What the pipeline of the owner's repo does."""
+        repo = self.repo(epic, walk)
+        git(repo, "merge", "-q", "--squash", f"lid-homelab/{epic}/{walk}")
+        git(repo, "commit", "-q", "-m", "landed")
+        with self.desk.change():
+            self.desk.runner.take_up()  # as whenever the hands ask
+
     def start(self, epic, walk):
-        base = git(LAB, "rev-parse", "main")
+        base = git(self.repo(epic, walk), "rev-parse", "main")
         with self.desk.change():
             self.desk.runner.started(epic, walk, "session", base)
 
@@ -177,7 +190,7 @@ class Lab:
 
     def hand_in(self, epic, walk, files):
         subprocess.run(["rm", "-rf", WORK], check=True)
-        git(TOP, "clone", "-q", "lab", "work")
+        git(TOP, "clone", "-q", self.repo(epic, walk), "work")
         git(WORK, "switch", "-q", "-c", f"walk/{walk}")
         for name, text in files.items():
             path = WORK / name
@@ -202,6 +215,11 @@ git(TOP, "init", "-q", "-b", "main", "lab")
 (LAB / "services/backup.timer").write_text("[Timer]\nOnCalendar=weekly\n\n[Install]\nWantedBy=timers.target\n")
 git(LAB, "add", "-A")
 git(LAB, "commit", "-q", "-m", "start")
+git(TOP, "init", "-q", "-b", "main", "shop")
+(SHOP / ".claude/skills/our-way").mkdir(parents=True)
+(SHOP / ".claude/skills/our-way/SKILL.md").write_text("# Our way\n")
+git(SHOP, "add", "-A")
+git(SHOP, "commit", "-q", "-m", "start")
 lab = Lab()
 lab.begin()
 threading.Thread(target=lead, daemon=True).start()

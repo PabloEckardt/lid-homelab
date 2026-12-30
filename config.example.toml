@@ -32,6 +32,10 @@ path = "/home/alex/src/shop"
 security = ["auth/**"]       # paths that ask for a security review
 precise = ["db/**", "api/schema.json"]  # paths that others rely on, which ask for a review of every step
 light = ["notes/**"]         # paths that a light review does for
+# If that repo has its own way of doing things, any of these three:
+skill = "shop-changes"       # its skill, .claude/skills/shop-changes/SKILL.md, tells agents how to work there
+prepare = "make setup"       # what an agent runs first in its fresh copy
+landing = "make land BRANCH={branch}"  # finished work is put on a branch and not merged; this is how you land it
 
 # Another machine that runs agents' sessions for this one. "sudo lid-homelab machine add" writes this for you.
 [machines.workshop]

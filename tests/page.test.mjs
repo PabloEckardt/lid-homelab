@@ -144,6 +144,7 @@ test("what is chosen beforehand for an addendum is the stricter", () => {
   const w = { name: "one", sha256: "a", risk: { card: null } }, e = { asked: "q", lands: "each" }, chosen = { mode: "auto", review: "light", models: { driver: "m" } };
   assert.deepEqual(V.choice(e, w, chosen), { card: "a", asked: "q", lands: "each", mode: "auto", verdict: "none", preflight: "none", review: "light", tool: "claude-code", models: { driver: "m" }, way: "merge" });
   assert.deepEqual([V.choice(e, { ...w, proposal: { sha256: "b" } }, chosen)].map(c => [c.card, c.from]), [["b", "a"]]);
+  assert.deepEqual([{ way: "branch" }, { way: "merge", skill: "our-way" }].map(way => V.choice(e, { ...w, way }, chosen)).map(c => [c.way, c.skill]), [["branch", undefined], ["merge", "our-way"]]);
 });
 
 // @spec WORK-PAGE-065
@@ -328,4 +329,24 @@ test("one word for one state", () => {
   assert.equal(V.LABELS.look, V.STATES.held[0]);
   assert.equal(V.LABELS.addendum, V.STATES.amending[0]);
   for (const state of ["to-apply", "rolled-back", "broken"]) assert.equal(V.LABELS[state], V.MACHINE[state][0]);
+});
+
+// @spec WORK-WAYS-040
+test("a repo's own reviews can be chosen only where it has a skill", () => {
+  const [ours, plain] = [{ way: { way: "merge", skill: "our-way" } }, { way: { way: "merge" } }];
+  assert.ok(V.kinds(ours).includes("own"));
+  assert.deepEqual(V.kinds(plain), ["light", "standard", "precise", "security"]);
+  const at = (walk, agreed, kind) => V.stricter({ ...walk, agreed: { mode: "auto", review: agreed }, risk: { card: { verdict: "auto", reasons: [] } }, review: { kind } }).review;
+  assert.deepEqual([at(ours, "own", "own"), at(ours, "own", "security"), at(ours, "standard", "own"), at(plain, "own", "standard"), at(plain, "own", "light")], ["own", "security", "standard", "standard", "light"]);
+});
+
+// @spec WORK-WAYS-023
+test("work that is for the owner to land", () => {
+  const w = { name: "one", state: "to-land", card: { waits_on: [], merge_into: "main" }, events: [], risk: {} };
+  assert.equal(V.look(w, {}).words, V.LABELS["to land"]);
+  assert.ok(!V.next({ waiting: [] }, w).calm);
+  assert.ok(V.canStop(w) && V.isBusy({ walks: [w] }));
+  assert.deepEqual(V.told({ kind: "handed-over", by: "desk", branch: "lid-homelab/photos/one" }, "Alex"), ["lid-homelab put the work on a branch for you to land", "lid-homelab/photos/one"]);
+  assert.match(V.told({ kind: "merged", by: "owner", landed: "a" }, "Alex")[0], /^Alex said/);
+  assert.match(V.told({ kind: "merged", by: "desk", landed: "a" }, "Alex")[0], /found the work/);
 });

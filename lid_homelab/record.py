@@ -35,9 +35,9 @@ UNCLEAR = ("ask", "narrow")
 WHO = ("owner", "agent", "desk")
 MODES = ("auto", "manual")
 VERDICTS = (*MODES, "none")
-REVIEWS = ("light", "standard", "precise", "security")
+REVIEWS = ("light", "standard", "precise", "security", "own")
 TOOLS = ("claude-code",)
-PREFLIGHTS, WAYS = ("none", "clear", "warned"), ("merge",)
+PREFLIGHTS, WAYS = ("none", "clear", "warned"), ("merge", "branch")
 TO_AUTO = ("answer", "split", "add", "none")  # what would make a card `auto`
 ROLES = ("driver", "reviewer", "worker", "final")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")
@@ -285,11 +285,17 @@ def is_choice_of_models(value):
     return isinstance(value, dict) and set(value) == set(ROLES) and all(isinstance(m, str) and MODEL.fullmatch(m) for m in value.values())
 
 
-RUNNING = ("running", "waiting", "checking", "held")
+def is_skill(value):
+    """Whether this can be the name of a skill in a repo."""
+    return isinstance(value, str) and len(value) <= 64 and re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", value) is not None
+
+
+RUNNING = ("running", "waiting", "checking", "held", "to-land")
 APPROVABLE = ("posted", "failed", "stopped")
 # What the owner chooses for a walk when they approve it, and may choose anew with an addendum.
 CHOSEN = {"mode": lambda v: v in MODES, "verdict": lambda v: v in VERDICTS, "preflight": lambda v: v in PREFLIGHTS, "review": lambda v: v in REVIEWS,
           "tool": lambda v: v in TOOLS, "models": is_choice_of_models, "way": lambda v: v in WAYS}
+CHOSEN_TOO = {"skill": is_skill}  # what is only there where the repo has it
 OLD_CHOSEN = ("mode", "verdict")
 BEFORE = None  # in place of a state: the one before the proposal
 # kind: (what it adds, the walk's states it is allowed in, the state it gives)
@@ -302,11 +308,13 @@ WALK_EVENTS = {
     "amended": ({"approval": is_number, **CHOSEN}, ("amending",), "running"),
     "declined": ({"reason": is_text}, ("amending",), BEFORE),
     "handed-in": ({"commit": is_commit}, ("running",), "checking"),
-    "returned": ({"reason": is_text}, ("checking", "held"), "running"),
+    # @spec WORK-WAYS-030, WORK-WAYS-038
+    "returned": ({"reason": is_text}, ("checking", "held", "to-land"), "running"),
     "held": ({"reasons": lambda v: isinstance(v, list) and v and all(map(is_text, v))}, ("checking",), "held"),
     "gathered": ({"commit": is_commit}, ("checking",), "gathered"),
     "landing": ({}, ("gathered",), "running"),
-    "merged": ({"commit": is_commit}, ("checking", "held", "gathered"), "merged"),
+    "handed-over": ({"commit": is_commit, "branch": lambda v: is_text(v) and "\n" not in v and len(v) <= 200}, ("checking", "held"), "to-land"),
+    "merged": ({"commit": is_commit}, ("checking", "held", "gathered", "to-land"), "merged"),
     "failed": ({"reason": is_text}, ("approved", "running", "waiting", "amending", "checking"), "failed"),
     "stopped": ({}, ("approved", "amending", *RUNNING), "stopped"),
 }
@@ -335,7 +343,8 @@ JUDGED = {"about": lambda v: v in ("card", "work", "change"), "of": is_digest, "
 ADVISED = {"of": is_digest, "way": lambda v: v in TO_AUTO, "text": is_text, "model": JUDGED["model"]}
 TRIED = {"of": is_digest, "commit": is_commit, "checks": lambda v: isinstance(v, list) and all(map(is_end, v)), "try": lambda v: v is None or is_end(v)}
 ABOUT_A_CARD = {"judged": JUDGED, "advised": ADVISED, "tried": TRIED}  # what the package itself finds out about a walk
-MORE = {"merged": ("change", lambda v: v is True), "started": ("numbers", are_numbers)}  # what an event may have besides
+# What an event may have besides.
+MORE = {"merged": {"change": lambda v: v is True, "landed": is_commit}, "started": {"numbers": are_numbers}, "approved": CHOSEN_TOO, "amended": CHOSEN_TOO}
 
 
 class Walk:
@@ -448,7 +457,7 @@ class Epic:
             return self.over
         states, machine = ({getattr(walk, what) for walk in self.walks.values()} for what in ("state", "machine"))
         ready = {walk.state for walk in self.walks.values() if walk.name not in self.back}
-        if {"waiting", "amending", "held"} & states or set(APPROVABLE) & ready or set(MACHINE_WAITS) & machine:
+        if {"waiting", "amending", "held", "to-land"} & states or set(APPROVABLE) & ready or set(MACHINE_WAITS) & machine:
             return "needs-owner"
         return "needs-owner" if states == {"merged"} and not set(MACHINE_BUSY) & machine else "working"
 
@@ -492,8 +501,8 @@ class Epic:
         if kind == "approved" and not set(event) & (set(CHOSEN) - set(OLD_CHOSEN)):  # @spec WORK-RECORD-046
             adds = {key: right for key, right in adds.items() if key == "approval" or key in OLD_CHOSEN}
         keys = {"at", "kind", "by", *adds, *(["walk"] if about_walk else [])}
-        more, right = MORE.get(kind, ("", None))
-        if set(event) - ({more} if more in event and right(event[more]) else set()) != keys:
+        more = MORE.get(kind, {}) if "mode" not in event or "way" in event else {}  # an approval of the first release has nothing more
+        if set(event) - {key for key, right in more.items() if key in event and right(event[key])} != keys:
             return f"a {kind} event has the keys {', '.join(sorted(keys))}"
         if event["by"] not in WHO or not isinstance(event["at"], str) or not AT.fullmatch(event["at"]):
             return "by or at is not right"
@@ -501,6 +510,8 @@ class Epic:
             if not right(event[key]):
                 why = text_problem(event[key]) if right is is_text else None
                 return f"{key} {why or 'is not right'}"
+        if event.get("review") == "own" and "skill" not in event:
+            return "only a repo with a skill of its own has the review `own`"
         if about_walk and (not isinstance(name, str) or name not in self.walks):
             return f"{self.name} has no walk of that name"
         if (kind == "posted") != (not self.events):

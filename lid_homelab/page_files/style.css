@@ -6,7 +6,7 @@
   color-scheme: light;
   --bg: #f4f5fb; --surface: #fff; --sunken: #eaedf6; --tint: #eef3ff; --edge: #05050a; --rule: #c4c5da; --text: #05050a; --soft: #4e5569;
   --act: #0047ff; --act-hover: #0037cc; --bad: #991b1b; --bad-bg: #fef2f2; --add: #dff7e6; --del: #ffe3de;
-  --posted: #ecece5; --approved: #f5b800; --running: #5c9eff; --checking: #a9ccff; --waiting: #dcb8ff; --held: #ffb3d1; --merged: #6ae58f; --failed: #ff7a64;
+  --posted: #ecece5; --approved: #f5b800; --running: #5c9eff; --checking: #a9ccff; --waiting: #dcb8ff; --held: #ffb3d1; --to-land: #ffb3d1; --merged: #6ae58f; --failed: #ff7a64;
   --stopped: #b3aea6; --to-apply: #dcf66c; --applied: #2cc5cf; --amending: #ffd27a; --gathered: #bdf0cb;
   --head: "Space Grotesk", system-ui, sans-serif; --body: "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
   --s1: 2px 2px 0 var(--edge); --s2: 3px 3px 0 var(--edge);
@@ -62,7 +62,7 @@ code, pre, .mono { font: 500 13px/20px var(--mono); font-variant-ligatures: none
 .tag.turn { background: var(--act); color: #fff; }
 .tag svg, .seg svg { width: 13px; height: 13px; flex: none; }
 .f-posted { background: var(--posted); fill: var(--posted); } .f-approved { background: var(--approved); fill: var(--approved); } .f-running { background: var(--running); fill: var(--running); }
-.f-checking { background: var(--checking); fill: var(--checking); } .f-waiting { background: var(--waiting); fill: var(--waiting); } .f-held { background: var(--held); fill: var(--held); }
+.f-checking { background: var(--checking); fill: var(--checking); } .f-waiting { background: var(--waiting); fill: var(--waiting); } .f-to-land { background: var(--to-land); fill: var(--to-land); } .f-held { background: var(--held); fill: var(--held); }
 .f-merged { background: var(--merged); fill: var(--merged); } .f-failed { background: var(--failed); fill: var(--failed); } .f-stopped { background: var(--stopped); fill: var(--stopped); }
 .f-amending { background: var(--amending); fill: var(--amending); } .f-gathered { background: var(--gathered); fill: var(--gathered); }
 .f-to-apply { background: var(--to-apply); fill: var(--to-apply); } .f-applied { background: var(--applied); fill: var(--applied); }

@@ -15,7 +15,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from .record import CHOSEN, OLD_CARD_KEYS, OLD_CHOSEN, Refused, card_hash, flush_folder, now, strict_json, write_new
+from .record import CHOSEN, CHOSEN_TOO, OLD_CARD_KEYS, OLD_CHOSEN, Refused, card_hash, flush_folder, now, strict_json, write_new
 
 KEYGEN = "/usr/bin/ssh-keygen"
 ASKPASS = str(Path(__file__).resolve().parent.parent / "bin" / "askpass")
@@ -89,6 +89,7 @@ class Approval:
         self.folder = record.folder.parent / "key"
         self.verdict_on = lambda epic, walk: walk.verdict("card")  # what the owner is shown of a walk's risk; the runner knows better
         self.preflight_on = lambda epic, walk: "none"  # and what the preflight shows of it
+        self.way_on = lambda card: {"way": "merge"}  # and how its work reaches its branch, with the repo's own skill where it has one
         self.checked = {}  # what has been verified: ssh-keygen takes a while, and is asked often
 
     def has_key(self):
@@ -135,7 +136,8 @@ class Approval:
 
     def choice_problem(self, epic, walk, choice, more=()):
         """Why what the owner chose for a walk cannot be signed, or None. It has to be about what they were shown."""
-        if not isinstance(choice, dict) or set(choice) != {"card", "asked", "lands", *CHOSEN, *more} or not all(right(choice[key]) for key, right in CHOSEN.items()):
+        if (not isinstance(choice, dict) or set(choice) - set(CHOSEN_TOO) != {"card", "asked", "lands", *CHOSEN, *more}
+                or not all(right(choice[key]) for key, right in (CHOSEN | CHOSEN_TOO).items() if key in choice)):
             return "choose who drives it, the kind of review, the tool and a model for each role"
         if choice["card"] != walk.in_question[1]:
             return "its card is not the one you were shown; read it again"
@@ -147,6 +149,10 @@ class Approval:
             return "the verdict on its risk is not the one you were shown; look at it again"
         if choice["preflight"] != ("none" if walk.state == "amending" else self.preflight_on(epic, walk)):  # @spec WORK-PREFLIGHT-051
             return "what was found out about its card is not what you were shown; look at it again"
+        if {key: choice[key] for key in ("way", *CHOSEN_TOO) if key in choice} != self.way_on(walk.in_question[0]):  # @spec WORK-APPROVAL-037
+            return "how its work reaches its branch, or the repo's own skill, is not what you were shown; look at it again"
+        if choice["review"] == "own" and "skill" not in choice:  # @spec WORK-APPROVAL-038
+            return "only a repo with a skill of its own has the review `own`"
         return None
 
     # @spec WORK-APPROVAL-020, WORK-APPROVAL-021, WORK-APPROVAL-022, WORK-APPROVAL-025, WORK-APPROVAL-026
@@ -163,7 +169,7 @@ class Approval:
             elif why := self.choice_problem(epic, epic.walks[walk], choice):
                 problems.append(f"{walk}: {why}")
             else:
-                event = {"kind": "approved", "by": "owner", "walk": walk, "approval": number, **{key: choice[key] for key in CHOSEN}}
+                event = {"kind": "approved", "by": "owner", "walk": walk, "approval": number, **agreed_to(choice)}
                 why = epic.problem({"at": now(), **event})
                 problems += [why] if why else []
                 events.append(event)
@@ -186,7 +192,7 @@ class Approval:
         if why or choice["from"] != epic.walks[walk].sha256:
             raise Refused(f"{walk}: {why or 'its card is not the one you were shown; read it again'}")
         number, _, _ = self.sign_as(password, name, "amend", FORMAT["amend"], {walk: choice})
-        self.record.add(name, {"kind": "amended", "by": "owner", "walk": walk, "approval": number, **{key: choice[key] for key in CHOSEN}})
+        self.record.add(name, {"kind": "amended", "by": "owner", "walk": walk, "approval": number, **agreed_to(choice)})
         return number
 
     # @spec WORK-APPROVAL-023, WORK-APPROVAL-029
@@ -293,7 +299,7 @@ class Approval:
         if "review" not in event:  # @spec WORK-APPROVAL-035
             want = {"card": card_hash(card), **{key: event[key] for key in OLD_CHOSEN}}
             return set(card) == set(OLD_CARD_KEYS) and self.statement(epic.name, event["approval"], "approve", 1).get(walk.name) == want
-        want = {"card": card_hash(card), "asked": epic.asked, "lands": epic.lands, **{key: event[key] for key in CHOSEN}, **({"from": before} if before else {})}
+        want = {"card": card_hash(card), "asked": epic.asked, "lands": epic.lands, **agreed_to(event), **({"from": before} if before else {})}
         said = self.statement(epic.name, event["approval"], "amend" if before else "approve")
         # A stop while an approval was being written down can leave some of its walks without it.  @spec WORK-APPROVAL-036
         return said.get(walk.name) == want and all(name in epic.all and event["approval"] in epic.all[name].signed for name in said)
@@ -317,6 +323,11 @@ class Approval:
         found = [self.statement(name, n, "accept").get(walk.name) for n in numbers]
         return {(f["tip"], f["tree"]) for f in found if isinstance(f, dict) and set(f) == {"card", "commit", "tip", "tree", "held"}
                 and commit and (f["card"], f["commit"], f["held"]) == (walk.sha256, commit, hold_of(walk))}
+
+
+def agreed_to(choice):
+    """What an event says of what the owner chose."""
+    return {key: choice[key] for key in (*CHOSEN, *CHOSEN_TOO) if key in choice}
 
 
 def hold_of(walk):

@@ -28,7 +28,7 @@ class Reviews(unittest.TestCase):
         design = (SKILL.parents[2] / "docs/intent/work/review/review-design.md").read_text()
         table = [[c.strip() for c in line.strip("|").split("|")] for line in design.split("## What each kind asks for")[1].split("\n## ")[0].splitlines() if line.startswith("|")]
         kinds = [cell.strip("`") for cell in table[0][2:]]
-        self.assertEqual(set(kinds), set(review.KINDS))
+        self.assertEqual({*kinds, "own"}, set(review.KINDS))  # whose reviews no table can name
         for n, kind in enumerate(kinds, 2):
             self.assertEqual(review.reviews_of(kind), tuple(row[0].strip("`") for row in table[2:] if row[n] == "yes"), kind)
         self.assertEqual(review.reviews_of("light", ["standard"]), ("final", "whole"))

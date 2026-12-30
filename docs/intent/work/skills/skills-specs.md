@@ -13,4 +13,6 @@ Design: `skills-design.md`. The skills: `plugin/skills/post/SKILL.md`, `plugin/s
 - [x] **WORK-SKILLS-010**: The example report in `reviews.md` shall be one that the desk accepts for a walk of the kind `standard`.
 - [x] **WORK-SKILLS-011**: The skill `walk` shall send the session to `reviews.md` before the first review, and shall name each review at the stage it comes at.
 - [x] **WORK-SKILLS-012**: The skill `post` shall name the command that lists the machines, and say that a walk that has to see the main machine's services or ships a change belongs on `main`.
+- [x] **WORK-SKILLS-013**: The skill `walk` shall send a session whose card shows a `skill` or a `prepare` to `own-way.md` beside it, which shall say what of the work each of the two skills decides, that nothing is pushed or landed from the folder, that the owner is asked with `lid-homelab walk ask`, and that a report with at least one review is due.
+- [x] **WORK-SKILLS-014**: The skill `post` shall say that a repo's own skill may say how work is done there, and that pushing and landing are the owner's and not to be asked about.
 - [x] **WORK-SKILLS-005**: The prompt that starts or brings back a session shall name only skills and commands that exist.

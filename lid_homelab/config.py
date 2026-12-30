@@ -8,7 +8,7 @@ import stat
 import tomllib
 import unicodedata
 
-from .record import LAB, MAIN, is_name, is_scope
+from .record import LAB, MAIN, is_name, is_scope, is_skill, text_problem
 
 FOLDER = "/etc/lid-homelab"
 SYSTEM_PATH = FOLDER + "/config.toml"
@@ -44,9 +44,11 @@ FAR = {  # the table `main`, which another machine's file has; with it go only t
 THERE = ("format", "owner.name", "owner.account", "agent.account", "paths.work")
 ROLES = ("driver", "reviewer", "worker", "final")
 LISTS = ("security", "precise", "light")
+OWN_WAY = ("skill", "prepare", "landing")  # a repo's own way, each None where it has none
 PATHS = [key for key in KEYS if key.startswith("paths.")]
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")
 ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+MOST_WORDS = 300
 SSH_KEY = re.compile(r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}")  # always begins so: the kind of key and its length
 ADDRESS = re.compile(r"[A-Za-z0-9.:][A-Za-z0-9.:-]{0,252}")
 
@@ -199,7 +201,7 @@ def _repos(listed, lab):
     """({name: its path and its lists}, what is wrong with them)"""
     if not isinstance(listed, dict):
         return {}, ["repos must be a table for each repo, written [repos.<name>]"]
-    repos, problems = {LAB: {"path": lab, **{key: [] for key in LISTS}}}, []
+    repos, problems = {LAB: {"path": lab, **{key: [] for key in LISTS}, **dict.fromkeys(OWN_WAY)}}, []
     for name, repo in listed.items():
         where = f"repos.{_shown(name)}"
         if not is_name(name):
@@ -207,7 +209,7 @@ def _repos(listed, lab):
         if not isinstance(repo, dict):
             problems.append(f"{where} must be a table, written [{where}]")
             continue
-        problems += [f"{where}.{_shown(key)} is not a key this version knows" for key in repo if key not in ("path", *LISTS)]
+        problems += [f"{where}.{_shown(key)} is not a key this version knows" for key in repo if key not in ("path", *LISTS, *OWN_WAY)]
         if name == LAB and "path" in repo:
             problems.append(f"{where} is the lab repo, whose folder is paths.lab; it takes no path here")
         elif name != LAB and "path" not in repo:
@@ -216,7 +218,11 @@ def _repos(listed, lab):
             problems.append(f"{where}.path must be a plain absolute path at least two folders deep, such as /home/alex/src/{name if is_name(name) else 'shop'}")
         problems += [f"{where}.{key} must be a list of paths in the repo; each may end in /**" for key in LISTS
                      if not (isinstance(repo.get(key, []), list) and all(map(is_scope, repo.get(key, []))))]
-        repos[name] = {"path": lab if name == LAB else repo.get("path"), **{key: repo.get(key, []) for key in LISTS}}
+        # @spec CONFIG-057, CONFIG-058
+        if "skill" in repo and not is_skill(repo["skill"]):
+            problems.append(f"{where}.skill must be the name of a skill in the repo: up to 64 lower-case letters, digits and single hyphens between them")
+        problems += [f"{where}.{key} must be one line of at most {MOST_WORDS} characters that can be seen" for key in ("prepare", "landing") if key in repo and not _one_line(repo[key])]
+        repos[name] = {"path": lab if name == LAB else repo.get("path"), **{key: repo.get(key, []) for key in LISTS}, **{key: repo.get(key) for key in OWN_WAY}}
     return repos, problems
 
 
@@ -284,6 +290,10 @@ def _plain_path(path):
 
 def _has_control(text):
     return any(unicodedata.category(c) == "Cc" for c in text)
+
+
+def _one_line(value):
+    return isinstance(value, str) and 0 < len(value) <= MOST_WORDS and "\n" not in value and not text_problem(value)
 
 
 def _shown(key):

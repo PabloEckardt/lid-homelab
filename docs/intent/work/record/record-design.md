@@ -95,7 +95,7 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `posted` | epic | | first event, once | `posted` |
 | `revised` | epic | `revision`, its number; the post is 1 | the rules under *Revisions* are kept | `posted`, where its card is new |
 | `sent-back` | epic | `text`: what should be different | a walk is `posted`, `failed` or `stopped` | |
-| `approved` | walk | `approval` (its id) and what the owner agreed to: `mode`, `verdict` (the one they were shown), `preflight`, `review`, `tool`, `models`, `way` | `posted`, `failed`, `stopped`; its card has no question without an answer | `approved` |
+| `approved` | walk | `approval` (its id) and what the owner agreed to: `mode`, `verdict` (the one they were shown), `preflight`, `review`, `tool`, `models`, `way`, and `skill` where the repo has one of its own (Ways) | `posted`, `failed`, `stopped`; its card has no question without an answer | `approved` |
 | `started` | walk | `session`, `base` (the commit it starts from); `numbers` for new specs, where it gets some (Preflight) | `approved` | `running` |
 | `asked` | walk | `question` | `running` | `waiting` |
 | `answered` | walk | `answer` | `waiting` | `running` |
@@ -103,18 +103,19 @@ An event is one JSON object: `at` (UTC, to the second), `kind`, `by` (`owner`, `
 | `amended` | walk | as `approved` | `amending` | `running` |
 | `declined` | walk | `reason` | `amending` | what it was before `proposed` |
 | `handed-in` | walk | `commit` | `running` | `checking` |
-| `returned` | walk | `reason` | `checking`, `held` | `running` |
+| `returned` | walk | `reason` | `checking`, `held`, `to-land` | `running` |
 | `held` | walk | `reasons`, a list | `checking` | `held` |
 | `gathered` | walk | `commit` | `checking`, in an epic that lands together | `gathered` |
 | `landing` | walk | | `gathered`; the rule under *States* is kept | `running` |
-| `merged` | walk | `commit`; `change`, true when the walk ships one for the machine | `checking`, `held`, `gathered` | `merged` |
+| `handed-over` | walk | `commit`, `branch`: where the work was put for the repo's own landing (Ways) | `checking`, `held` | `to-land` |
+| `merged` | walk | `commit`, the desk's merge; `change`, true when the walk ships one for the machine; `landed`, where the work was handed over: the commit that brought it to its branch (Ways) | `checking`, `held`, `gathered`, `to-land` | `merged` |
 | `failed` | walk | `reason` | `approved`, `running`, `waiting`, `amending`, `checking` | `failed` |
-| `stopped` | walk | | `approved`, `running`, `waiting`, `amending`, `checking`, `held` | `stopped` |
+| `stopped` | walk | | `approved`, `running`, `waiting`, `amending`, `checking`, `held`, `to-land` | `stopped` |
 | `noted` | epic or walk | `text` | always | no change |
 | `judged` | walk | a verdict on its risk: `docs/intent/risk/risk-design.md` § In the record | the epic is not trashed | no change |
 | `advised` | walk | what would make its card `auto`: `docs/intent/risk/risk-design.md` § In the record | the epic is not trashed | no change |
 | `tried` | walk | how its card's checks ended: `docs/intent/work/preflight/preflight-design.md` § In the record | the epic is not trashed | no change |
-| `closed` | epic | | no walk is `running`, `waiting`, `checking` or `held`, or `amending` where it was `running` | |
+| `closed` | epic | | no walk is `running`, `waiting`, `checking`, `held` or `to-land`, or `amending` where it was `running` | |
 | `trashed` | epic | | as `closed` | |
 | `restored` | epic | | `trashed` | |
 
@@ -133,7 +134,7 @@ An **epic** has the first of these that fits:
 | State | When |
 |---|---|
 | `trashed`, `closed` | Its last such event says so |
-| `needs-owner` | A walk is `waiting`, `amending` or `held`; or one is `posted`, `failed` or `stopped`, and is not with an agent; or a change waits for the owner (Apply); or every walk is `merged`, none has a change under way and the owner has yet to close it |
+| `needs-owner` | A walk is `waiting`, `amending`, `held` or `to-land`; or one is `posted`, `failed` or `stopped`, and is not with an agent; or a change waits for the owner (Apply); or every walk is `merged`, none has a change under way and the owner has yet to close it |
 | `working` | Otherwise |
 
 A walk is *with an agent* when it stood there `posted`, `failed` or `stopped` as the owner sent the epic back, until an agent has revised the epic or the walk has another event. One that fails after that is the owner's to see to.
