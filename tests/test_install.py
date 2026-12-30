@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -12,6 +13,37 @@ from unittest import mock
 from lid_homelab import config, install, root
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+STOPPED = """
+import sys, threading, time, types
+from lid_homelab import cli
+
+def say():
+    while True:
+        print("x" * 99, file=sys.stderr, flush=True)
+
+def main(cfg):
+    for _ in range(3):
+        threading.Thread(target=say, daemon=True).start()
+    time.sleep(0.05)
+    sys.exit(0)
+cli.service(types.SimpleNamespace(main=main))(None, None)
+"""
+
+
+class Services(unittest.TestCase):
+    # @spec INSTALL-089
+    def test_one_that_is_stopped_while_it_writes_to_its_log(self):
+        """Python 3.11 aborts otherwise, nine times in ten."""
+        for _ in range(8):
+            self.assertEqual(subprocess.run([sys.executable, "-c", STOPPED], cwd=ROOT, stderr=subprocess.DEVNULL, timeout=60).returncode, 0)
+
+    # @spec INSTALL-089
+    def test_its_log(self):
+        said = subprocess.run([sys.executable, "-c", "import sys, types\nfrom lid_homelab import cli\n"
+                               "cli.service(types.SimpleNamespace(main=lambda cfg: print('one', '\u2026', '\\udc80', file=sys.stderr)))(None, None)"], cwd=ROOT, capture_output=True, timeout=60)
+        self.assertEqual((said.returncode, said.stderr.decode()), (0, "one \u2026 \\udc80\n"))
 
 
 class Processes(unittest.TestCase):

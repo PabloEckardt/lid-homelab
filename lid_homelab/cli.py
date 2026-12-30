@@ -1,5 +1,6 @@
 """lid-homelab <command>, started by bin/lid-homelab"""
 import argparse
+import io
 import json
 import sys
 import time
@@ -70,6 +71,16 @@ def work_command(act, elsewhere=False):
             print(f"{args.command}: {problem}", file=sys.stderr)
         return 1
     return command
+
+
+# @spec INSTALL-089
+def service(part):
+    """What systemd runs. Its threads end with the program, wherever they are. Python 3.11 aborts when one of them is in the middle of a buffered write then,
+    so its log has no buffer that a thread could hold."""
+    def run(cfg, args):
+        sys.stderr = io.TextIOWrapper(io.FileIO(2, "w", closefd=False), encoding="utf-8", errors="backslashreplace", line_buffering=True)
+        part.main(cfg)
+    return run
 
 
 def walk(cfg, args):
@@ -214,8 +225,8 @@ def main(argv=None):
     lets = commands.add_parser("door", help="passes one request of another machine on to the desk; sshd runs it")
     lets.add_argument("key")
     lets.set_defaults(run=work_command(lambda cfg, args: machines.door(args.key, cfg["paths.work"])))
-    for name, service in (("desk", desk), ("hands", hands), ("reader", reader), ("root", root)):
-        commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(lambda cfg, args, s=service: s.main(cfg), elsewhere=name == "hands"))
+    for name, part in (("desk", desk), ("hands", hands), ("reader", reader), ("root", root)):
+        commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(service(part), elsewhere=name == "hands"))
     args = parser.parse_args(argv)
     return args.run(args)
 
