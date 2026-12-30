@@ -7,12 +7,13 @@ import contextlib
 import shlex
 import sys
 
+from . import report
 from .apply import change_of, folder_of, problems_of
 from .approval import handed_in
 from .merge import Lab, Moved, NotTaken, full, gathering, overlaps
 from .preflight import Preflight
 from .record import BESIDE, LAB, Refused
-from .review import strictest
+from .review import LAST, reviews_of
 from .risk import Risk
 
 AT_ONCE = 3
@@ -131,7 +132,7 @@ class Runner:
                     taken |= {epic.name} if epic.lands == "together" else set()
         return offered, kept
 
-    # @spec WORK-RUNNER-034, WORK-REVIEW-004
+    # @spec WORK-RUNNER-034, WORK-REVIEW-016
     def told_of(self, epic, name):
         """What a session is told of its walk, as it is now."""
         found, walk = self.walk(epic, name)
@@ -143,8 +144,9 @@ class Runner:
         whole = self.landing(found, walk)
         return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": walk.agreed["mode"],
                 "risk": judged and {"verdict": judged["verdict"], "reasons": judged["reasons"]},
-                "review": strictest(w.agreed.get("review", "standard") for w in whole), "models": walk.agreed.get("models"),
-                "lands": found.lands, "landing": walk.lands, "numbers": (walk.last("started") or {}).get("numbers", {}), "with": [w.card for w in whole[1:]]}
+                "review": walk.agreed.get("review", "standard"), "models": walk.agreed.get("models"),
+                "reviews": [{"review": name, "model": (walk.agreed.get("models") or {}).get("final" if name in LAST else "reviewer")} for name in self.asks(walk, whole)],
+                "report": report.path_of(epic, name), "lands": found.lands, "landing": walk.lands, "numbers": (walk.last("started") or {}).get("numbers", {}), "with": [w.card for w in whole[1:]]}
 
     # @spec WORK-RUNNER-003
     def take(self, epic, name, file, change=contextlib.nullcontext):
@@ -227,15 +229,33 @@ class Runner:
 
     # @spec WORK-RUNNER-034, WORK-RUNNER-037, WORK-RUNNER-075
     def terms(self, lab, epic, walk):
-        """(what the walk's work is judged by, the names of the walks whose changes it brings, why it is held whatever is in it)"""
+        """(what the walk's work is judged by, the names of the walks whose changes it brings, why it is held whatever is in it, what its report is held to)"""
         refs, whole = self.refs(epic, walk), self.landing(epic, walk)
         reasons = [f"the approval of {w.name} does not hold any more: the card, the approval or the key is not the one that was signed" for w in whole
                    if not self.approval.holds(epic.name, w.name)]
         if walk.lands and (left := self.left_behind(epic, walk, whole)):
             reasons.append(f"you approved it together with {', '.join(left)}, and the work of {'that is' if len(left) == 1 else 'those is'} not in it")
-        scope = [path for w in whole for path in (*w.card["scope"], f"{folder_of(epic.name, w.name)}/**")]
+        scope = [path for w in whole for path in (*w.card["scope"], f"{folder_of(epic.name, w.name)}/**", report.path_of(epic.name, w.name))]  # @spec WORK-REVIEW-013
         return ({"base": walk.last("started")["base"], "scope": scope, "into": refs[-1], "mode": "manual" if any(w.agreed["mode"] == "manual" for w in whole) else "auto",
-                 "gathered": lab.tip(refs[0]) if walk.lands else None}, [w.name for w in whole], reasons)
+                 "gathered": lab.tip(refs[0]) if walk.lands else None}, [w.name for w in whole], reasons,
+                {"reviews": self.asks(walk, whole), "plants": any(w.agreed.get("review", "standard") != "light" for w in whole), "returned": self.returned(walk),
+                 "others": {w.name: w.gathered for w in epic.walks.values() if w is not walk and w.gathered}} if "review" in walk.agreed else None)
+
+    @staticmethod
+    def returned(walk):
+        """The commits that were returned since the walk began, the last one first."""
+        commit, found = None, []
+        for event in walk.events[walk.events.index(walk.last("started")):]:
+            commit = event["commit"] if event["kind"] == "handed-in" else commit
+            found += [commit] if event["kind"] == "returned" and commit not in (None, *found) else []
+        return found[::-1]
+
+    # @spec WORK-REVIEW-010, WORK-REVIEW-011, WORK-REVIEW-016
+    @staticmethod
+    def asks(walk, whole):
+        """The names of the reviews that a walk gets, which lands these. One that was approved before there were kinds of review gets those of `standard`."""
+        kind, *others = (w.agreed.get("review", "standard") for w in whole)
+        return reviews_of(kind, others)
 
     @staticmethod
     def left_behind(epic, walk, whole):
@@ -251,12 +271,15 @@ class Runner:
     # @spec APPLY-001, APPLY-002
     @staticmethod
     def judge(lab, epic, terms, commit):
-        """The lab's verdict, with the change of every walk whose work this is held to its form."""
-        by, names, reasons = terms
+        """The lab's verdict, with the change of every walk whose work this is held to its form, and the report of the one that hands it in."""
+        by, names, reasons, held_to = terms
         verdict = lab.judge(commit, **by)
         verdict.held = reasons + verdict.held
         for name in names if verdict.tree else ():
             verdict.returned += problems_of(lab, verdict.tree, epic, name)
+        if verdict.tree and held_to:
+            verdict.returned += report.problems_of(lab, verdict.tree, epic, names[0], held_to["reviews"], held_to["plants"])
+            verdict.returned += report.left_as_it_was(lab, verdict.tree, epic, names[0], commit, held_to["returned"], held_to["others"])
         return verdict
 
     # @spec WORK-RUNNER-040, WORK-RUNNER-041, WORK-RUNNER-051, WORK-RUNNER-058
@@ -435,6 +458,7 @@ class Runner:
             terms = None if made else self.terms(lab, found, walk)
         if made:
             one, other, held = f"{made['commit']}^1", made["commit"], []
+            whole = [walk, *(w for w in found.all.values() if w is not walk and made is merged and (w.last("merged") or {}).get("commit") == made["commit"])]
         else:
             verdict = self.judge(lab, epic, terms, commit)
             if verdict.tree is None:
@@ -442,5 +466,5 @@ class Runner:
             one, other, held = verdict.tip, verdict.tree, [*(f"it would be returned: {why}" for why in verdict.returned), *verdict.held]
         text, cut, files = lab.diff(one, other)
         held += [] if made else self.risk.standing(lab, whole, text, cut)
-        return {"commit": commit, "tip": one, "tree": other, "reasons": held, "text": text, "cut": cut, "files": files,
+        return {"commit": commit, "tip": one, "tree": other, "reasons": held, "text": text, "cut": cut, "files": files, "reports": [{"walk": w.name, **told} for w in whole if (told := report.shown(lab, other, epic, w.name))],
                 "command": f"git -C {shlex.quote(str(lab.repo))} diff {one} {other}"}

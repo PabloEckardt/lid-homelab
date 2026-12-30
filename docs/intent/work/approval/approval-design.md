@@ -57,7 +57,7 @@ What the owner agrees to with a walk:
 | `models` | A model for each role: `driver`, `reviewer`, `worker`, `final`, by the name the tool takes |
 | `way` | How finished work reaches its branch; `merge`, by the desk, is the only value |
 
-**What a signature can hold an agent to.** The desk and the hands see to the card, the mode, how the work lands, the tool and the driver's model. The kind of review and the other three models are what the session is told, and no program can see whether it does so. The page says so where they are chosen.
+**What a signature can hold an agent to.** The desk and the hands see to the card, the mode, how the work lands, the tool and the driver's model. The kind of review and the other three models are what the session is told. The desk asks for a report that names each review and its model (Review), and no program can see whether they were made. The page says so where they are chosen.
 
 **Nothing is approved with a question open,** and an epic that lands together is approved whole: every walk of it that is still `posted` is in the statement.
 

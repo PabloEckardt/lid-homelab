@@ -63,9 +63,10 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-067**: Where the card of a walk that can be approved, or the epic's request, done line or way of landing, differs from what the owner has seen of it (`record` § Revisions), the page shall show the old and the new text of each part that differs; where a walk is new or was taken out since then, it shall say so.
 - [x] **WORK-PAGE-068**: While a walk is amending, its screen shall show why the addendum is needed, each part of the card that differs with its old and new text, and the verdict on the card that would result.
 - [x] **WORK-PAGE-071**: When an addendum is shown for signing, the page shall choose beforehand the stricter mode and the stricter kind of review of those that were approved and those that would be proposed for the card that results.
-- [x] **WORK-PAGE-072**: Where walks that land together can be approved, the page shall say that the walk done last may change the files of all of them and that the whole gets the strictest review among them.
+- [x] **WORK-PAGE-072**: Where walks that land together can be approved, the page shall say that the walk done last may change the files of all of them and that the whole is reviewed once more.
 - [x] **WORK-PAGE-073**: Where an epic with gathered work that is not merged can be closed or trashed, the page shall say beside the button that this work will not reach the branch.
 - [x] **WORK-PAGE-069**: While work of an epic that lands together has been gathered for two days and is not on its branch, the first screen shall list the epic among what waits for the owner.
+- [x] **WORK-PAGE-082**: Where the work of a walk that is shown has a report, the page shall show all that it says before the files, its reviews as a table, and say that it is the agent's own word; and where the work of others landed or lands with what is shown, their reports after it, each under the name of its walk.
 - [x] **WORK-PAGE-070**: When the owner has sent a draft back, the page shall say that an agent has to revise it, with the command that starts one on this lab machine.
 - [x] **WORK-PAGE-046**: The page shall show each state in words, not by its colour alone.
 - [x] **WORK-PAGE-047**: The page shall set scripts and changes without ligatures, and load its typefaces from the desk alone.

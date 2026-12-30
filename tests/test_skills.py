@@ -87,6 +87,19 @@ class Skills(unittest.TestCase):
         self.assertIn("without a network", next(line for line in SKILLS["post"].splitlines() if line.startswith("- `checks`")))
         self.assertIn("New specs take the `numbers` that the card gives", SKILLS["walk"])
 
+    # @spec WORK-SKILLS-009, WORK-SKILLS-011
+    def test_the_reviews(self):
+        """What each review looks for is tested in test_report.py, with what the desk asks of the report."""
+        text = (PLUGIN / "skills/walk/reviews.md").read_text()
+        everyone = text.split("## For every reviewer")[1].split("\n## ")[0]
+        self.assertEqual(re.findall(r"^\d\. \*\*(.*?)\.\*\*", everyone, re.M), ["Wrong", "Blind", "Two readings", "A hole"])
+        self.assertIn("would still pass if what it is there for were broken", everyone)
+        auto = SKILLS["walk"].split("## In `auto` mode")[1].split("\n## ")[0]
+        self.assertLess(auto.index("`reviews.md`"), auto.index("1. "))
+        self.assertEqual([name for name in re.findall(r"`(\w+)`", "".join(re.findall(r"Reviews?: (.*)", auto)))], ["design", "specs", "edges", "tests", "code", "hostile", "final"])
+        for limit in ("Three rounds", "two of `hostile`"):
+            self.assertIn(limit, text)
+
     # @spec WORK-SKILLS-006
     def test_the_interview_comes_first(self):
         said = next(line for line in SKILLS["post"].splitlines() if "lid-homelab interview" in line)

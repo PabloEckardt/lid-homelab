@@ -54,13 +54,6 @@ class Proposed(unittest.TestCase):
         for path in ("AGENTS.md", "docs/CLAUDE.md", ".github/workflows/x.yml", ".claude/**", "x/Jenkinsfile", ".envrc"):
             self.assertEqual(self.kind(path, light=["docs/**", "**"] if path.startswith("docs") else []), ("security", path))
 
-    # @spec WORK-REVIEW-004
-    def test_the_strictest_of_several(self):
-        order = ("security", "precise", "standard", "light")
-        self.assertEqual(set(order), set(review.KINDS))
-        for n, kind in enumerate(order):
-            self.assertEqual(review.strictest(reversed(order[n:])), kind)
-
 
 if __name__ == "__main__":
     unittest.main()

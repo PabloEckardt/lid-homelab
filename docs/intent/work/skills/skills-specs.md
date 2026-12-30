@@ -9,4 +9,7 @@ Design: `skills-design.md`. The skills: `plugin/skills/post/SKILL.md`, `plugin/s
 - [x] **WORK-SKILLS-006**: The skill `post` shall say that a lab repo without a commit needs `lid-homelab interview` first, and that only the owner can run it, in a terminal outside of Claude Code.
 - [x] **WORK-SKILLS-007**: The skill `post` shall name the commands that show a draft, wait for the owner's word on it and revise it, and the skill `walk` the one that proposes an addendum, with an example of its file that the record accepts.
 - [x] **WORK-SKILLS-008**: The skill `post` shall say that the preflight's hints and warnings and the way to `auto` are to be followed up in one revision before the owner has read the draft, and that a check is tried without a network, and the skill `walk` that new specs take the numbers that the card's command gives.
+- [x] **WORK-SKILLS-009**: The file `reviews.md` beside the skill `walk` shall have a part for each review that a walk can get, under the review's name, and one for every reviewer that names the four kinds of finding, a test that cannot fail among them.
+- [x] **WORK-SKILLS-010**: The example report in `reviews.md` shall be one that the desk accepts for a walk of the kind `standard`.
+- [x] **WORK-SKILLS-011**: The skill `walk` shall send the session to `reviews.md` before the first review, and shall name each review at the stage it comes at.
 - [x] **WORK-SKILLS-005**: The prompt that starts or brings back a session shall name only skills and commands that exist.

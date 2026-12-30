@@ -15,7 +15,7 @@ import subprocess
 import textwrap
 import unicodedata
 
-from . import look
+from . import look, report
 from .apply import both, package_of
 from .approval import Approval
 from .look import Unseen
@@ -400,7 +400,10 @@ class Why:
                                    f"{f', together with {others}' if others else ''}. To see it:", None))
             lab, commits, documents = self.labs.get(repo), self.shown(epic, walk), self.documents(epic, walk)
             rows += [(None, f"git -C {lab.repo if lab else repo} show --first-parent {commit[:12]}", None) for commit in commits]
-            rows += [("Documents" if not n else "", document, None) for n, document in enumerate(documents)]
+            if (page := report.path_of(epic.name, walk.name)) in documents:  # @spec WHY-031
+                documents.remove(page)
+                rows.append(("Report", page, None))
+            rows += [("Documents" if not n else "", document, None) for n, document in enumerate(documents[:SPOKEN] + ([f"and {len(documents) - SPOKEN} more"] if len(documents) > SPOKEN else []))]
         else:
             rows.append(("State", f"The walk is {walk.state}, and nothing of it is merged.", None))
         rows += self.on_the_machine(epic, walk) if walk.machine else []
@@ -490,8 +493,7 @@ class Why:
                 found |= own & between(landing[1], commit) if landing and commit == walk.last("merged")["commit"] else own
         except (NotTaken, KeyError):
             return []
-        paths = sorted(found)
-        return paths[:SPOKEN] + ([f"and {len(paths) - SPOKEN} more"] if len(paths) > SPOKEN else [])
+        return sorted(found)
 
 
 # ---- On the terminal ----

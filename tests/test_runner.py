@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lid_homelab import approval, merge, runner
+from lid_homelab import approval, merge, report, runner
 from lid_homelab.approval import Approval
 from lid_homelab.merge import Lab, Moved, NotTaken
 from lid_homelab.record import Record, Refused, card_hash
@@ -22,6 +22,7 @@ PASSWORD = "a good password"
 
 class Base(test_merge.Base):
     risk = False  # whether these tests are about risk; for the others, no work holds any
+    reports = False  # whether they are about a walk's report; for the others, each is as it should be
 
     @classmethod
     def setUpClass(cls):
@@ -38,6 +39,10 @@ class Base(test_merge.Base):
                 off = mock.patch.object(Risk, name, says)
                 off.start()
                 self.addCleanup(off.stop)
+        for name in () if self.reports else ("problems_of", "left_as_it_was"):
+            off = mock.patch.object(report, name, lambda *a, **more: [])
+            off.start()
+            self.addCleanup(off.stop)
         self.state = self.top / "state"
         self.state.mkdir()
         shutil.copytree(self.made / "key", self.state / "key")
@@ -439,7 +444,7 @@ class Together(Base):
         self.approve("photos", a="manual")
         self.gather("a", "b", "c")
         self.refresh("c")
-        self.hand_walk("c")  # it adds nothing, and need not
+        self.hand_walk("c")  # its report aside, it adds nothing, and need not
         self.assertEqual(self.states(), {"a": "gathered", "b": "gathered", "c": "held"})
         self.assertIn("you guide", self.last("c")["reasons"][0])
         shown = self.runner.look("photos", "c")
@@ -582,18 +587,6 @@ class Together(Base):
         self.runner.take_up()
         self.assertEqual({w: s for w, s in self.states().items() if s == "merged"}, dict.fromkeys("abc", "merged"))
         self.assertNotIn("services/d", self.git(self.repo, "ls-tree", "-r", "--name-only", "main"))
-
-    # @spec WORK-REVIEW-004
-    def test_the_strictest_review(self):
-        self.gather("a")
-        self.assertEqual(self.begin_walk("b")["review"], "standard")
-        self.runner.add("photos", "b", "failed", by="agent", reason="x")
-        self.runner.approval.approve(PASSWORD, "photos", {"b": self.chosen("photos", "b", review="security")})
-        self.assertEqual(self.begin_walk("b")["review"], "security")
-        self.hand_walk("b", {"services/b": "b\n"})
-        self.assertEqual(self.begin_walk("c")["review"], "standard")
-        self.hand_walk("c", {"services/c": "c\n"})
-        self.assertEqual(self.fetch("c")["review"], "security")
 
     # @spec WORK-RUNNER-075
     def test_the_change_of_every_walk_is_looked_at(self):

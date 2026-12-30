@@ -24,6 +24,7 @@ REPO = Path("/home/alex/lid-homelab")
 sys.path.insert(0, str(REPO))
 from lid_homelab import install as I  # noqa: E402
 from lid_homelab import root as R  # noqa: E402
+from tests.test_report import written  # noqa: E402
 
 PROGRAM = "/usr/local/bin/lid-homelab"
 STATE, WORK, CONFIG = Path("/var/lib/lid-homelab"), Path("/srv/lid-homelab/work"), Path("/etc/lid-homelab/config.toml")
@@ -590,7 +591,8 @@ class Services(OnAMachine):
             ("What else?", b""), ("does not do yet", b""), ("Type yes to write your lab repo", b"yes"))], timeout=60)
         self.assertEqual(status, 0, out)
         changed = differences(before, picture())
-        self.assertEqual([p for p in changed if not p.startswith(str(LAB))], [str(STATE)] if str(STATE) in changed else [])
+        # The desk makes a folder there for a moment each time the hands ask for something to try.
+        self.assertEqual([p for p in changed if not p.startswith((str(LAB), f"{STATE}/.bundle-")) and p != str(STATE)], [])
         text = {name: (LAB / name).read_text() for name in ("AGENTS.md", "docs/high-level-design.md", "docs/found.md")}
         self.assertIn("- Never play films at night.\n", text["AGENTS.md"])
         self.assertIn("## LID\n- Mode: Full\n- Version: 1.5.0\n\n## Linked-Intent Development (MANDATORY)\n", text["AGENTS.md"])
@@ -691,8 +693,10 @@ class Services(OnAMachine):
         self.assertIn("ok", self.page("/api/approve", {"epic": "word", "of": epic["revision"], "password": "a good password", "walks": {"one": choice}}))
         self.until(lambda: "word_one" in self.sessions(), "the walk did not start")
         folder = WORK / "word/one"
+        Path("/tmp/report.md").write_text(written())
+        self.assertIn("report is missing: docs/walks/word/one.md", self.ok(agent(f"cd {folder} && echo hi > docs/word && git add -A && git commit -qm word && {PROGRAM} walk hand-in")))  # @spec WORK-REVIEW-012
         self.assertIn('"verdict": "auto"', self.ok(agent(f"cd {folder} && {PROGRAM} walk card")))
-        self.assertIn("merged as", self.ok(agent(f"cd {folder} && echo hello > docs/word && git add -A && git commit -qm word && {PROGRAM} walk hand-in")))
+        self.assertIn("merged as", self.ok(agent(f"cd {folder} && echo hello > docs/word && mkdir -p docs/walks/word && cp /tmp/report.md docs/walks/word/one.md && git add -A && git commit -qm word && {PROGRAM} walk hand-in")))
         self.assertEqual([v[:2] for v in self.verdicts("word")], [("card", "auto"), ("card", "auto"), ("work", "auto")])
 
     def epic_on_page(self, epic):
@@ -708,7 +712,7 @@ class Services(OnAMachine):
             path.parent.mkdir(exist_ok=True)
             path.write_text(text)
         script = (f"cd {folder} && mkdir -p services changes/photos/one && echo x > services/b && cp /tmp/change/hello.service services/ && cp /tmp/change/[cdu]* changes/photos/one/ && "
-                  f"git add -A && git commit -qm work && {PROGRAM} walk hand-in")
+                  f"mkdir -p docs/walks/photos && cp /tmp/report.md docs/walks/photos/one.md && git add -A && git commit -qm work && {PROGRAM} walk hand-in")
         self.assertRegex(self.ok(agent(script)), r"held for the owner(.|\n)*It touches firmware, the kernel or power: /sys/ \(added to changes/photos/one/do, line 2")  # @spec RISK-003
         self.assertFalse((LAB / "services/b").exists())
         walk, work = self.walk_on_page("photos"), self.page("/api/changes?epic=photos&walk=one")["ok"]

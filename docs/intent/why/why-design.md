@@ -60,7 +60,7 @@ For each walk that is told in full:
 | What was changed on its card under way, why, and that the owner signed it | The last `amended` and the `proposed` before it |
 | What the agent asked and what the owner answered | `asked` and `answered` |
 | Why work was held, each reason on a line of its own, where the owner then accepted it | The last `held` before `merged` |
-| The merge, with the command that shows it, and the documents it changed | The merge commit |
+| The merge, with the command that shows it, the walk's report (Review), and the documents it changed | The merge commit |
 | What became of the change on the machine, with each date, and the verdict on it that stood when it was last applied | The events of the change (Apply) |
 
 A text of more than 1,000 characters is cut, and says so.

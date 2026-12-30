@@ -40,6 +40,8 @@ Fixed rules come first. A walk is `manual` when it deletes data, or touches stor
 
 How closely a walk is reviewed is a matter of its own, beside who drives it. There are four kinds of review, from a light one for documents to one that attacks the change as an enemy would. Rules on the paths a walk may change propose the kind, because guesses made beforehand turned out to be poor, and the owner signs it with the walk. The models that build and review are chosen and signed in the same way.
 
+Every walk leaves a report of one page in the repo it changes, in plain words: what changed, who looked at it and what they found, what was tried, and what nobody checked. An owner who does not read code judges a walk by it, and so does whoever comes back to the change in a year. It is the agent's own word on its work, and is shown as that.
+
 ### Applying is a step of its own
 
 A merged walk has changed a repo, not the machine. *Applying* it is a separate step with its own verdict. A walk that changes the machine ships the commands to run, a check that says whether the result is healthy, and an undo. A small helper that runs as root carries out exactly the commands that were approved, runs the check, and runs the undo when the check fails.

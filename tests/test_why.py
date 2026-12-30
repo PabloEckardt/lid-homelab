@@ -320,18 +320,18 @@ class Repo(Base):
         with mock.patch.object(why, "FULL", 1):
             self.assertIn("  photos/one (posted, in a trashed epic). The card", self.why("backups"))
 
-    # @spec WHY-012, WHY-013
+    # @spec WHY-012, WHY-013, WHY-031
     def test_a_file_of_the_lab_repo(self):
         self.epic("photos", card(scope=["services/**", "docs/**"]))
         self.started()
-        self.hand({"services/films/run": "x\n", "docs/films.md": "Films.\n"})
+        self.hand({"services/films/run": "x\n", "docs/films.md": "Films.\n", "docs/walks/photos/one.md": "How it went.\n"})
         self.assertEqual(self.state_of(), "merged")
         inner = self.last()["commit"]
         mine = self.commit(self.repo, {"services/films/run": "y\n"}, "Epic: photos, tuned\n\nEpic: photos\nWalk: one")
         for thing in ("services/films/run", "services/films", "./services//films/", f"{self.repo}/services/films/run"):
             with self.subTest(thing):
                 said = self.why(thing)
-                self.has(said, "photos/one", "Its merge changed services/films", "Documents  docs/films.md", "Changed in the lab repo outside of any walk:", f"{mine[:10]}  ", ": Epic: photos, tuned")
+                self.has(said, "photos/one", "Its merge changed services/films", "Report     docs/walks/photos/one.md\n", "Documents  docs/films.md\n", "Changed in the lab repo outside of any walk:", f"{mine[:10]}  ", ": Epic: photos, tuned")
                 self.assertNotIn(inner[:10], said.replace(f"--first-parent {inner[:12]}", ""))
                 self.assertEqual(said.count("  a: "), 1)  # what the agent committed on its branch is the walk's
         self.assertNotIn("photos/one", self.why("README"))

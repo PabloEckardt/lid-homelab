@@ -331,7 +331,9 @@ class Speaking(Base):
     # @spec WORK-RUNNER-021, WORK-RUNNER-030, WORK-RUNNER-031
     def test_work_from_start_to_end(self):
         session = self.session(self.folder / "services")
-        self.assertEqual(json.loads(session.card())["card"]["change"], "Add a timer.")
+        told = json.loads(session.card())
+        self.assertEqual((told["card"]["change"], told["report"]), ("Add a timer.", "docs/walks/photos/one.md"))
+        self.assertEqual([one["review"] for one in told["reviews"]], ["design", "tests", "code", "final"])  # @spec WORK-REVIEW-010
         with self.assertRaisesRegex(Trouble, "no commit of its own"):
             session.hand_in()
         (self.folder / "services/a").write_text("1\ntheirs\n3\n")

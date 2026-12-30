@@ -9,7 +9,7 @@ prefix: WORK-SKILLS
 
 Three texts tell an agent how to work with the package: `post`, for turning a request into an epic, `walk`, for carrying out a walk, and `change`, for writing what a walk has done on the machine. They are the only part of Work that relies on an agent doing as it is told. So whatever can be enforced is enforced elsewhere: a post is only a draft, a scope is checked when work is handed in, and nothing merges but through the desk. The skills hold what is left, which is judgement.
 
-They are short on purpose. A long session loses the end of a long text, and an agent that follows forty rules follows none of them well. A rule that the desk enforces is mentioned only where knowing it saves a wasted round.
+They are short on purpose, and what only some moments need is in a file beside them. A long session loses the end of a long text, and an agent that follows forty rules follows none of them well. A rule that the desk enforces is mentioned only where knowing it saves a wasted round.
 
 ## Where they are
 
@@ -34,16 +34,21 @@ Used when an owner asks for an epic to be posted. What it settles:
 
 Used by the session the hands start. It relies on LID's own skill for how a phase is done, and says what differs here.
 
-**In `auto` mode** nobody attends, and LID stops for its user at every phase. The owner's approval of the walk as `auto` is what LID calls an authorization to consolidate those stops, for the change on the card and no other. In their place:
+**In `auto` mode** nobody attends, and LID stops for its user at every phase. The owner's approval of the walk as `auto` is what LID calls an authorization to consolidate those stops, for the change on the card and no other. In their place stand the reviews of the walk's kind (Review), which the card's command lists, so that the skill need not say which kind asks for what.
 
-- The design and specs are reviewed before tests are written, and the whole change before it is handed in. The reviewer is a fresh agent that is given the card, the files and the diff, and not the walk's own account of them. When the verdict on the card is `auto`, the first of the two is left out: low risk costs fewer tokens.
-- The session weighs each finding. It mends what would make the change wrong, unsafe or other than what the card says, and leaves the rest with a reason. A third round that still finds such a thing ends the walk with `fail`.
+**A cheaper model builds.** The session writes the design and specs and has a fresh agent on the model `worker` write tests and code from them, which also shows whether the specs say enough. A few lines are not worth a handover.
 
 **In `manual` mode** the owner attends in the session itself, and LID's stops stay as they are.
 
+**The reviews have a file of their own,** `reviews.md`, beside the skill: what every reviewer is told, what each review looks for, what the session does with what they find, and how the report is written. A session reads it once, and hands each reviewer two parts of it word for word. A session that puts the task in its own words tells the reviewer what it believes, and then hears that back.
+
+**A finding is mended for its kind.** Four kinds are: something does the wrong thing in a case that will come up; a test cannot fail; a sentence can be built in two ways; somebody can do what they have no right to. Of the findings that past walks mended, about two of three were of another kind: contrived cases, wording and bookkeeping. Those get a line in the report. A reviewer looks again only at what was mended after its finding, three rounds at most, and two where it plays an attacker, since hostile cases never run out.
+
+**A fault is planted.** The last reviewer breaks the work twice in a copy and looks whether the tests notice.
+
 **It asks** when the answer is the owner's to give: the card can be read in two ways that lead to different work, it would go against a design document, or it cannot be undone. Where the card says `narrow`, it takes the narrower of two readings instead and writes that down. **It proposes an addendum** when the change needs a file outside its scope or its checks are wrong, since an answer in words does not widen what the desk lets through. It asks one question, with the choices and what follows from each. It does not ask what it can find out.
 
-**It leaves no report file.** The message of its last commit says what was changed, how it was checked and with what result, and what was left. It is kept with the work for as long as the repo is.
+**It leaves a report** of one page in the repo, in the form that Review gives, and the desk returns work without it.
 
 ## `change`
 
@@ -53,10 +58,10 @@ Used by a walk's session when something has to happen on the machine. It says wh
 
 | Decision | Chosen | Alternatives Considered | Rationale |
 |---|---|---|---|
-| Length | Under 700 words each, beside its examples | Every case spelled out, with files to read at each stage | The desk enforces what must hold. What remains is judgement, which more words do not improve. |
-| Reviews | Two, of the design and of the whole | One at each of LID's six stops | Most of what a review finds shows up in the design or in the finished diff. Each review costs the owner's tokens. |
+| Length | Under 700 words each, beside its examples, and one file more for the reviews | Every case spelled out, with files to read at each stage | The desk enforces what must hold. What remains is judgement, which more words do not improve. |
+| What is mended | What is of one of four kinds, whoever found it | What the reviewer marks as critical; all of it | In a sample of what past walks had mended, going by the reviewer's mark would have dropped one of five wrong results and most of the tests that could not fail, and kept a third that did not matter. |
+| Who tells the reviewer what to do | The file, word for word | The session, from a rule | A reviewer who is given the session's account looks where the session has looked. |
 | Which models review | Those the owner signed | The session's own | The owner pays for them. A record that is kept for years says what was used at the time. |
-| The walk's report | The last commit's message | A folder of files for each walk | Files would have to be in every card's scope, and pile up in the owner's repo. |
 
 ## Open Questions & Future Decisions
 
@@ -67,6 +72,7 @@ Used by a walk's session when something has to happen on the machine. It says wh
 
 - LID's skill `linked-intent-dev`, at the version the installer names, and what it says of consolidated stops (https://github.com/jszmajda/lid).
 - The commands a session has (`runner` § While it runs), what a post holds (`record` § A post; WORK-RECORD-001).
+- The reviews of each kind and the form of the report (`review` § What each kind asks for, § The report; WORK-REVIEW-010, WORK-REVIEW-012). Pinned by `tests/test_report.py`.
 
 ## References
 

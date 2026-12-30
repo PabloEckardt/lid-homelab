@@ -187,7 +187,9 @@ def visible(text):
 def changes(desk, epic, walk):
     with desk.one_look:
         got = desk.runner.look(epic, walk, lambda: desk.changed)
-    return got | {"text": visible(got["text"]), "files": [plain(f, 200) for f in got["files"][:1000]], "count": len(got["files"])}
+    return got | {"text": visible(got["text"]), "files": [plain(f, 200) for f in got["files"][:1000]], "count": len(got["files"]),
+                  "reports": [{**told, "parts": [[visible(head), visible(said)] for head, said in told["parts"]], "reviews": [[visible(cell) for cell in row] for row in told["reviews"]]}
+                              for told in got["reports"]]}
 
 
 # @spec APPLY-010

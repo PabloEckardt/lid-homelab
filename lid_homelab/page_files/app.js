@@ -496,7 +496,7 @@ function approval(epic, walks) {
   const blocked = S.view.password_set ? V.approveProblem(epic, chosen, read) : "Choose your approval password first, on the first screen.";
   return panel("Your decision", el("fieldset", { className: "picks" }, el("legend", { className: "unseen", textContent: "Walks to approve" }), picks),
     // @spec WORK-PAGE-072
-    together ? el("p", { textContent: "These walks are approved together, since their work is added all at once. The walk done last puts it together: it may change the files of all of them, so the model that does its work counts for the whole. The whole gets the strictest review among them." }) : null,
+    together ? el("p", { textContent: "These walks are approved together, since their work is added all at once. The walk done last puts it together: it may change the files of all of them, so the model that does its work counts for the whole. When all are done, the whole is reviewed once more." }) : null,
     el("p", {}, `Approving lets the agent start, without admin rights. Its work goes into ${[...new Set(chosen.map(V.home))].join(" and ") || "your lab repo"} `, tip("repo"), ". Scripts that need root come back to you first."),
     form(key, { words: `Approve ${V.count(chosen.length, "walk")}`, main: true, fields: [pass(key)], action: "approve", make, blocked, done: "Approved. The agent starts by itself." }),
     form(`back-${epic.name}`, { words: "Send it back", tells: "Or have the plan changed. An agent changes it, and you see what is different.", fields: [[`back-${epic.name}`, "What should be different?"]], action: "send-back",
@@ -598,12 +598,23 @@ function lookAt(epic, walk) {
   return loaded.get(key) ?? [...loaded].filter(([k, v]) => v && k.startsWith(`${epic.name}/${walk.name}/${walk.commit}/`)).map(([, v]) => v).pop();
 }
 
+/** What a walk's session wrote about how it was done. The first is that of the walk that is shown; those of walks that it lands are folded. */
+// @spec WORK-PAGE-082
+function reportOf(report, i) {
+  const table = el("table", {}, el("thead", {}, el("tr", {}, ["Review", "Model", "Found", "Mended"].map(words => el("th", { textContent: words })))), el("tbody", {}, report.reviews.map(row => el("tr", {}, row.map(cell => el("td", { textContent: cell }))))));
+  const at = report.reviews.length ? report.parts.findIndex(([head]) => head === "Reviews") : -1;
+  const parts = report.parts.flatMap(([head, said], i) => !head ? [] : [el("dt", {}, el("span", { textContent: head })), el("dd", {}, i === at ? table : null, said || i !== at ? text(said) : null)]);
+  const said = [el("p", { className: "quiet", textContent: "The agent wrote this about its own work. lid-homelab has checked its form and not what it says." }), ...report.parts.filter(([head]) => !head).map(([, words]) => text(words)), el("dl", {}, parts)];
+  return i ? fold(`report-${report.path}`, `The report of ${report.walk}`, said) : Object.assign(panel("The agent\u2019s report", ...said), { id: "report" });
+}
+
 function changes(epic, walk, got) {
   const key = `${epic.name}/${walk.name}`;
   if (!got) return [el("p", { className: "quiet", textContent: "Reading the changes…" })];
   if (!got.ok) return [el("p", { className: "told bad text", textContent: got.refused.join("\n") })];
   const list = V.files(got.ok.text), { files, count, cut, command } = got.ok;
   return [
+    ...got.ok.reports.map(reportOf),
     el("p", { className: "text mono box", id: "files", textContent: count ? files.join("\n") + (count > files.length ? `\nand ${count - files.length} more` : "") : "It changes nothing on its branch." }),
     cut ? el("div", { className: "box warn" }, el("p", { textContent: "There is more than is shown here. This command, run on the lab machine, shows all of it:" }), el("p", { className: "text mono", textContent: command })) : null,
     ...list.map(f => fold(`file-${key}/${f.name}`, `${f.name}  +${f.add} −${f.del}`, [el("div", { className: "diff" }, el("pre", {}, f.lines.map(([kind, line]) => el("span", { className: kind, textContent: line }))))], true)),

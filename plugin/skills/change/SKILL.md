@@ -58,8 +58,8 @@ systemctl daemon-reload
 - **Short and plain.** The owner reads every line of it, and every line of what it uses, before typing their password. It is at most 256 KiB of plain text.
 - **`check` would fail if `do` had not run.** Look at what the owner cares about, that the service answers, and not only that a command ended well.
 - **`undo` leaves nothing behind**: packages, accounts and firewall rules that `do` added are not in `touches`, so take them out yourself.
-- **Data is never deleted in `do`.** Move it aside, and say in the commit where it is.
+- **Data is never deleted in `do`.** Move it aside, and say in your report where it is.
 - Fetch programs from a fixed version, and compare them with a checksum that stands in the script.
 - One change that would cut the owner off, to the network, ssh or the firewall, can pass its own check on the machine. Say so with `ask` before you write it.
 
-Test what you can without root: `bash -n` on each script, `systemd-analyze verify` on a unit. Say in the last commit what you could not test.
+Test what you can without root: `bash -n` on each script, `systemd-analyze verify` on a unit. Say in your report, under *Not checked*, what you could not test.

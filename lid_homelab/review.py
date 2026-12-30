@@ -6,13 +6,19 @@ from . import rules
 from .merge import in_scope, is_obeyed, overlaps
 
 KINDS = ("light", "standard", "precise", "security")
+# The reviews that each kind asks for, in their order.
+REVIEWS = {"light": ("final",), "standard": ("design", "tests", "code", "final"), "precise": ("design", "specs", "edges", "tests", "code", "final"),
+           "security": ("design", "tests", "code", "hostile", "final")}
+LAST = ("final", "whole")  # those of the model that the owner signed as `final`
 FOUND = {"security": (rules.NETWORK, rules.SECRETS, rules.RIGHTS, rules.EXPOSURE, rules.ITSELF), "precise": (rules.STORAGE, rules.BACKUPS)}
 
 
-# @spec WORK-REVIEW-004
-def strictest(kinds):
-    """The kind for a walk that may change what several walks did."""
-    return min(kinds, key=("security", "precise", "standard", "light").index)
+# @spec WORK-REVIEW-010, WORK-REVIEW-011
+def reviews_of(kind, others=()):
+    """The names of the reviews that a walk of this kind gets; others: the kinds of the walks that it lands. Those after `final` are of the joined work, so
+    one can be there twice."""
+    more = [review for review, of in (("edges", "precise"), ("hostile", "security")) if of in (kind, *others)]
+    return (*REVIEWS[kind], *((*more, "whole") if others else ()))
 
 
 # @spec WORK-REVIEW-001, WORK-REVIEW-002, WORK-REVIEW-003

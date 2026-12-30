@@ -3,13 +3,14 @@
 // It needs Chrome or Chromium, Node 22 or later, and runs in a network of its own.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 
 const HERE = import.meta.dirname, PICTURES = process.env.PICTURES, PASSWORD = "a good password";
+const REPORT = readFileSync(join(HERE, "../../plugin/skills/walk/reviews.md"), "utf8").match(/```markdown\n([^]*?)\n```/)[1];
 let lab, answers, chrome, socket, next = 0;
 const calls = new Map(), logs = [];
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -242,10 +243,22 @@ test("a session that stands still", async () => {
 
 // @spec WORK-PAGE-031, WORK-PAGE-012, WORK-PAGE-038
 test("held work is looked at and merged", async () => {
+  // As if it landed another walk, whose report the desk gives after its own
+  await run(`const real = window.fetch; window.fetch = async (...asked) => { const got = await real(...asked); if (!String(asked[0]).includes("/api/changes")) return got;
+    const said = await got.json(); if (said.ok) said.ok.reports.push({ ...said.ok.reports[0], walk: "other-walk", path: "docs/walks/x/other-walk.md" }); return new Response(JSON.stringify(said), { status: got.status }); };`);
   await tell("hand_in", "photo-backup", "nightly-timer", { "services/backup.timer": "[Timer]\nOnCalendar=02:00\n\n[Install]\nWantedBy=timers.target\n", "services/.envrc": `export DISK=sdb # ${EVIL} \u202e ${"x".repeat(500)}\n`,
     "changes/photo-backup/nightly-timer/do": `# ${EVIL}\ncp services/hello.txt {TOP}/etc/backup.timer\necho copied it\nsleep 3\n${"# a line to scroll past\n".repeat(120)}`, "changes/photo-backup/nightly-timer/check": "test -s {TOP}/etc/backup.timer\n",
-    "changes/photo-backup/nightly-timer/undo": "put-back || true; echo took it back\n", "changes/photo-backup/nightly-timer/change.toml": 'touches = ["{TOP}/etc/backup.timer"]\nuses = ["services/hello.txt"]\n', "services/hello.txt": "hello\n" });
+    "changes/photo-backup/nightly-timer/undo": "put-back || true; echo took it back\n", "changes/photo-backup/nightly-timer/change.toml": 'touches = ["{TOP}/etc/backup.timer"]\nuses = ["services/hello.txt"]\n', "services/hello.txt": "hello\n",
+    "docs/walks/photo-backup/nightly-timer.md": REPORT.replace("| code | opus | nothing |", `| code | opus | ${EVIL} |`).replace("\n## Tried", "\nA third round still found one.\n\n## Tried") });
   await sees("ready for your review");
+  // @spec WORK-PAGE-082
+  await sees("The agent wrote this about its own work. lid-homelab has checked its form and not what it says.");
+  assert.deepEqual(await run("return [...document.querySelectorAll('#report dt')].map(e => e.innerText.toLowerCase())"), ["what changed", "reviews", "tried", "decided", "left", "not checked"]);
+  assert.deepEqual(await run("return [...document.querySelectorAll('#report tbody tr')].map(e => [...e.children].map(c => c.textContent))[2]"), ["code", "opus", EVIL, "0"]);
+  await sees("A third round still found one.");
+  assert.ok(await run("const at = e => e.getBoundingClientRect(); return [...document.querySelectorAll('#report dt')].every(e => at(e).right <= at(e.nextElementSibling).left && at(e.nextElementSibling).width > at(e).width)"), "the parts of the report do not stand beside their headings");
+  assert.deepEqual(await run("const e = [...document.querySelectorAll('details')].find(e => e.textContent.includes('The report of other-walk')); return [e.open, e.querySelectorAll('tbody tr').length, document.querySelectorAll('#report').length]"), [false, 4, 1]);
+  assert.ok(await run("return document.getElementById('report').getBoundingClientRect().bottom < document.getElementById('files').getBoundingClientRect().top"), "the files come before the report");
   await sees("services/.envrc");
   await sees("⟨U+202E⟩");
   assert.ok(!(await shown()).includes("has not moved for a while"));

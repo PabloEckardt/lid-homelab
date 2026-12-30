@@ -44,7 +44,7 @@ Design: `runner-design.md`. Code: `lid_homelab/merge.py` (taking work back), `li
 - [x] **WORK-RUNNER-040**: When work is handed in, the desk shall take from the bundle only the branch `walk/<walk>`, and no other ref of the lab repo shall change by it.
 - [x] **WORK-RUNNER-041**: If a bundle is damaged, holds an object git's checks refuse, lacks the branch, takes git longer than a minute at one step or changes more files than git can list in 32 MiB, then the desk shall refuse it and leave the walk running.
 - [x] **WORK-RUNNER-042**: If the work of a walk that does not land its epic has no commit that what it goes into does not have already, or does not descend from the walk's start, then the desk shall return it.
-- [x] **WORK-RUNNER-043**: If any commit of the work changes a file outside the card's scope, then the desk shall return it and name the files.
+- [x] **WORK-RUNNER-043**: If any commit of the work changes a file outside the card's scope, the walk's own change and its report, then the desk shall return it and name the files.
 - [x] **WORK-RUNNER-044**: If the work does not merge into its branch as the branch is now, then the desk shall return it and name the files that conflict.
 - [x] **WORK-RUNNER-045**: If any commit of work that is to reach a branch changes a file that the design lists as run or obeyed by tools, in letters of any case, then the desk shall hold the work and name the files.
 - [x] **WORK-RUNNER-046**: If any commit of work that is to reach a branch adds a submodule, or a symbolic link that is absolute, leads out of the repo or into its `.git`, or has a `..` after a name, then the desk shall hold the work and name it.

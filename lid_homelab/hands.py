@@ -272,13 +272,12 @@ def main(config):
 
 TOLD = {
     "answered": "The owner answers:\n{said}",
-    "returned": "The work was returned. Put this right, commit, and hand it in again:\n{said}",
+    "returned": "The work was returned. Put this right, have a reviewer look at what you changed, say in your report what came back and what you did, commit, and hand it in again:\n{said}",
     "amended": "The owner has signed the addendum. `lid-homelab walk card` prints the card as it is now. The walk is in {said} mode from here on.{more}",
     "declined": "The owner declines the addendum, and the card stays as it was:\n{said}",
     "gathered": "The work is gathered with that of the epic's other walks, and this walk has nothing more to do for now. End here.",
     "landing": "The work of all of the epic's walks is gathered, and it falls to you to land it. Run `lid-homelab walk refresh` and merge what it brings. "
-               "`lid-homelab walk card` prints the cards of all of these walks. Review and try the joined result as a whole, mend what is wrong, and hand it in; "
-               "where nothing is, hand it in as it is.",
+               "`lid-homelab walk card` prints the cards of all of these walks. Have the joined result reviewed as a whole and try it, mend what is wrong, bring your report up to date, and hand it in.",
     "held": "The work is held for the owner to look at, and there is nothing for you to do. End here.\n{said}",
     "merged": "The work is merged as {said}. The walk is done. End here.",
     "failed": "The walk has failed. End here.\n{said}",
@@ -304,7 +303,7 @@ class Session:
     # @spec WORK-RUNNER-034
     def card(self):
         told = {"epic": self.epic, **self.ask("card")}
-        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", "review", "models", "lands", "landing", "request", "done", "card", *(key for key in ("numbers", "with") if told[key]))},
+        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", "review", "reviews", "report", "models", "lands", "landing", "request", "done", "card", *(key for key in ("numbers", "with") if told[key]))},
                           indent=1, ensure_ascii=False)
 
     # @spec WORK-RUNNER-020, WORK-RUNNER-021, WORK-RUNNER-032

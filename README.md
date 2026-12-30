@@ -11,6 +11,7 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 - **A plan is tried before you read it.** What it forgot, what else changes the same files and whether its checks work today is found out while it is a draft. When a plan needs you, the page says what would let the agent do it alone.
 - **Care follows what is at stake.** A note gets a light review, a change to how your data is stored a thorough one. You see which is proposed and why, and choose the review and the AI models yourself.
 - **Agents build it for you.** They design, test and write each change under an account of their own, without root. Let one work alone, or guide it step by step.
+- **Other agents look for what is wrong with it,** and plant a fault to see whether the tests notice. Each change leaves a one-page report of what they found and what nobody checked.
 - **Risky changes come to you.** Fixed rules and an AI model look for danger, such as deleting data, opening ports or creating accounts. Harmless ones, such as a new document, can go in without another question.
 - **You sign what runs as root.** You see the exact scripts first, and agents have no other way to root.
 - **Changes can be undone.** Each one brings its own check and its own undo. When the check fails, it is taken back by itself.

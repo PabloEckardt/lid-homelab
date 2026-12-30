@@ -54,7 +54,7 @@ A session speaks to the desk through one command, `lid-homelab walk`:
 
 | Command | Does |
 |---|---|
-| `card` | Prints what the session is told, as it is now: the walk's card, its epic's request and done line, what the owner chose when they approved it, the verdict on its card, and whether it is the walk that lands its epic, with the cards of the walks that land with it and the strictest kind of review among them then |
+| `card` | Prints what the session is told, as it is now: the walk's card, its epic's request and done line, what the owner chose when they approved it, the verdict on its card, and whether it is the walk that lands its epic, with the cards of the walks that land with it then; and the reviews that it gets, each with its model, and the path of its report (Review) |
 | `ask <question>` | Asks the owner, then waits for the answer and prints it |
 | `amend <file>` | Proposes an addendum, then waits for what the owner decides and prints it. The file holds `why` and `changes`, as JSON |
 | `hand-in` | Bundles the branch's commits, hands them in, then waits for what became of them and prints it: merged, returned, held, or gathered, which ends the walk's task for now |
@@ -95,7 +95,8 @@ The work is then judged, with these outcomes.
 **Returned**, because the session can put it right:
 
 - it has no commit that the branch does not have already, does not descend from where the walk started, or has more than 1,000 commits;
-- a file outside the card's scope is changed; the walk's own folder `changes/<epic>/<walk>/` is always in it;
+- its report is missing or not in its form (Review);
+- a file outside the card's scope is changed; the walk's own folder `changes/<epic>/<walk>/` and its report (Review) are always in it;
 - it ships a change for the machine that is not sound (Apply);
 - it does not merge into the branch as the branch is now. The session is told to `refresh` and merge what that brings.
 
@@ -128,8 +129,8 @@ The walks of an epic that lands together share one line of work, which the desk 
 **Landing.** When some work is gathered, and so is that of every walk of the epic that the owner ever approved and that is not merged, the desk gives the one gathered last a second task, `landing`: to look at the joined result, try it and hand it in. Its session is told so and goes on. `refresh` then brings the gathering ref and the branch, and the session merges both. In this phase:
 
 - it may change what any card of the walks that land together allows, since the owner approved them as one;
-- it is reviewed in the strictest of the ways in which one of these walks is (Review);
-- its work has to hold everything that is gathered, and need not add to it: a session that finds nothing to mend hands in what is there;
+- the whole is reviewed once more, and most closely where one of these walks is `precise` or `security` (Review);
+- its work has to hold everything that is gathered, and need not add to it: a session that finds nothing to mend hands in what is there, with its report brought up to date;
 - the change for the machine of every one of these walks has to be sound in the joined result;
 - it is judged against the branch, on the whole of what the epic would change there, and is held when any of these walks is `manual`, when it lacks the work of a walk that the owner signed before the landing began, or for any other reason that holds work. The owner signed the walks as a whole, and signs again for less than that. They do so once: a walk that was missing from one landing, and has not been signed anew since that landing began, holds up no later one. A landing begins when its walk is told to land, starts anew, or goes on with an addendum;
 - its merge makes every one of these walks `merged`, with that one commit, and none whose work was gathered after it. The walk that landed the epic is written down last, so that a desk that was stopped on the way finds it `checking`, or `held` and accepted, and finishes the rest.
