@@ -554,8 +554,7 @@ class Services(OnAMachine):
             self.assertEqual(pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name, who)
             self.assertIn("NoNewPrivs:\t1", Path(f"/proc/{pid}/status").read_text())
         self.assertEqual((self.unit("desk", "KillMode"), self.unit("hands", "KillMode")), ("mixed", "process"))  # @spec WORK-DESK-013
-        hands, desk = (int(Path(f"/proc/{self.unit(n, 'MainPID')}/oom_score_adj").read_text()) for n in ("hands", "desk"))  # @spec INSTALL-076
-        self.assertEqual((self.unit("hands", "OOMPolicy"), hands > desk), ("continue", True))
+        self.assertEqual((self.unit("hands", "OOMPolicy"), Path(f"/proc/{self.unit('hands', 'MainPID')}/oom_score_adj").read_text()), ("continue", "500\n"))  # @spec INSTALL-076
         self.assertEqual(mode("/run/lid-homelab"), ("0o755", "alex"))
         # The page answers the owner's account alone, and no port was opened for it.
         fetch = ("import http.client, socket; c = http.client.HTTPConnection('localhost', 8765); c.sock = socket.socket(socket.AF_UNIX); "

@@ -583,7 +583,7 @@ class Room(unittest.TestCase):
         fill = "i=0; while head -c 1000000 /dev/zero > {0}/$i 2>/dev/null; do i=$((i+1)); test $i -lt 40 || exit 9; done; echo full"
         size = 4 * 2 ** 20
         with mock.patch.multiple(trial, CLONE=size, TEMPORARY=size, SHARED=size, PROCESSES=20):
-            ends = self.ends(*(fill.format(folder) for folder in (".", "/tmp", "/dev/shm")), "ulimit -u", "for i in $(seq 40); do sleep 0.4 & done; wait; echo all of them")
+            ends = self.ends(*(fill.format(folder) for folder in (".", "/tmp", "/dev/shm")), "prlimit --nproc --noheadings --output SOFT", "for i in $(seq 40); do sleep 0.4 & done; wait; echo all of them")
         self.assertEqual([(e["ended"], e["said"]) for e in ends[:4]], [(0, "full\n")] * 3 + [(0, "20\n")])
         if os.stat("/proc/self/ns/user").st_uid:  # the limit does not bind the machine's real root, whom a container may have here
             self.assertIn("fork", ends[4]["said"])
