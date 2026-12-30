@@ -89,7 +89,7 @@ Listed in priority order: when two conflict, the higher one wins.
 graph TD
   O[Owner] -- request, approval --> P[Page]
   P --> R[(Record)]
-  A[Agent session, own account, on any machine] -- posts, reports --> R
+  A[Agent session, own account, on any machine] -- asks, hands in --> R
   R --> K{Risk}
   K -- auto, approved --> RUN[Runner]
   K -- manual --> O
@@ -116,11 +116,9 @@ graph TD
 | Work | `docs/intent/work/`: the record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh. A sub-HLD that roots `WORK`. | Built |
 | Onboarding | `docs/intent/onboarding/`: the first-run interview, which asks the owner about their lab, and the lab repo it writes. Owns `ONBOARD`. | Built |
 | Apply | `docs/intent/apply/`: the change that a walk ships for the machine, reading and signing it on the page, and the root helper that carries it out and takes it back. Owns `APPLY`. | Built |
-| Machines | `docs/intent/machines/`: other machines that run agents' sessions for the main one. Owns `MACHINES`. | To be designed |
+| Machines | `docs/intent/machines/`: other machines that run agents' sessions for the main one, how one is added, and what it can ask for. Owns `MACHINES`. | Built |
 | Risk | `docs/intent/risk/`: the rules, the model's reading, the verdicts on a card, on work and on a change, and how good they are on labelled cases. Owns `RISK`. What a good score opens is still to be designed. | Built |
 | Why | `docs/intent/why/`: the command that tells the trail from a service, a file or a port back to the request behind it. Owns `WHY`. | Built |
-
-They are built in that order, but for Machines, which comes last.
 
 ### Accounts
 

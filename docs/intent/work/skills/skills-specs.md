@@ -12,4 +12,5 @@ Design: `skills-design.md`. The skills: `plugin/skills/post/SKILL.md`, `plugin/s
 - [x] **WORK-SKILLS-009**: The file `reviews.md` beside the skill `walk` shall have a part for each review that a walk can get, under the review's name, and one for every reviewer that names the four kinds of finding, a test that cannot fail among them.
 - [x] **WORK-SKILLS-010**: The example report in `reviews.md` shall be one that the desk accepts for a walk of the kind `standard`.
 - [x] **WORK-SKILLS-011**: The skill `walk` shall send the session to `reviews.md` before the first review, and shall name each review at the stage it comes at.
+- [x] **WORK-SKILLS-012**: The skill `post` shall name the command that lists the machines, and say that a walk that has to see the main machine's services or ships a change belongs on `main`.
 - [x] **WORK-SKILLS-005**: The prompt that starts or brings back a session shall name only skills and commands that exist.

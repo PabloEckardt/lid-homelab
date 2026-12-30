@@ -16,7 +16,7 @@ So no program of the owner's ever starts one as the agent, and no right to do so
 
 ## Starting a walk
 
-The desk offers a walk to the hands when it is ready (Record), its approval holds (Approval), fewer than 3 walks are *under way*, and no walk under way in the same repo has a scope that overlaps its own. Under way are walks that are running, waiting or checking, and those that are amending and had not failed. Two scopes overlap when a path of one is a path of the other or lies below it. An approval that does not hold fails the walk with that reason.
+The desk offers a walk to the hands when it is ready (Record), its approval holds (Approval), fewer than 3 walks are *under way* on the machine that its card names, and no walk under way in the same repo has a scope that overlaps its own. Under way are walks that are running, waiting or checking, and those that are amending and had not failed. Two scopes overlap when a path of one is a path of the other or lies below it. An approval that does not hold fails the walk with that reason.
 
 A repo is the folder that the config gives for the name on the card. The desk does everything below in the repo of the walk's card. git runs programs that a repo's own settings name, so a repo is used only when nobody but the owner and root can write to its folder, to its git folder, to the folders of its other worktrees, and to the folders above any of these, those that a link on the way leads through among them. The desk looks at that anew each time.
 
@@ -36,14 +36,14 @@ A session has begun once Claude Code has written a transcript under its ID. One 
 
 ## What the hands are told to do
 
-Each time the hands ask what is `next`, they say which walks have a live session and how long each screen has stood still. The desk compares that with the record and answers with a list:
+Each machine has hands of its own (`docs/intent/machines/machines-design.md`), and each is told of the walks whose cards name its machine. Each time the hands ask what is `next`, they say which walks have a live session and how long each screen has stood still. The desk compares that with the record and answers with a list:
 
 | The desk finds | The hands are told to |
 |---|---|
 | A walk it can offer, with no session | `start` it |
 | A walk that is running, with no session | `resume` its session |
 | A running walk whose session was not told what came, stands still for a minute and has no command waiting | `resume` it, which ends the live session first |
-| A session of a walk that was stopped, or that the record does not know | `end` it |
+| A session of a walk that was stopped, that the record does not know, or whose card names another machine by now | `end` it |
 | A session of a walk that is merged, gathered or failed and stands still for a minute | `end` it |
 
 Neither side has to remember what it told the other, so either can be restarted at any time, and the hands stop at once when they are told to, whatever they are doing.
@@ -68,6 +68,8 @@ It finds its walk from the folder it is run in. `hand-in` refuses while the fold
 
 **When a session stands still.** Claude Code asks for permission when `auto` is not available to the account or its classifier has refused several actions in a row, and nobody is there to answer. The hands report every session whose screen has not changed for 10 minutes and that has no command waiting on the desk. The page shows the walk as *quiet*, with the command to attach. That is not an event, and it is gone once the screen changes.
 
+**When nothing is heard from a machine's hands** for three minutes, the page says so at every walk that is running there or could start there, since neither goes on without them. It also says so where a machine has another version of the package, or is not in the config any more. That is not an event either.
+
 **When something has come for a session that is not waiting for it**, an answer or the word that its work was returned, and its screen has not changed for a minute, the hands end the session and bring it back, told to run `lid-homelab walk wait`. A session's commands have a time limit, so a wait of hours cannot rest on one of them. A note is nothing that comes for a session.
 
 **When an addendum was signed with another model for the driver**, the hands end the session and bring it back with that model. Its command tells the session the mode that was signed, and in `manual` that the owner guides it from there on. The hands keep the model that a session was opened with beside its folder, in `<walk>.model`.
@@ -80,7 +82,7 @@ It finds its walk from the folder it is run in. `hand-in` refuses while the fold
 
 ## Reaching a session
 
-The page gives the owner a command to copy: `lid-homelab attach <epic> <walk>`. It runs `sudo -u <agent> -H tmux … attach` for that session. `sudo` asks for the owner's password before the agent's program starts and gives that program a terminal of its own, so that it cannot type into the owner's. The installer sees to that with a setting of sudo's for commands run as the agent account (Install).
+The page gives the owner a command to copy, `lid-homelab attach <epic> <walk>`, and names the machine to run it on where that is not the main one. It runs `sudo -u <agent> -H tmux … attach` for that session. `sudo` asks for the owner's password before the agent's program starts and gives that program a terminal of its own, so that it cannot type into the owner's. The installer sees to that with a setting of sudo's for commands run as the agent account (Install).
 
 Everything shown after that comes from the agent account. The command says so before it attaches, with the reminder never to type a password there.
 
@@ -169,7 +171,7 @@ A repo that is not there or not in the config any more, that somebody else can w
 | Files that agents obey, in gathered work | The next session of the epic has them | No session starts until the owner has looked | All sessions run as one account, which could write itself such a file anywhere already. The owner sees them before they reach a branch. |
 | A walk taken out of an epic that lands together | Allowed, and the landing is held | Refused to agents | An agent may have to write the rest of an epic anew when a walk cannot be done. The owner signed the walks as a whole, and signs again for less than that. |
 | Work of a failed walk whose card is changed | Kept, through an addendum | A new start with the new card | Most first failures came from a scope that lacked a file, with the work nearly done. |
-| Running at once | 3 | A setting | Enough for a small machine. It becomes a setting when somebody needs another number. |
+| Running at once | 3 on each machine | A setting | Enough for a small machine. It becomes a setting when somebody needs another number. |
 
 ## Open Questions & Future Decisions
 

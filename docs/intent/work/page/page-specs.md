@@ -67,6 +67,8 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-073**: Where an epic with gathered work that is not merged can be closed or trashed, the page shall say beside the button that this work will not reach the branch.
 - [x] **WORK-PAGE-069**: While work of an epic that lands together has been gathered for two days and is not on its branch, the first screen shall list the epic among what waits for the owner.
 - [x] **WORK-PAGE-082**: Where the work of a walk that is shown has a report, the page shall show all that it says before the files, its reviews as a table, and say that it is the agent's own word; and where the work of others landed or lands with what is shown, their reports after it, each under the name of its walk.
+- [x] **WORK-PAGE-083**: The page shall name the machine of a walk whose card names another than `main`, in the graph of its epic while it can be approved, on its card, and beside the command that attaches to its session, as the machine to run that on.
+- [x] **WORK-PAGE-084**: Where the config names other machines, the form that corrects a card shall let the owner name the machine.
 - [x] **WORK-PAGE-070**: When the owner has sent a draft back, the page shall say that an agent has to revise it, with the command that starts one on this lab machine.
 - [x] **WORK-PAGE-046**: The page shall show each state in words, not by its colour alone.
 - [x] **WORK-PAGE-047**: The page shall set scripts and changes without ligatures, and load its typefaces from the desk alone.

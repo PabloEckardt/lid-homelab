@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lid_homelab import desk, hands, wire
+from lid_homelab import config, desk, hands, wire
 from lid_homelab.desk import Desk
 from lid_homelab.hands import Hands, Session, Trouble
 from lid_homelab.record import card_hash
@@ -279,14 +279,16 @@ class Keeping(Base):
     def test_a_desk_that_is_away(self):
         self.go()
         self.stop_desk()
-        with mock.patch.object(hands, "AGAIN", 0.05), mock.patch.object(hands, "log") as log:
+        turns = mock.Mock(side_effect=self.hands.turn)
+        with mock.patch.object(hands, "AGAIN", 0.05), mock.patch.object(hands, "log") as log, mock.patch.object(self.hands, "turn", turns):
             t = threading.Thread(target=self.hands.serve)
             self.addCleanup(self.hands.stop.set)
             t.start()
             end = time.monotonic() + 20
-            while log.call_count < 2 and time.monotonic() < end:
+            while turns.call_count < 4 and time.monotonic() < end:
                 time.sleep(0.02)
-            self.assertGreater(log.call_count, 1)
+            self.assertGreater(turns.call_count, 3)
+            log.assert_called_once()  # and says it once
             self.begin()
             self.epic("mail", card("two", scope=["mail/**"]))
             self.calls(2)
@@ -475,7 +477,7 @@ class Landing(Base):
 class Attaching(unittest.TestCase):
     # @spec WORK-RUNNER-025
     def test_attach(self):
-        cfg = {"agent.account": "lidagent", "paths.work": "/w"}
+        cfg = config.Config({"agent.account": "lidagent", "paths.work": "/w"}, set(), {})
         with mock.patch.object(hands.os, "execvp") as go, mock.patch("builtins.print") as said:
             hands.attach(cfg, "photos", "one")
             self.assertIn("Never type a password", said.call_args[0][0])

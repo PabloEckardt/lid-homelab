@@ -430,7 +430,7 @@ RUN = """
 import sys
 sys.path.insert(0, sys.argv[1])
 from lid_homelab import cli, config, interview
-config.load = lambda: {config!r}
+config.load = lambda: config.Config({config!r}, set(), {{}})
 interview.TEMPLATE = {template!r}
 interview.look = lambda home, uid: {found!r}
 sys.exit(cli.main(["interview"]))

@@ -21,9 +21,10 @@ From a checkout of this repo: `sudo ./install.sh`.
 |---|---|
 | `--owner <account>` | The owner's account. Without it, the account that called `sudo`. |
 | `--name <name>` | What to call the owner. Without it, the full name the system has for the account, or the account's name. |
+| `--main <address>`, `--host-key <key>`, `--as <name>`, `--port <port>`, `--account <account>` | Sets this machine up as another one of the lab whose main machine has this address, ssh host key, ssh port and agent account, and calls this one so (*Another machine*). `lid-homelab machine invite` prints the command with all that is needed. |
 | `--yes` | Do not ask before starting. Needed when there is no terminal to ask on. |
 
-The two answers go into a new config file (`docs/intent/config/config-design.md`), with the defaults for everything else. An owner who wants other folders, another port or another agent account writes `/etc/lid-homelab/config.toml` first, from the example. When a config file is there it is used as it is and never rewritten, and `--owner` and `--name` are refused.
+These answers go into a new config file (`docs/intent/config/config-design.md`), with the defaults for everything else. An owner who wants other folders, another port or another agent account writes `/etc/lid-homelab/config.toml` first, from the example. When a config file is there it is used as it is and not rewritten, and `--owner` and `--name` are refused. The options for another machine are refused where they say something else than the file, so that the printed command can be run again.
 
 The accounts and the three folders are settled by the first install. A later run with a config that names others is refused, because a folder that changes its role, or an account that does, would carry one side's files over to the other. To change them, take the package off with its data and install again. The name and the port can change at any time.
 
@@ -47,11 +48,25 @@ First it checks everything it can without changing anything (*What it refuses*).
 9. **sudo.** `/etc/sudoers.d/lid-homelab`, with one line: whatever is run as the agent account gets a terminal of its own (`use_pty`). Without that, a session the owner attaches to could type into the owner's terminal on an older kernel. It changes nothing for other accounts, and `visudo` checks it before it is put in place.
 10. **The services**, `lid-homelab-desk.service` as the owner, `lid-homelab-hands.service` as the agent account (Desk, Runner), `lid-homelab-reader.service` as the reader's account (Risk) and `lid-homelab-root.service` as root (Apply). They are enabled and started, and a later run starts them anew; sessions go on meanwhile. What the hands start is ended before the owner's services when memory runs out, and takes the hands with it no more than any other end would. The first three cannot gain rights they were not started with. The last may divide its control group, so that it can end all that a script starts. Their files start `/usr/bin/python3` with the program as its argument, because with SELinux on, as on Fedora, what a service may do depends on the label of the file that systemd starts. On a system that systemd does not run at the time, as in a container, the files are put in place and the command to start them is printed.
 
+11. **The way in for other machines**, where the config names any, and none otherwise (`docs/intent/machines/machines-design.md` § The door).
+
 The agent can delete its record, which is in its home. It cannot turn the plugins off, and the next session puts the record back.
 
 It ends by checking the result as each of the two accounts: that it can write none of the files and folders that belong to root or the owner, that `sudo` gives it nothing, that it is in no group but its own, since a group such as `docker` is as good as root, and that the services stay up. Then, for each of the two that has no Claude Code login yet, it says how the owner makes one, which needs a browser and the owner's own plan or key. The command it gives starts Claude Code directly and not through a login shell, which would first run start-up files the agent can write. Claude Code still reads the agent's own settings, which can run commands as well, so everything shown in that session is the agent's word. The installer tells the owner never to type their own password there, and to leave each session with `/exit`: a command for the machine that is typed into Claude Code runs as the agents' account, or is taken for a request. While the lab folder holds nothing, it also names the command that starts the first-run interview.
 
 A failure says which step failed, what it had done, and that running it again carries on from there.
+
+## Another machine
+
+A machine whose config has a table `main` only runs sessions for the main one. There the installer does the same with fewer parts:
+
+- It makes the agent account and no other, and `paths.work` and no other folder.
+- It installs ssh's client as well.
+- It has the agent account make an ssh key, `~/.ssh/lid-homelab`, unless there is one, and keep it.
+- It puts the hands in place and no other service.
+- It ends with the command that lets the key in on the main machine, and with the login of the one account.
+
+What it refuses, repairs and lists is the same for the parts that are there. A machine stays of the kind that it was set up as: to change it, take the package off with its data and install again. Removal says that the main machine still knows the key, and how to take it out there.
 
 ## What it refuses
 
@@ -82,9 +97,9 @@ A second run does the same steps. It replaces the programs, LID and the settings
 
 ## Taking it off
 
-`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while either of the two accounts has a process running, by its real or its effective account, and names it, their own services aside with what these have started, such as a check that is being tried, and the manager that systemd starts for an account when `sudo` is used, as Fedora does. After the answer it stops those and the desk and looks again, ten times, for a process that ends and starts anew all the time; when something runs even then, it starts them and refuses. It also refuses when another filesystem is mounted inside something it would remove, and, with `--with-data`, when an account that goes by the name of either is not the one that was made.
+`sudo lid-homelab uninstall` prints what it will remove and what stays, and asks, or takes `--yes`. It refuses while either of the two accounts has a process running, by its real or its effective account, and names it, their own services aside with what these have started, such as a check that is being tried, the ssh connections of other machines, and the manager that systemd starts for an account when `sudo` or ssh is used, as Fedora does. After the answer it shuts the way in for other machines, ends all of these and the desk, and looks again, ten times, for a process that ends and starts anew all the time; when something runs even then, it lets the other machines in again, starts the services and refuses. It also refuses when another filesystem is mounted inside something it would remove, and, with `--with-data`, when an account that goes by the name of either is not the one that was made.
 
-- **Removed:** the four services, the line for sudo, the settings file, the programs, their link and LID.
+- **Removed:** the services, the line for sudo, the way in for other machines, the settings file, the programs, their link and LID.
 - **Stays:** all that has been applied to the machine, the two accounts and their homes, the state and work folders, what the root helper keeps, the config file and the list. It prints them, and says that installing again picks them up.
 - **With `--with-data`,** those go too, each only when it is in the list, and with them the two accounts' files in the system's shared temporary, mail and job folders. Files left there would belong to whichever account next gets its number.
 - **An empty lab folder** goes with `--with-data`. One that holds anything stays, whatever it holds.

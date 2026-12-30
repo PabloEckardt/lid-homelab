@@ -27,3 +27,11 @@ Design: `desk-design.md`. Code: `lid_homelab/desk.py`. Tests: `tests/test_desk.p
 - [x] **WORK-DESK-014**: If a request fails for a reason that is the desk's own, then the desk shall answer that it failed, without the details, write the details to its log, and go on serving.
 - [x] **WORK-DESK-017**: If the desk cannot take a connection, for want of open files or threads, then it shall go on serving, and take connections again once it can.
 - [x] **WORK-DESK-018**: If a check that a stop cut short cannot be finished at the desk's start, then the desk shall answer requests all the same.
+
+## Other machines
+
+- [x] **WORK-DESK-026**: If a request holds a `machine` and is not from the agent account, holds one that is not the key of a machine in the config, or asks for something else than `next`, `take`, `started`, `failed`, `card`, `ask`, `amend`, `hand-in`, `wait`, `to-try`, `tried` or `untried`, then the desk shall refuse it.
+- [x] **WORK-DESK-027**: If a request holds a `machine` and is about a walk whose card names another or that is not there, then the desk shall refuse both alike and change nothing; the sessions that `next` lists are none that it is about.
+- [x] **WORK-DESK-028**: The desk shall admit 32 connections of each account at once; a request that holds the key of a machine in the config shall count not with these but with the others of that key, of which it shall admit 12.
+- [x] **WORK-DESK-029**: When asked for `machines`, the desk shall give `main` and every machine of the config, each with the seconds since its hands last asked for anything, or with nothing where they have not since the desk started, and with whether they speak the desk's form of requests.
+- [x] **WORK-DESK-030**: If `next` is asked in another form of requests than the desk's, by its number or for want of one, then the desk shall refuse it, say that this machine has to be updated, and keep that for `machines` and the page until `next` is asked in its own; and until then it shall refuse this machine's `take` and `to-try` in the same way.

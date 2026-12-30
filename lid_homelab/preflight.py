@@ -14,7 +14,7 @@ import shlex
 import time
 
 from .merge import Lab, NotTaken, in_scope, overlaps, plain
-from .record import APPROVABLE, MOST_SAID, Refused
+from .record import APPROVABLE, MAIN, MOST_SAID, Refused
 from .rules import DOCUMENTS, TESTS
 
 LARGE = 12               # paths of a scope
@@ -182,14 +182,15 @@ def numbers(lab, commit, card, taken):
 
 
 class Preflight:
-    def __init__(self, record, labs, tips, clock=time.monotonic):
-        """tips: what tells ({repo: {branch: commit}, or None where the repo is not to be used}, {repo: why})."""
-        self.record, self.labs, self.tips, self.clock = record, labs, tips, clock
+    def __init__(self, record, labs, tips, clock=time.monotonic, away=lambda machine: None):
+        """tips: what tells ({repo: {branch: commit}, or None where the repo is not to be used}, {repo: why}). away: why a machine tries
+        nothing now, or None."""
+        self.record, self.labs, self.tips, self.clock, self.away = record, labs, tips, clock, away
         self.found = {}     # {what was read: what it told}
         self.read_at = {}   # {what was read: when}
         self.last = {}      # {(epic, walk): (the card's SHA-256, the commit, when it was tried)}
         self.problems = {}  # {(epic, walk): (the card's SHA-256, why it could not be tried)}
-        self.out = None     # [the number of what the hands are trying, (epic, walk, SHA-256), the commit they were given]
+        self.out = {}       # {machine: [the number of what its hands are trying, (epic, walk, SHA-256, commit), the commit they were given]}
         self.offered = collections.Counter()  # {(epic, walk, SHA-256, commit): how often it was offered with nothing heard of it}
 
     # ---- The repo ----
@@ -292,7 +293,10 @@ class Preflight:
         of, problem = self.problems.get((epic.name, walk.name), (None, ""))
         if not commands_of(walk.card) or tried and of != walk.sha256:
             return None
-        return problem if of == walk.sha256 else ""
+        if of == walk.sha256:
+            return problem
+        away = self.away(walk.card["machine"])  # @spec WORK-PREFLIGHT-027
+        return f"it waits for {walk.card['machine']}. {away}" if away else ""
 
     def beside(self, epic, card):
         """The walks of other epics that change the same files of the same repo and are not over, those with work that waits first."""
@@ -314,16 +318,18 @@ class Preflight:
 
     # ---- Trying the checks ----
 
-    # @spec WORK-PREFLIGHT-020, WORK-PREFLIGHT-024, WORK-PREFLIGHT-025
-    def offer(self):
-        """The next card to try, or None: {id, epic, walk, repo, branch, commands}. The hands try one at a time, so what they had before is over."""
-        now, first, self.out = self.clock(), None, None
+    # @spec WORK-PREFLIGHT-020, WORK-PREFLIGHT-024, WORK-PREFLIGHT-025, WORK-PREFLIGHT-026
+    def offer(self, machine=MAIN):
+        """The next card for the hands of a machine to try, or None: {id, epic, walk, repo, branch, commands}. They try one at a time, so what they had before
+        is over."""
+        now, first = self.clock(), None
+        self.out.pop(machine, None)
         drafts = list(self.drafts())
         there = {(epic.name, walk.name) for epic, walk in drafts}
         self.last, self.problems = ({key: value for key, value in kept.items() if key in there} for kept in (self.last, self.problems))
         for epic, walk in drafts:
             key, (commit, _) = (epic.name, walk.name), self.tip(walk.card)
-            if not commit or not commands_of(walk.card):
+            if not commit or not commands_of(walk.card) or walk.card["machine"] != machine:
                 continue
             of, on, at = self.last.get(key, (None, None, None))
             before = tried_as_it_is(walk)
@@ -342,19 +348,20 @@ class Preflight:
         epic, walk, commit, _ = first
         self.offered[epic.name, walk.name, walk.sha256, commit] += 1
         number = secrets.token_hex(16)
-        self.out = [number, (epic.name, walk.name, walk.sha256, commit), None]
+        self.out[machine] = [number, (epic.name, walk.name, walk.sha256, commit), None]
         return {"id": number, "epic": epic.name, "walk": walk.name, "repo": walk.card["repo"], "branch": walk.card["merge_into"], "commands": commands_of(walk.card)}
 
     def given(self, number, commit):
         """Keep which commit the hands were given. They are not asked for it."""
-        if self.out and self.out[0] == number:
-            self.out[2] = commit
+        for out in self.out.values():
+            if out[0] == number:
+                out[2] = commit
 
-    def answered(self, number):
+    def answered(self, number, machine):
         """(epic, walk, commit) that the hands speak of, once. Refused when nobody waits for it."""
-        if self.out is None or number != self.out[0]:
+        if number != self.out.get(machine, [None])[0]:
             raise Refused("nobody waits for this card to be tried any more")
-        (_, (name, walk, sha256, tip), commit), self.out = self.out, None
+        _, (name, walk, sha256, tip), commit = self.out.pop(machine)
         del self.offered[name, walk, sha256, tip]
         epic = self.record.epic(name)
         if not epic or epic.damaged or epic.over or walk not in epic.walks or epic.walks[walk].sha256 != sha256 or epic.walks[walk].state not in APPROVABLE:
@@ -362,9 +369,9 @@ class Preflight:
         return epic, epic.walks[walk], commit
 
     # @spec WORK-PREFLIGHT-021, WORK-PREFLIGHT-022
-    def tried(self, number, ends):
+    def tried(self, number, ends, machine=MAIN):
         """Take how the commands of a card ended: [{ended, said}] in the order of the offer."""
-        epic, walk, commit = self.answered(number)
+        epic, walk, commit = self.answered(number, machine)
         if not commit or len(ends) != len(commands_of(walk.card)) or not all(isinstance(e, dict) and set(e) == {"ended", "said"} and isinstance(e["said"], str) for e in ends):
             raise Refused("this does not say how each command of the card ended")
         ends = [{"ended": e["ended"], "said": shown(e["said"])} for e in ends]
@@ -376,8 +383,8 @@ class Preflight:
         self.problems.pop((epic.name, walk.name), None)
 
     # @spec WORK-PREFLIGHT-024
-    def untried(self, number, problem):
-        epic, walk, _ = self.answered(number)
+    def untried(self, number, problem, machine=MAIN):
+        epic, walk, _ = self.answered(number, machine)
         self.note(epic.name, walk, plain(problem, 500).strip() or "the hands gave no reason")
 
     def note(self, epic, walk, problem):

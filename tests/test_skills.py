@@ -87,6 +87,12 @@ class Skills(unittest.TestCase):
         self.assertIn("without a network", next(line for line in SKILLS["post"].splitlines() if line.startswith("- `checks`")))
         self.assertIn("New specs take the `numbers` that the card gives", SKILLS["walk"])
 
+    # @spec WORK-SKILLS-012
+    def test_where_a_walk_works(self):
+        said = next(line for line in SKILLS["post"].splitlines() if line.startswith("- `machine`"))
+        for part in ("lid-homelab machine list", "services here", "ships a change", "`main`"):
+            self.assertIn(part, said)
+
     # @spec WORK-SKILLS-009, WORK-SKILLS-011
     def test_the_reviews(self):
         """What each review looks for is tested in test_report.py, with what the desk asks of the report."""

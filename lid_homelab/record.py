@@ -681,7 +681,8 @@ class Record:
     def unknown(self, post, kept=()):
         """The repos and machines of new cards that this lab does not have."""
         cards = [card for card in post["walks"] if card_hash(card) not in kept]
-        return [f"walk {card['name']}: this lab has no {key} {card[key]}; it has {', '.join(there)}. The owner names them in /etc/lid-homelab/config.toml, and restarts the desk after that" for card in cards
+        how = {"repo": "The owner names them in /etc/lid-homelab/config.toml, and restarts the desk after that", "machine": "The owner adds one with lid-homelab machine invite, on this machine"}
+        return [f"walk {card['name']}: this lab has no {key} {card[key]}; it has {', '.join(there)}. {how[key]}" for card in cards
                 for key, there in (("repo", self.repos), ("machine", self.machines)) if card[key] not in there]
 
     # @spec WORK-RECORD-050, WORK-RECORD-051, WORK-RECORD-056

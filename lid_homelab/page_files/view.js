@@ -16,7 +16,7 @@ export const MACHINE = {
 export const LABELS = {
   approve: STATES.posted[0], question: STATES.waiting[0], addendum: STATES.amending[0], "not landed": "not in your repo yet", look: STATES.held[0], failed: STATES.failed[0], stopped: STATES.stopped[0],
   "to-apply": MACHINE["to-apply"][0], "rolled-back": MACHINE["rolled-back"][0], broken: MACHINE.broken[0],
-  drive: "you guide it", quiet: "may be stuck", "cannot start": "cannot start", close: "ready to close", damaged: "damaged",
+  drive: "you guide it", quiet: "may be stuck", "no word": "no word from its machine", "cannot start": "cannot start", close: "ready to close", damaged: "damaged",
 };
 /** What the page explains behind a "?": the question that names it for a screen reader, and the answer. */
 export const TIPS = {
@@ -95,6 +95,8 @@ const NEXT = {
 export function next(epic, walk) {
   if (epic.over) return { words: `Nothing to do. Its epic is ${epic.over === "closed" ? "closed" : "in the trash"}.`, calm: true };
   if (epic.back?.includes(walk.name)) return { words: "Nothing to do. You sent it back, and an agent has to change the plan. You can approve it all the same.", calm: true };
+  const away = epic.waiting.find(w => w.walk === walk.name && w.label === "no word");  // @spec WORK-RUNNER-084
+  if (away) return { words: `Your turn: ${away.text}`, calm: false };
   if (walk.quiet) return { words: "Your turn: look at its session. It has not moved for a while, and may be waiting for an answer there.", calm: false };
   if (walk.state === "approved") return { words: walk.kept ? `Not started yet: ${walk.kept}` : "Nothing to do. It starts by itself.", calm: !epic.waiting.some(w => w.walk === walk.name && w.label === "cannot start") };
   if (walk.state === "running") return mode(walk) === "manual" ? { words: "Your turn: you guide this one. Open its session and work with the agent there.", calm: false } : { words: walk.lands ? "Nothing to do. It puts the work of all walks together, and looks at the whole." : "Nothing to do. An agent is at work on it.", calm: true };
@@ -238,14 +240,14 @@ export function revised(epic, { lands = epic.lands, cards = {}, without = null }
 /** A card as the text of plain fields. */
 export function fieldsOf(card) {
   return { change: card.change, why: card.why, validate: card.validate, scope: card.scope.join("\n"), checks: card.checks.map(c => `${c.now} ${c.run}`).join("\n"), tryRun: card.try?.run ?? "", tryOn: card.try?.on ?? "",
-    merge_into: card.merge_into, waits_on: card.waits_on.join(", "), repo: card.repo, unclear: card.unclear, ...Object.fromEntries(card.questions.filter(q => q.answer !== null).map(q => [`answer ${q.ask}`, q.answer])) };
+    merge_into: card.merge_into, waits_on: card.waits_on.join(", "), repo: card.repo, machine: card.machine, unclear: card.unclear, ...Object.fromEntries(card.questions.filter(q => q.answer !== null).map(q => [`answer ${q.ask}`, q.answer])) };
 }
 
 /** What the fields change on the card, by its keys, or a word to the owner on what is wrong with them. */
 export function corrected(card, fields) {
   const now = {}, lines = text => text.split("\n").map(line => line.trim()).filter(Boolean);
   for (const key of ["change", "why", "validate", "unclear"]) now[key] = fields[key];
-  for (const key of ["merge_into", "repo"]) now[key] = fields[key].trim();
+  for (const key of ["merge_into", "repo", "machine"]) now[key] = fields[key].trim();
   now.scope = lines(fields.scope);
   now.waits_on = fields.waits_on.split(/[\s,]+/).filter(Boolean);
   now.checks = [];

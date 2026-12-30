@@ -16,6 +16,8 @@ from lid_homelab.cli import main
 
 ROOT = Path(__file__).resolve().parent.parent
 MINIMAL = 'format = 1\n[owner]\nname = "Alex"\naccount = "alex"\n'
+KEYS = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + c * 43 for c in "ABC"]
+FAR = MINIMAL + f'[main]\naddress = "192.0.2.10"\nhost_key = "{KEYS[0]}"\ncalls_this = "workshop"\n'
 
 
 def problems(text):
@@ -24,6 +26,12 @@ def problems(text):
     except config.Invalid as e:
         return e.problems
     return []
+
+
+def changed(key, value):
+    """Another machine's file with one value in its table changed."""
+    doc = {"address": "192.0.2.10", "host_key": KEYS[0], "calls_this": "workshop", key: value}
+    return MINIMAL + "[main]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in doc.items())
 
 
 def run(*argv):
@@ -36,10 +44,10 @@ def run(*argv):
     return code, out.getvalue(), err.getvalue()
 
 
-def design_keys():
-    """{key: default or None} from the design's key table, the authority for both."""
-    text = (ROOT / "docs/intent/config/config-design.md").read_text()
-    rows = re.findall(r"^\| `([a-z.]+)` \| .* \| (.+) \|$", text, re.M)
+def design_keys(table=0):
+    """{key: default or None} from the design's key table, the authority for both; table: 1 for that of another machine's file."""
+    text = (ROOT / "docs/intent/config/config-design.md").read_text().split("### Another machine's file")[table]
+    rows = re.findall(r"^\| `([a-z_.]+)` \| .* \| (.+) \|$", text, re.M)
     return {k: None if d == "required" else d.strip("`") for k, d in rows}
 
 
@@ -158,6 +166,54 @@ class Contents(unittest.TestCase):
         for bad in ('"a"', '["/etc/x"]', '["a/../b"]', '["**/x"]', "[3]", '[""]'):
             for key in ("security", "precise", "light"):
                 self.assertTrue(any(f"repos.lab.{key}" in p for p in problems(MINIMAL + f"[repos.lab]\n{key} = {bad}\n")), (key, bad))
+
+    # @spec CONFIG-050
+    def test_machines(self):
+        self.assertEqual(config.parse(MINIMAL.encode()).machines, {})
+        got = config.parse((MINIMAL + f'[machines.workshop]\nkey = "{KEYS[0]}"\n[machines.attic]\nkey = "{KEYS[1]}"\n').encode())
+        self.assertEqual((got.machines, got.main), ({"workshop": KEYS[0], "attic": KEYS[1]}, None))
+
+    # @spec CONFIG-051, CONFIG-052
+    def test_bad_machines(self):
+        def machine(name, key=KEYS[0], more=""):
+            return f'[machines.{name}]\nkey = "{key}"\n{more}'
+        for text, says in ((machine("main"), "machines.main"), (machine('"Work Shop"'), "Work Shop"), (machine("-x"), "machines.-x"), ("[machines.workshop]\n", "machines.workshop.key"), ("machines = 3\n", "machines"),
+                           ("[machines]\nworkshop = 3\n", "machines.workshop"), (machine("workshop", more="port = 22\n"), "machines.workshop.port"), ("[machines.workshop]\nkey = 3\n", "machines.workshop.key"),
+                           *((machine("workshop", bad), "machines.workshop.key") for bad in ("", KEYS[0] + " alex", KEYS[0][:-1], KEYS[0] + "A", KEYS[0].replace("AAAAC3", "AAAAD3"), "ssh-rsa" + KEYS[0][11:], 'command=\\"x\\" ' + KEYS[0], KEYS[0][:-1] + "-", KEYS[0] + "\\n"))):
+            with self.subTest(text):
+                self.assertTrue(any(says in p for p in problems((text if text.startswith("machines =") else "") + MINIMAL + (text if text.startswith("[") else ""))), problems(MINIMAL + text))
+        got = problems(MINIMAL + machine("workshop") + machine("attic"))
+        self.assertEqual(len(got), 1)
+        self.assertIn("machines.workshop", got[0])
+        self.assertIn("machines.attic", got[0])
+
+    # @spec CONFIG-053
+    def test_another_machines_file(self):
+        got = config.parse(FAR.encode())
+        self.assertEqual({key: str(got[key]) for key, default in design_keys(1).items() if default}, {key: default for key, default in design_keys(1).items() if default})
+        self.assertEqual({key for key in got.values if key.startswith("main.")}, set(design_keys(1)))
+        self.assertEqual(got.values, {"format": 1, "owner.name": "Alex", "owner.account": "alex", "agent.account": "lidagent", "paths.work": "/srv/lid-homelab/work",
+                                      "main.address": "192.0.2.10", "main.host_key": KEYS[0], "main.calls_this": "workshop", "main.port": 22, "main.account": "lidagent"})
+        self.assertEqual((got.main, got.machines, got.repos), ("192.0.2.10", {}, {}))
+        got = config.parse((FAR + 'port = 2222\naccount = "agents"\n[agent]\naccount = "worker"\n[paths]\nwork = "/data/work"\n').encode())
+        self.assertEqual([got[key] for key in ("main.port", "main.account", "agent.account", "paths.work")], [2222, "agents", "worker", "/data/work"])
+
+    # @spec CONFIG-054, CONFIG-055, CONFIG-056
+    def test_a_bad_one(self):
+        self.assertEqual(sorted(p.split()[0] for p in problems(MINIMAL + "[main]\n")), ["main.address", "main.calls_this", "main.host_key"])
+        self.assertTrue(any("main" in p for p in problems("main = 3\n" + MINIMAL)))
+        for text, key in (('[reader]\naccount = "x"\n', "reader.account"), ('[paths]\nlab = "/data/lab"\n', "paths.lab"), ('[paths]\nstate = "/data/state"\n', "paths.state"), ("[page]\nport = 8765\n", "page.port"),
+                          ('[models]\ndriver = "opus"\n', "models.driver"), ('[repos.shop]\npath = "/data/shop"\n', "repos"), (f'[machines.x]\nkey = "{KEYS[1]}"\n', "machines")):
+            with self.subTest(key):
+                self.assertEqual([(p.split()[0], "main machine's file" in p) for p in problems(FAR + text)], [(key, True)])
+        self.assertEqual([p.split()[0] for p in problems(FAR + "speed = 3\n")], ["main.speed"])
+        for key, good in (("address", ("lab", "lab.example", "2001:db8::1", "::1")), ("calls_this", ("a", "x-1")), ("port", (1, 65535)), ("account", ("_x",))):
+            for value in good:
+                self.assertEqual(problems(changed(key, value)), [], value)
+        for key, bad in (("address", ("", "-oProxyCommand=x", "a b", "x" * 254, "alex@lab", "a/b", 3)), ("host_key", ("", KEYS[0] + " x", 3)), ("calls_this", ("main", "Work", "", 3)), ("port", (0, 65536, "22", True)), ("account", ("root", "Alex", 3))):
+            for value in bad:
+                with self.subTest(key, value=value):
+                    self.assertEqual([p.split()[0] for p in problems(changed(key, value))], [f"main.{key}"])
 
     # @spec CONFIG-007
     def test_bad_paths(self):
@@ -336,15 +392,20 @@ class Command(unittest.TestCase):
         _, out, _ = self.config("show", MINIMAL + '[repos.shop]\npath = "/data/shop"\nprecise = ["api/**"]\n[repos.lab]\nlight = ["notes/**"]\n')
         for line in ('repos.shop.path = "/data/shop"  (set in the file)', 'repos.shop.precise = ["api/**"]  (set in the file)', 'repos.lab.light = ["notes/**"]  (set in the file)', "repos.shop.light = []  (default)"):
             self.assertIn(line, out.splitlines())
+        _, out, _ = self.config("show", MINIMAL + f'[machines.workshop]\nkey = "{KEYS[0]}"\n')
+        self.assertIn(f'machines.workshop.key = "{KEYS[0]}"  (set in the file)', out.splitlines())
+        _, out, _ = self.config("show", FAR)
+        self.assertEqual({line.split(" = ")[0] for line in out.splitlines()}, {"format", "owner.name", "owner.account", "agent.account", "paths.work", *design_keys(1)})
 
     # @spec CONFIG-034
     def test_the_example(self):
         example = ROOT / "config.example.toml"
         self.assertEqual(run("config", "check", "--file", str(example))[0], 0)
         doc = tomllib.loads(example.read_text())
-        keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) and t != "repos" for k in v} | {"format"}
+        keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) and t not in ("repos", "machines") for k in v} | {"format"}
         self.assertEqual(keys, set(design_keys()))
         self.assertEqual({key for name, repo in doc["repos"].items() if name != "lab" for key in repo}, {"path", "security", "precise", "light"})
+        self.assertEqual({key for machine in doc["machines"].values() for key in machine}, {"key"})
 
     # @spec CONFIG-035
     def test_the_program_loads_nothing_planted(self):

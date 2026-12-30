@@ -75,3 +75,15 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 - [x] **INSTALL-073**: When it finishes, the installer shall give the command to log in for each of the two accounts that has no Claude Code login.
 - [x] **INSTALL-074**: Where the installer gives a command to log in to Claude Code, it shall say between that and the commands that follow how to leave Claude Code, and that those belong in the terminal.
 - [x] **INSTALL-069**: When it finishes and the root helper has no copy of the owner's key, the installer shall name the command that gives it one.
+
+## Another machine
+
+- [x] **INSTALL-080**: When run with `--main`, `--host-key` and `--as`, and `--port` and `--account` or not, on a machine with no config file, the installer shall write one whose table `main` holds them.
+- [x] **INSTALL-081**: If only some of `--main`, `--host-key` and `--as` are given, or any of these, `--port` or `--account` where a config file is there that says something else, then the installer shall refuse.
+- [x] **INSTALL-082**: When the config has a table `main`, the installer shall make the agent account, the work folder, the programs, LID, the settings, the line for sudo and the hands' service, and no reader's account, state folder, lab folder, root helper's folder or other service.
+- [x] **INSTALL-083**: When the config has a table `main`, the installer shall leave the agent account with an Ed25519 ssh key without a passphrase in `~/.ssh/lid-homelab`, which only that account can read, and shall keep one that is there.
+- [x] **INSTALL-084**: When it finishes on a machine whose config has a table `main`, the installer shall print the command that lets the machine's key in on the main machine, with the public key in it, and the command that logs the agent account in where it has no login.
+- [x] **INSTALL-085**: If the config has a table `main` and the first install was of a main machine, or the other way round, then the installer shall refuse and change nothing.
+- [x] **INSTALL-086**: When `uninstall` runs on a machine whose config names others, it shall shut the way in for them and end every ssh connection of the agent account before it looks for running processes again, and shall not refuse because of these; if it refuses all the same, then it shall have let them in again.
+- [x] **INSTALL-088**: When the installer has finished, sshd's files shall be those that the config asks for (MACHINES-020, MACHINES-021), and where a key has gone from them every ssh connection of the agent account shall have been ended.
+- [x] **INSTALL-087**: When `uninstall` has finished on a machine whose config has a table `main`, nothing of INSTALL-082 but what INSTALL-051 keeps shall be left, and it shall have said how to take the machine out of the main machine's config.

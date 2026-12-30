@@ -82,7 +82,7 @@ class Ahead(Base):
 
     def run_command(self, *args):
         out = io.StringIO()
-        with mock.patch.object(wire, "ask", functools.partial(wire.ask, path=self.path)), mock.patch.object(cli.config, "load", return_value={}), contextlib.redirect_stdout(out):
+        with mock.patch.object(wire, "ask", functools.partial(wire.ask, path=self.path)), mock.patch.object(cli.config, "load", return_value=cli.config.Config({}, set(), {})), contextlib.redirect_stdout(out):
             self.assertEqual(cli.main([*args]), 0)
         return out.getvalue()
 
@@ -261,7 +261,7 @@ class Agent(Base):
 
         def run(*args):
             out, err = io.StringIO(), io.StringIO()
-            with mock.patch.object(wire, "ask", functools.partial(wire.ask, path=self.path)), mock.patch.object(cli.config, "load", return_value={}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with mock.patch.object(wire, "ask", functools.partial(wire.ask, path=self.path)), mock.patch.object(cli.config, "load", return_value=cli.config.Config({}, set(), {})), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = cli.main([*args])
             return code, out.getvalue(), err.getvalue()
         got = json.loads(run("draft", "photo-backup")[1])
@@ -294,7 +294,7 @@ class Agent(Base):
     # @spec WORK-DESK-004, WORK-DESK-005
     def test_requests_of_the_wrong_form(self):
         for data in (b"x\n", b"[]\n", b"{}\n", b"\xff\n", b"[" * 100000 + b"\n", b'{"verb": "show"}\n', b'{"verb": "show", "epic": 1}\n',
-                     b'{"verb": "next", "sessions": [1]}\n', b'{"verb": "next", "sessions": [{"epic": "a", "walk": "../b", "still": 1}]}\n',
+                     b'{"verb": "next", "form": 1, "sessions": [1]}\n', b'{"verb": "next", "form": 1, "sessions": [{"epic": "a", "walk": "../b", "still": 1}]}\n',
                      b'{"verb": "hand-in", "epic": "a", "walk": "b", "bundle": true}\n', b'{"verb": "hand-in", "epic": "a", "walk": "b", "bundle": -1}\n',
                      b'{"verb": "hand-in", "epic": "a", "walk": "b", "bundle": 536870913}\n'):
             with self.subTest(data[:60]):
@@ -371,8 +371,8 @@ class Agent(Base):
         self.ask("ask", epic="photos", walk="one", question="Which?")
         with mock.patch.object(desk, "WAIT", 0.1), mock.patch.object(desk, "WAIT_NEXT", 0.1):
             self.assertEqual(self.ask("wait", epic="photos", walk="one"), {"news": None})
-            self.assertEqual(self.ask("next", sessions=[{"epic": "photos", "walk": "one", "still": 1.5}]), {"jobs": []})
-        self.assertEqual(self.ask("next", sessions=[{"epic": "ghost", "walk": "one", "still": 0}])["jobs"][0]["do"], "end")
+            self.assertEqual(self.ask("next", form=wire.FORM, sessions=[{"epic": "photos", "walk": "one", "still": 1.5}]), {"jobs": []})
+        self.assertEqual(self.ask("next", form=wire.FORM, sessions=[{"epic": "ghost", "walk": "one", "still": 0}])["jobs"][0]["do"], "end")
 
     # @spec WORK-DESK-014
     def test_a_fault_of_its_own(self):
@@ -496,7 +496,7 @@ class Owner(Base):
         self.ask("note", epic="photo-backup", walk=None, text="Later.")
         self.assertEqual([(e["kind"], e["by"]) for e in self.ask("show", epic="photo-backup")["epics"][0]["events"] if e["kind"] != "judged"],
                          [("posted", "owner"), ("noted", "owner"), ("noted", "owner")])
-        for verb, more in (("next", {"sessions": []}), ("ask", {"epic": "photo-backup", "walk": "one", "question": "x"})):
+        for verb, more in (("next", {"sessions": [], "form": wire.FORM}), ("ask", {"epic": "photo-backup", "walk": "one", "question": "x"})):
             self.refused(verb, "may not", **more)
 
 

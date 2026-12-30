@@ -127,6 +127,7 @@ test("a card is corrected in plain fields", () => {
   assert.deepEqual(V.corrected(card, { ...as, checks: "fails  test -e x\npasses: a: b" }), { checks: [{ run: "test -e x", now: "fails" }, { run: "a: b", now: "passes" }] });
   assert.match(V.corrected(card, { ...as, checks: "test -e x" }), /passes or fails.*test -e x/);
   assert.deepEqual(V.corrected(card, { ...as, tryRun: "", tryOn: "" }), { try: null });
+  assert.deepEqual(V.corrected(card, { ...as, machine: " attic " }), { machine: "attic" });
   assert.match(V.corrected(card, { ...as, tryOn: " " }), /safe/);
   assert.deepEqual(V.corrected(card, { ...as, "answer When?": "Later." }).questions.map(q => q.answer), ["Later.", null]);
   assert.deepEqual(V.answered(card, { "Which?": "The second.", "When?": "" }).questions.map(q => q.answer), ["Now.", "The second."]);
@@ -210,9 +211,10 @@ test("what comes next", () => {
     [driven(walk("a", "running"), "manual"), /you guide this one/, false], [driven(walk("a", "running"), "auto"), /Nothing to do/, true], [{ ...driven(walk("a", "running"), "auto"), quiet: true }, /look at its session/, false],
     [walk("a", "checking"), /Nothing to do/, true], [{ ...walk("a", "approved"), kept: "it waits" }, /Not started yet: it waits/, true], [walk("a", "approved"), /starts by itself/, true],
     [walk("a", "amending"), /asks to change its plan/, false], [walk("a", "gathered"), /waits for the epic's other walks/, true], [{ ...driven(walk("a", "running"), "auto"), lands: true }, /puts the work of all walks together/, true],
+    [{ ...walk("a", "approved"), kept: null, away: true }, /Nothing has been heard/, false], [{ ...driven(walk("a", "running"), "manual"), away: true }, /Nothing has been heard/, false],
     [walk("a", "merged"), /Nothing to do/, true], [{ ...walk("a", "merged"), machine: "to-apply" }, /apply/, false], [{ ...walk("a", "merged"), machine: "applied" }, /Nothing to do/, true],
     [{ ...walk("a", "merged"), machine: "broken" }, /by hand/, false], [{ ...walk("a", "merged"), machine: "rolled-back" }, /was undone/, false]]) {
-    const got = next(w);
+    const got = next(w, w.away ? epic("photos", null, [{ walk: "a", label: "no word", text: "Nothing has been heard from it." }]) : e);
     assert.match(got.words, says);
     assert.equal(got.calm, calm, got.words);
   }

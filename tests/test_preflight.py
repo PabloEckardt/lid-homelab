@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lid_homelab import trial, wire
+from lid_homelab import config, trial, wire
 from lid_homelab.approval import Approval
 from lid_homelab.merge import Lab
 from lid_homelab.preflight import AGAIN, LARGE, NAMED, NUMBERS, OTHERS, RETRY, files_run, is_for_the_agent, read, shown, unexpected
@@ -668,7 +668,7 @@ class Room(unittest.TestCase):
             began.set()
             time.sleep(30)
         with mock.patch.object(trial.Trials, "serve", serve), mock.patch.object(hands.Hands, "serve", lambda this: turns.append(began.wait(10))), mock.patch("signal.signal"), mock.patch("os.umask"):
-            hands.main({"paths.work": str(self.work)})
+            hands.main(config.Config({"paths.work": str(self.work)}, set(), {}))
         self.assertEqual(turns, [True])
 
 

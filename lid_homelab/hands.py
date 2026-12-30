@@ -2,6 +2,7 @@
 
 Design: docs/intent/work/runner/runner-design.md
 """
+import contextlib
 import json
 import os
 import re
@@ -14,11 +15,12 @@ import uuid
 from pathlib import Path
 
 from . import wire
-from .record import is_name
+from .record import MAIN, is_name
 
 BEGIN = 60         # seconds a session has to begin
 ENDS, HOUR = 3, 3600
 AGAIN = 2          # seconds before the desk is tried again
+AGAIN_REFUSED = 10  # and when it has said no to the question itself
 SCREEN = 1500
 START = ("Use the lid-homelab:walk skill. You are walk {walk} of epic {epic}, in {mode} mode, and this folder is yours alone. "
          "Run `lid-homelab walk card` to see what the walk is to do.")
@@ -57,6 +59,7 @@ class Hands:
         self.begins = {}   # (epic, walk): (the session's ID, when it has to have begun)
         self.ends = {}     # (epic, walk): when its session was found ended
         self.stop = threading.Event()
+        self.said = None
 
     def ask(self, verb, **more):
         return wire.ask(verb, path=self.path, **more)
@@ -196,7 +199,7 @@ class Hands:
         self.watch_begins(live)
         self.check_begins(live)
         live = self.live()
-        for job in self.ask("next", sessions=[{"epic": e, "walk": w, "still": s, **self.opened_with(e, w)} for (e, w), s in live.items()])["jobs"]:
+        for job in self.ask("next", form=wire.FORM, sessions=[{"epic": e, "walk": w, "still": s, **self.opened_with(e, w)} for (e, w), s in live.items()])["jobs"]:
             do, epic, walk = job["do"], job["epic"], job["walk"]
             try:
                 if do == "start":
@@ -216,9 +219,12 @@ class Hands:
         while not self.stop.is_set():
             try:
                 self.turn()
+                self.said = None
             except (wire.Broken, wire.Refusal, Trouble) as e:
-                log(str(e))
-                self.stop.wait(AGAIN)
+                if str(e) != self.said and not isinstance(e, wire.Away):  # which is said by what keeps the connection
+                    log(str(e))
+                self.said = str(e)
+                self.stop.wait(AGAIN_REFUSED if isinstance(e, wire.Refusal) else AGAIN)
 
 
 def log(text):
@@ -261,11 +267,21 @@ def trust(folder):
 
 def main(config):
     os.umask(0o077)
+    from .machines import way_to_desk
     from .trial import Trials  # which uses what is above
-    threading.Thread(target=Trials(config["paths.work"]).serve, daemon=True).start()
-    hands = Hands(config["paths.work"])
+    way = way_to_desk(config)
+    hands = Hands(config["paths.work"], way)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # at once: what this cuts off, the next start finds in the record
-    hands.serve()
+    keeper = threading.Thread(target=way.keep, args=(hands.stop, log), daemon=True) if config.main is not None else None
+    if keeper:
+        keeper.start()
+    threading.Thread(target=Trials(config["paths.work"], way).serve, daemon=True).start()
+    try:
+        hands.serve()
+    finally:  # @spec MACHINES-045
+        hands.stop.set()
+        if keeper:
+            keeper.join(10)
 
 
 # ---- What a session says ----
@@ -343,6 +359,8 @@ class Session:
             run("git", "bundle", "create", "-q", bundle, f"refs/heads/{branch}", *there, cwd=self.folder)
             with open(bundle, "rb") as f:
                 self.ask("hand-in", bundle=f)
+        except wire.Cut as e:  # @spec MACHINES-047
+            raise Trouble(f"{e}. The work may have arrived. Run lid-homelab walk wait, which tells what became of it; if it says nothing for a minute, the walk still runs, and the work has to be handed in again") from None
         finally:
             bundle.unlink(missing_ok=True)
         return self.wait()
@@ -382,9 +400,14 @@ def amend(epic, walk, file, path=wire.SOCKET):
 
 
 # @spec WORK-RUNNER-025
-def attach(config, epic, walk):
+def attach(config, epic, walk, path=wire.SOCKET):
     if not is_name(epic) or not is_name(walk):
         raise Trouble("give the names of an epic and of its walk")
+    if config.main is None:  # @spec WORK-RUNNER-085
+        with contextlib.suppress(wire.Broken, wire.Refusal, StopIteration):  # a session can be looked at without the desk
+            machine = next(w["on"] for w in wire.ask("show", path=path, epic=epic)["epics"][0]["walks"] if w["name"] == walk)
+            if machine != MAIN:
+                raise Trouble(f"its session is on {machine}. Log in there with your own account, and run: lid-homelab attach {epic} {walk}")
     agent = config["agent.account"]
     print(f"What you see next comes from {agent}, the agents' account. Never type a password there.\n"
           f"To leave and let it run on, press Ctrl-b, then d. sudo may ask for your password now, before it starts.", flush=True)

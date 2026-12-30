@@ -1,5 +1,6 @@
 #!/bin/sh
 # Install lid-homelab on this machine: sudo ./install.sh [--owner <account>] [--name <name>] [--yes]
+# or, as another machine of a lab, with the command that `lid-homelab machine invite` prints on the main one.
 # It makes sure Python is there and hands over to `lid-homelab install`. Design: docs/intent/install/install-design.md
 # @spec INSTALL-001, INSTALL-003
 set -eu

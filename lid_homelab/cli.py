@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, desk, hands, install, interview, page, reader, root, why, wire
+from . import config, desk, hands, install, interview, machines, page, reader, root, system, why, wire
 from .record import Refused
 
 
@@ -20,8 +20,9 @@ def config_command(args):
     if args.verb == "check":
         print("ok")
         return 0
-    for key, value in [*got.values.items(), *((f"repos.{name}.{key}", value) for name, repo in got.repos.items() for key, value in repo.items() if key != "path" or name != config.LAB)]:
-        origin = "set in the file" if key in got.given else "default"
+    for key, value in [*got.values.items(), *((f"repos.{name}.{key}", value) for name, repo in got.repos.items() for key, value in repo.items() if key != "path" or name != config.LAB),
+                       *((f"machines.{name}.key", key) for name, key in got.machines.items())]:
+        origin = "set in the file" if key in got.given or key.startswith("machines.") else "default"
         print(f"{key} = {json.dumps(value, ensure_ascii=False)}  ({origin})")
     return 0
 
@@ -31,7 +32,7 @@ def machine_command(act):
     def command(args):
         try:
             act(args)
-        except (install.Refused, install.Failed) as e:
+        except (system.Refused, system.Failed) as e:
             for line in e.args:
                 print(f"{args.command}: {line}", file=sys.stderr)
             return 1
@@ -42,15 +43,21 @@ def machine_command(act):
     return command
 
 
-def work_command(act):
-    """A command that needs the config; what it returns is printed."""
+# @spec MACHINES-009
+def work_command(act, elsewhere=False):
+    """A command that needs the config; what it returns is printed. elsewhere: whether it is for another machine than the main one as well."""
     def command(args):
         try:
-            said = act(config.load(), args)
+            cfg = config.load()
+            if cfg.main is not None and not elsewhere:
+                raise hands.Trouble(f"this is for the main machine, at {cfg.main}; run it there")
+            said = act(cfg, args)
         except config.Invalid as e:
             problems = e.problems
         except Refused as e:
             problems = e.problems
+        except (system.Refused, system.Failed) as e:
+            problems = e.args
         except wire.Refusal as e:
             problems = e.reasons
         except (wire.Broken, hands.Trouble) as e:
@@ -66,7 +73,7 @@ def work_command(act):
 
 
 def walk(cfg, args):
-    session = hands.Session(cfg["paths.work"])
+    session = hands.Session(cfg["paths.work"], machines.way_to_desk(cfg))
     if args.verb == "amend":
         if len(args.text) != 1:
             raise hands.Trouble("name the file that holds the addendum: lid-homelab walk amend <file>")
@@ -145,6 +152,11 @@ def main(argv=None):
     add = commands.add_parser("install", help="set this machine up, or bring it up to date; needs root")
     add.add_argument("--owner", help="the owner's login account; without it, the account that called sudo")
     add.add_argument("--name", help="what to call the owner")
+    add.add_argument("--main", metavar="ADDRESS", help="set this up as another machine of the lab, whose main machine has this address; lid-homelab machine invite prints the command there")
+    add.add_argument("--host-key", help="the main machine's ssh host key")
+    add.add_argument("--as", dest="called", metavar="NAME", help="what the main machine calls this one")
+    add.add_argument("--port", type=int, help="the port of the main machine's ssh server")
+    add.add_argument("--account", help="the agent account on the main machine")
     add.set_defaults(run=machine_command(install.install))
     off = commands.add_parser("uninstall", help="take lid-homelab off this machine; needs root")
     off.add_argument("--with-data", action="store_true", help="remove the agent account, the record and agents' work as well")
@@ -168,15 +180,15 @@ def main(argv=None):
     more.add_argument("epic")
     more.add_argument("walk")
     more.add_argument("file", help='JSON with "why" and "changes"')
-    more.set_defaults(run=work_command(lambda cfg, args: hands.amend(args.epic, args.walk, args.file)))
+    more.set_defaults(run=work_command(lambda cfg, args: hands.amend(args.epic, args.walk, args.file, machines.way_to_desk(cfg)), elsewhere=True))
     says = commands.add_parser("walk", help="what an agent's session says about its walk; run in the walk's folder")
     says.add_argument("verb", choices=("card", "ask", "amend", "hand-in", "wait", "refresh", "fail"))
     says.add_argument("text", nargs="*")
-    says.set_defaults(run=work_command(walk))
+    says.set_defaults(run=work_command(walk, elsewhere=True))
     look = commands.add_parser("attach", help="look at an agent's session, and type in it")
     look.add_argument("epic")
     look.add_argument("walk")
-    look.set_defaults(run=work_command(lambda cfg, args: hands.attach(cfg, args.epic, args.walk)))
+    look.set_defaults(run=work_command(lambda cfg, args: hands.attach(cfg, args.epic, args.walk), elsewhere=True))
     trail = commands.add_parser("why", help="why something is here: a path, a service, a port, a file of the lab repo, or an epic")
     trail.add_argument("thing")
     trail.set_defaults(run=work_command(lambda cfg, args: why.main(cfg, args.thing)))
@@ -185,8 +197,25 @@ def main(argv=None):
     back = commands.add_parser("put-back", help="what an undo script calls to have its files put back")
     back.add_argument("id")
     back.set_defaults(run=work_command(lambda cfg, args: root.put_back(args.id)))
+    other = commands.add_parser("machine", help="other machines that run agents' sessions for this one").add_subparsers(dest="verb", required=True)
+    asked = other.add_parser("invite", help="print the command that sets another machine up")
+    asked.add_argument("name", help="what cards are to call it")
+    asked.add_argument("--address", help="where the other machine reaches this one; without it, the address that your ssh session came to")
+    asked.add_argument("--port", type=int, help="the port of this machine's ssh server")
+    asked.set_defaults(run=work_command(lambda cfg, args: machines.invite(cfg, args.name, args.address, args.port)))
+    known = other.add_parser("add", help="let another machine in; needs root")
+    known.add_argument("name")
+    known.add_argument("key", help="the key that install.sh printed there, in quotes")
+    known.set_defaults(run=work_command(lambda cfg, args: machines.add(args.name, args.key)))
+    gone = other.add_parser("remove", help="let another machine in no more; needs root")
+    gone.add_argument("name")
+    gone.set_defaults(run=work_command(lambda cfg, args: machines.remove(args.name)))
+    other.add_parser("list", help="which machines there are, and when each was last heard from").set_defaults(run=work_command(lambda cfg, args: machines.listed()))
+    lets = commands.add_parser("door", help="passes one request of another machine on to the desk; sshd runs it")
+    lets.add_argument("key")
+    lets.set_defaults(run=work_command(lambda cfg, args: machines.door(args.key, cfg["paths.work"])))
     for name, service in (("desk", desk), ("hands", hands), ("reader", reader), ("root", root)):
-        commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(lambda cfg, args, s=service: s.main(cfg)))
+        commands.add_parser(name, help=f"the {name}; systemd runs it").set_defaults(run=work_command(lambda cfg, args, s=service: s.main(cfg), elsewhere=name == "hands"))
     args = parser.parse_args(argv)
     return args.run(args)
 

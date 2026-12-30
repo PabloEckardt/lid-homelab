@@ -68,21 +68,24 @@ NO_LISTS = dict.fromkeys(LISTS, ())
 # ---- What the page is told ----
 
 # @spec WORK-PAGE-030
-def waiting(epic, blocked, quiet):
-    """[{walk, label, text}]: what waits for the owner in this epic."""
+def waiting(epic, runner, kept=None):
+    """[{walk, label, text}]: what waits for the owner in this epic. kept: why walks that are approved do not start yet, as the runner's offers have it."""
     if epic.damaged:
         return [{"walk": None, "label": "damaged", "text": epic.damaged}]
     if epic.over:
         return []
-    found = []
+    found, kept = [], runner.offers()[1] if kept is None else kept
     for walk in epic.walks.values():
         last = next((e for e in reversed(walk.events) if e["kind"] not in BESIDE), {})
         key = (epic.name, walk.name)
         label, text = {"posted": ("approve", ""), "amending": ("addendum", last.get("why")), "waiting": ("question", last.get("question")), "held": ("look", "\n".join(last.get("reasons", []))),
                        "failed": ("failed", last.get("reason")), "stopped": ("stopped", "")}.get(walk.state, (None, None))
-        if walk.state == "approved" and key in blocked:
-            label, text = "cannot start", blocked[key]
-        elif walk.state == "running" and key in quiet:
+        waits = walk.state == "running" or epic.ready(walk.name) and key not in kept
+        if walk.state == "approved" and key in runner.blocked:
+            label, text = "cannot start", runner.blocked[key]
+        elif waits and (away := runner.away(walk.card["machine"])):  # @spec WORK-RUNNER-084
+            label, text = "no word", away
+        elif walk.state == "running" and key in runner.quiet:
             label, text = "quiet", "Its session has not moved for a while. It may be waiting for an answer there."
         elif walk.state == "running" and walk.agreed["mode"] == "manual":  # @spec WORK-PAGE-048
             label, text = "drive", "You guide this one. Open its session and work with the agent there."
@@ -131,14 +134,14 @@ def view(desk, name):
     kept = runner.offers()[1]
     epics = []
     for epic in desk.record.epics():
-        got = {"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "events": epic.events, "waiting": waiting(epic, runner.blocked, runner.quiet),
+        got = {"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "events": epic.events, "waiting": waiting(epic, runner, kept),
                "walks": [walk_view(desk, epic, w, kept.get((epic.name, w.name))) for w in epic.walks.values()]}
         if epic.post:
             now = epic.terms()
             got |= {"request": epic.post["request"], "done": epic.post["done"], "lands": epic.lands, "asked": epic.asked, "revision": epic.revision, "sent_back": epic.sent_back, "back": sorted(epic.back),
                     "settled": any(w.signed for w in epic.all.values()), "together": runner.preflight.together(epic), "seen": None if epic.seen == now else epic.seen}
         epics.append(got)
-    return {"owner": name, "start": desk.start, "password_set": desk.approval.has_key(), "epics": epics, "models": desk.models, "repos": list(desk.repos)}
+    return {"owner": name, "start": desk.start, "password_set": desk.approval.has_key(), "epics": epics, "models": desk.models, "repos": list(desk.repos), "machines": list(desk.record.machines)}
 
 
 # @spec WORK-PAGE-010

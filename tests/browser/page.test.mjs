@@ -379,6 +379,30 @@ test("a draft is answered, corrected, sent back and seen again", async () => {
   await sees("Taken out: speakers");
 });
 
+// @spec WORK-PAGE-083, WORK-PAGE-084, WORK-RUNNER-084
+test("a walk on another machine", async () => {
+  await tell("post", { name: "games", request: "Tidy my games.", done: "They are in folders.", lands: "each", walks: [card("sort", { scope: ["games/**"] })] });
+  await go("#/games");
+  await press("s-correct-games/sort");
+  assert.equal(await run("return document.getElementById('f-correct-games/sort/machine').value"), "main");
+  await run("document.getElementById('f-correct-games/sort/machine').value = ''");
+  await type("f-correct-games/sort/machine", "attic");
+  await press("b-correct-games/sort");
+  await until("/machine attic/.test(document.querySelector('.graph').textContent) && [...document.querySelectorAll('#w-sort dd')].some(e => e.innerText === 'attic')", "it does not say which machine");
+  await tell("approve", "games", "sort", PASSWORD);
+  await tell("silent", "attic", 200);
+  await go("#");
+  await sees("no word from its machine");
+  await sees("Nothing has been heard from attic for more than 3 minutes.");
+  await tell("start", "games", "sort");
+  await go("#/games/sort");
+  await sees("Your turn: Nothing has been heard from attic");
+  await sees("Run this on the machine attic to open it.");
+  await picture("14-another-machine");
+  await tell("silent", "attic", 3);
+  await sees("Nothing to do. An agent is at work on it.");
+});
+
 // @spec WORK-PAGE-024, WORK-PAGE-067, WORK-PAGE-074, WORK-PAGE-077
 test("a plan that changes while the password is typed", async () => {
   const films = (validate, request, ...more) => ({ name: "films", request, done: "They are there.", lands: "each", walks: [card("copy", { validate, scope: ["films/**"] }), ...more] });

@@ -33,5 +33,9 @@ security = ["auth/**"]       # paths that ask for a security review
 precise = ["db/**", "api/schema.json"]  # paths that others rely on, which ask for a review of every step
 light = ["notes/**"]         # paths that a light review does for
 
+# Another machine that runs agents' sessions for this one. "sudo lid-homelab machine add" writes this for you.
+[machines.workshop]
+key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"  # the key it made; not a real one
+
 [page]
 port = 8765          # on the computer you sit at, for ssh to the page

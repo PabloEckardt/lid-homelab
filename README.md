@@ -16,12 +16,13 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 - **You sign what runs as root.** You see the exact scripts first, and agents have no other way to root.
 - **Changes can be undone.** Each one brings its own check and its own undo. When the check fails, it is taken back by itself.
 - **You can ask why.** `lid-homelab why 8096` tells you which service uses that port, who asked for it, when and for what reason.
+- **Other machines can lend a hand.** A second machine can run agents for the first. It holds nothing and decides nothing.
 - **It starts with an interview.** A few questions about your lab, your data and your rules, which every agent is given in every session.
 - **It is all yours to read.** Your lab is described in an ordinary git repo on your own machine: designs, reasons, scripts and history.
 
 **You need** a machine with Debian 12 or later or Fedora 43 or later, and [Claude Code](https://code.claude.com/docs) with a Claude plan or API key.
 
-**Not there yet:** more than one machine, agents other than Claude Code, and low-risk changes that reach the machine without your signature. The [high-level design](docs/high-level-design.md) says why, and what this is not meant to be: it guards against agents that are wrong, and is no sandbox for hostile code.
+**Not there yet:** changes to other machines than the one it is installed on, agents other than Claude Code, and low-risk changes that reach the machine without your signature. The [high-level design](docs/high-level-design.md) says why, and what this is not meant to be: it guards against agents that are wrong, and is no sandbox for hostile code.
 
 It is built on [Linked-Intent Development](https://github.com/jszmajda/lid): every change goes from design to requirements to tests to code, and the reasons are kept.
 
@@ -74,6 +75,18 @@ A walk that has a question, whose work you should look at, or that failed, stand
 ## Other repos
 
 Walks can work in other git repos of yours too. Name each in `/etc/lid-homelab/config.toml`, as [config.example.toml](config.example.toml) shows, and restart the desk with `sudo systemctl restart lid-homelab-desk`. The repo has to be on this machine and belong to you, and nobody else may be able to write to it. There you can also name the paths that call for a precise or a security review.
+
+## More machines
+
+Another machine can carry walks for this one, such as one with more memory. It runs agents' sessions and nothing else: the record, the page, your repos and every decision stay here.
+
+```sh
+lid-homelab machine invite workshop                # here, as yourself: prints the command to run on the other
+sudo lid-homelab machine add workshop 'ssh-ed25519 …'   # here, with the key that the other one printed
+lid-homelab machine list                           # who has asked for work, and when
+```
+
+The other machine connects to this one over ssh, with a key that opens nothing but the way to ask for work and hand it in. This machine needs an ssh server that it can reach. A walk goes there when its plan names it, which you can change on the page. `sudo lid-homelab machine remove workshop` shuts it out again. Agents' accounts on all these machines trust each other, so add only machines on which you would let agents work anyway. The [design](docs/intent/machines/machines-design.md) has the details.
 
 ## Risk
 

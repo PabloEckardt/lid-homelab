@@ -15,8 +15,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INSIDE = 'mount -t tmpfs none /tmp && exec "$0" -B -W default::ResourceWarning -m unittest "$1"'
-APART = ("unshare", "--user", "--map-root-user", "--mount", "sh", "-c")
+# No test needs more, and one that runs away ends itself and not the machine: 4 GiB for each process, 2 GiB for what a class writes, 10 minutes for all of it.
+INSIDE = 'mount -t tmpfs -o size=2g none /tmp && ulimit -v 4194304 && exec "$0" -B -W default::ResourceWarning -m unittest "$1"'
+APART = ("timeout", "-k", "10", "600", "unshare", "--user", "--map-root-user", "--mount", "sh", "-c")
 
 
 def classes(suite):
@@ -31,7 +32,7 @@ def classes(suite):
 
 def run(name):
     r = subprocess.run([*APART, INSIDE, sys.executable, name], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    return name, r.returncode, r.stdout
+    return name, r.returncode, r.stdout + ("\nIt did not end within 10 minutes.\n" if r.returncode == 124 else "")
 
 
 def main():

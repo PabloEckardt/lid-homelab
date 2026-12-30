@@ -2,7 +2,9 @@
 
 Design: docs/intent/work/desk/desk-design.md, "A request"
 """
+import contextlib
 import json
+import os
 import socket
 import time
 
@@ -11,10 +13,21 @@ MAX_LINE = 1024 * 1024
 MAX_ANSWER = 256 * 1024 * 1024
 MAX_BUNDLE = 512 * 1024 * 1024
 PIECE = 256 * 1024
+# The form of what another machine's hands and sessions ask, and of the answers. It is counted up with every change of either, so that two machines with
+# different versions of the package do not misread each other.
+FORM = 1
 
 
 class Broken(Exception):
     """The other end broke off, took too long or did not keep to the form."""
+
+
+class Away(Broken):
+    """There is no connection to the main machine, and nothing was sent."""
+
+
+class Cut(Broken):
+    """The connection to the main machine broke after a request was on its way, which may have arrived."""
 
 
 class Refusal(Exception):
@@ -88,14 +101,21 @@ def send(conn, doc, file=None, limit=600):
         raise Broken(str(e)) from None
 
 
-# @spec WORK-DESK-015
-def ask(verb, bundle=None, into=None, path=SOCKET, who="the desk", **more):
-    """Ask the desk, or another that listens at path. `bundle` is an open file to hand in, `into` one to write an answer's bundle to. Returns what is under `ok`."""
+@contextlib.contextmanager
+def at(path, who):
     with socket.socket(socket.AF_UNIX) as conn:
         try:
-            conn.connect(path)
+            conn.connect(str(path))
         except OSError as e:
             raise Broken(f"{who} cannot be reached at {path}: {e.strerror}") from None
+        yield conn
+
+
+# @spec WORK-DESK-015
+def ask(verb, bundle=None, into=None, path=SOCKET, who="the desk", **more):
+    """Ask the desk, or another that listens at path; or, where path is another machine's way to the main one, the desk there. `bundle` is an open file to
+    hand in, `into` one to write an answer's bundle to. Returns what is under `ok`."""
+    with at(path, who) if isinstance(path, (str, os.PathLike)) else path.open() as conn:
         cut = None
         try:
             send(conn, {"verb": verb, **more}, bundle)

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Run the installer's tests as root in throwaway podman containers, all systems at once.
+"""Run the installer's tests as root in throwaway podman containers, eight stories at once.
 
-  tests/system/run [debian:12 debian:13 fedora:43 fedora:44] [Story Hazards Services]
+  tests/system/run [debian:12 debian:13 fedora:43 fedora:44] [Story Hazards Services Machines]
 
-Each system runs three stories side by side: Story, a machine's life, Hazards, what may go wrong, and Services, a walk through both
-services, in a container that a systemd of its own runs.
+Each system runs four stories side by side: Story, a machine's life, Hazards, what may go wrong, Services, a walk through both
+services, in a container that a systemd of its own runs, and Machines, two such containers of which one runs sessions for the other.
 
 It needs the network: the installer fetches packages, Claude Code and LID. No model is called, and nobody is logged in.
 """
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ IMAGES = {"debian:12": "docker.io/library/debian:12", "debian:13": "docker.io/li
           "fedora:43": "registry.fedoraproject.org/fedora:43", "fedora:44": "registry.fedoraproject.org/fedora:44"}
 
 
-STORIES = ("Story", "Hazards", "Services")
+STORIES = ("Story", "Hazards", "Services", "Machines")
 BOOT = """(apt-get -qq update && apt-get -qq install -y systemd systemd-sysv || dnf -qy install systemd) >/tmp/boot.log 2>&1
 exec /sbin/init"""
 
@@ -35,13 +36,23 @@ def booted(image):
         subprocess.run(["podman", "exec", name, "sh", "-c", wait], timeout=300, **more)
         return subprocess.run(["podman", "exec", name, "sh", "/src/tests/system/start.sh", "Services"], timeout=600, **more)
     finally:
-        subprocess.run(["podman", "rm", "-f", "-t", "2", name], timeout=60, **more)
+        with contextlib.suppress(subprocess.TimeoutExpired):  # podman goes on by itself, and the result is there
+            subprocess.run(["podman", "rm", "-f", "-t", "2", name], timeout=300, **more)
 
 
 def one(job):
-    name, story = job
+    try:
+        return told(*job)
+    except subprocess.TimeoutExpired as e:
+        said = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else e.stdout or ""
+        return report(*job, subprocess.CompletedProcess(e.cmd, 124, stdout=f"{said}\nIt did not end within {e.timeout:.0f} seconds.\n"))
+
+
+def told(name, story):
     if story == "Services":
         return report(name, story, booted(IMAGES[name]))
+    if story == "Machines":
+        return report(name, story, subprocess.run([sys.executable, "-B", ROOT / "tests/system/machines.py", IMAGES[name], "-v"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600))
     # --init reaps the processes the tests start and stop; the repo is read-only and is copied inside.
     r = subprocess.run(["podman", "run", "--rm", "--init", "--cap-add", "SYS_ADMIN", "-v", f"{ROOT}:/src:ro,z", IMAGES[name],
                         "sh", "/src/tests/system/start.sh", story], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
@@ -57,7 +68,7 @@ def report(name, story, r):
 def main():
     names = [a for a in sys.argv[1:] if a not in STORIES] or list(IMAGES)
     stories = [a for a in sys.argv[1:] if a in STORIES] or STORIES
-    with ThreadPoolExecutor() as pool:
+    with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(one, [(name, story) for name in names for story in stories]))
     for name, code, log, out in results:
         print(f"{'ok    ' if code == 0 else 'FAILED'} {name}  ({log})")

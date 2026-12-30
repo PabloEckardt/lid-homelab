@@ -425,7 +425,7 @@ class Applying(Base):
     def test_set_aside(self):
         self.merged(self.change())
         self.runner.add("photos", "one", "set-aside", by="owner")
-        self.assertEqual((self.on(), page.waiting(self.record.epic("photos"), {}, set())), ("set-aside", [{"walk": None, "label": "close", "text": "Every walk is merged."}]))
+        self.assertEqual((self.on(), page.waiting(self.record.epic("photos"), self.runner)), ("set-aside", [{"walk": None, "label": "close", "text": "Every walk is merged."}]))
         self.apply()
         self.settled()
         self.assertEqual(self.on(), "applied")

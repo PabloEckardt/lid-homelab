@@ -4,7 +4,7 @@ Design: `runner-design.md`. Code: `lid_homelab/merge.py` (taking work back), `li
 
 ## Starting
 
-- [x] **WORK-RUNNER-001**: The desk shall offer a walk to the hands only while it is ready, its approval holds, fewer than 3 walks are under way, as the design's section "Starting a walk" counts them, and no such walk in the same repo has a scope that overlaps its own.
+- [x] **WORK-RUNNER-001**: The desk shall offer a walk to the hands only while it is ready, its approval holds, fewer than 3 walks are under way on the machine that its card names, as the design's section "Starting a walk" counts them, and no such walk in the same repo has a scope that overlaps its own.
 - [x] **WORK-RUNNER-010**: The desk shall start each walk from, judge its work against and merge it into the repo that the config gives for the name on its card, and no other.
 - [x] **WORK-RUNNER-012**: If the folder of a repo, its git folder, a folder of another worktree of it, a folder above one of these or a link on the way there belongs to another account than the owner's and root's, or the agent's or the reader's account can write to it, then the desk shall not use the repo, and shall say why where a walk for it is shown.
 - [x] **WORK-RUNNER-011**: When the hands start or bring back a session, Claude Code shall run with the model that was approved for the driver, and with its own default where the approval names none.
@@ -38,6 +38,15 @@ Design: `runner-design.md`. Code: `lid_homelab/merge.py` (taking work back), `li
 - [x] **WORK-RUNNER-030**: If a session hands in work while its folder has changes that are not committed, or, for a walk that does not land its epic, has no commit of its own, then its command shall refuse and say so, and send nothing.
 - [x] **WORK-RUNNER-031**: When a session refreshes, its command shall fetch what its work goes into as the walk's repo has it now, and change nothing in the folder's files.
 - [x] **WORK-RUNNER-032**: While the desk cannot be reached, the hands and a waiting command shall go on trying.
+
+## On which machine
+
+- [x] **WORK-RUNNER-081**: The desk shall tell the hands of a machine to start and to resume walks whose cards name it, and no others, and shall tell them to end a session of a walk whose card names another machine.
+- [x] **WORK-RUNNER-082**: While 3 walks are under way whose cards name one machine, the desk shall offer no other walk that names it, and shall offer those of other machines.
+- [x] **WORK-RUNNER-083**: While a walk that is under way has a scope that overlaps that of another in the same repo, the desk shall not offer the other, whichever machines the two name.
+- [x] **WORK-RUNNER-084**: While the hands of a machine have not asked the desk for anything for 180 seconds, since the desk started where they have not asked at all, speak another form of requests than the desk, or are on a machine that the config does not know, the page shall say which of these it is at each walk that names the machine and is running, or is approved and waits for nothing else.
+- [x] **WORK-RUNNER-085**: When the owner runs `lid-homelab attach` on the main machine for a walk whose card names another, the command shall name that machine and attach to nothing.
+- [x] **WORK-RUNNER-086**: The desk shall tell which walks are quiet for each machine from what its own hands last said, whatever those of another say since.
 
 ## Taking work back
 

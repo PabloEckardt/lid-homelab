@@ -112,6 +112,8 @@ class Trials:
         while not self.stop.is_set():
             try:
                 self.turn()
+            except wire.Away:  # which is said by what keeps the connection to the main machine
+                self.stop.wait(AGAIN)
             except Exception as e:  # one card must not end the thread that tries them all
                 log(f"{type(e).__name__}: {e}")
                 self.stop.wait(AGAIN)

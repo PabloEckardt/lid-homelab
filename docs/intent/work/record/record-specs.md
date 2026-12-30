@@ -16,7 +16,7 @@ Design: `record-design.md`. Code: `lid_homelab/record.py`. Tests: `tests/test_re
 - [x] **WORK-RECORD-010**: When a post that is a JSON object has several problems, the record shall report all of them together.
 - [x] **WORK-RECORD-011**: If an epic of the post's name exists, in any state or damaged, then the record shall refuse the post and change nothing.
 - [x] **WORK-RECORD-012**: If a post is larger than 64 KiB, is not valid JSON, holds half of a pair of code units or names a key twice in one object, then the record shall refuse it.
-- [x] **WORK-RECORD-014**: If a card names a repo or a machine that the record was not opened with, then the record shall refuse the post or the revision that brings it, and shall go on reading an epic that has it already.
+- [x] **WORK-RECORD-014**: If a card names a repo or a machine that the record was not opened with, then the record shall refuse the post or the revision that brings it, say which there are and how the owner adds one, and shall go on reading an epic that has it already.
 - [x] **WORK-RECORD-015**: If a post that lands together has cards that differ in repo, machine or branch, then the record shall refuse it.
 - [x] **WORK-RECORD-016**: If a card's `checks`, `try` or `questions` is not in the form of the design's table of a card, or holds more than the table allows, then the record shall refuse the post and name the card.
 - [x] **WORK-RECORD-017**: If a post holds an answer, or an agent's revision one that the epic's last revision does not have for the same walk, the same question and the same choices, then the record shall refuse it.

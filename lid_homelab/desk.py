@@ -24,11 +24,12 @@ from .apply import Applier
 from .approval import Approval
 from .merge import Lab, NotTaken, plain
 from .preflight import is_for_the_agent, read
-from .record import APPROVABLE, Record, Refused, is_name
+from .record import APPROVABLE, MAIN, Record, Refused, is_name
 from .runner import Runner
 
 LINE_LIMIT, BUNDLE_LIMIT = 30, 600
 MAX_OPEN = 32
+DOORS = 12  # and of each other machine, which has that many doors
 WAIT, WAIT_NEXT, WAIT_READ = 60, 15, 30
 OWNER, AGENT, READER = "owner", "agent", "reader"
 WALK = {"epic": str, "walk": str}
@@ -38,7 +39,7 @@ VERBS = {
     "revise": ((OWNER, AGENT), {"post": str, "of": int}),
     "show": ((OWNER, AGENT), {"epic": (str, type(None))}),
     "follow": ((OWNER, AGENT), {"epic": str, "after": int}),
-    "next": ((AGENT,), {"sessions": list}),
+    "next": ((AGENT,), {"sessions": list, "form": int}),
     "card": ((AGENT,), WALK),
     "take": ((AGENT,), WALK),
     "started": ((AGENT,), {**WALK, "session": str, "base": str}),
@@ -53,16 +54,21 @@ VERBS = {
     "to-read": ((READER,), {}),
     "read": ((READER,), {"id": str, "found": list, "model": str}),
     "unread": ((READER,), {"id": str, "problem": str, "asked": str, "model": str}),
+    "machines": ((OWNER, AGENT), {}),
     "note": ((OWNER,), {"epic": str, "walk": (str, type(None)), "text": str}),
 }
+# What may be asked by another machine; and what only a machine's hands ask, and no session.
+ELSEWHERE = ("next", "take", "started", "failed", "card", "ask", "amend", "hand-in", "wait", "to-try", "tried", "untried")
+BY_HANDS = ("next", "take", "started", "to-try", "tried", "untried")
 
 
 class Desk:
-    def __init__(self, state, repos, owner, agent, reader=None, own=(), others=None, models=None):
+    def __init__(self, state, repos, owner, agent, reader=None, own=(), others=None, models=None, machines=None):
         """repos, models: as the config has them; owner, agent and reader are the accounts' numbers; own is what else decides here (Risk), and others who
-        must not write to a repo (Runner)."""
+        must not write to a repo (Runner). machines: {name: its key} of the other machines."""
         self.state, self.repos, self.own, self.models = Path(state), repos, own, models or {}
-        self.record = Record(state, repos=tuple(repos))
+        self.names = {key: name for name, key in (machines or {}).items()}  # of the other machines, by their keys
+        self.record = Record(state, repos=tuple(repos), machines=(MAIN, *self.names.values()))
         self.approval = Approval(self.record)
         self.runner = Runner(self.record, self.approval, {name: Lab(repo["path"], others=others) for name, repo in repos.items()}, own)
         self.applier = Applier(self.runner)
@@ -164,13 +170,45 @@ class Desk:
 
     def shown(self, epic, kept):
         found, risk = self.drafts(epic), self.runner.risk
-        walks = [{"name": w.name, "state": w.state, "quiet": (epic.name, w.name) in self.runner.quiet, "kept": kept.get((epic.name, w.name)),
+        walks = [{"name": w.name, "state": w.state, "quiet": (epic.name, w.name) in self.runner.quiet, "kept": kept.get((epic.name, w.name)), "on": w.card["machine"],
                   **({"risk": risk.now(epic.name, w, "card"), "way": risk.way(epic.name, w), "preflight": found["walks"][w.name]} if w.name in found["walks"] else {})}
                  for w in epic.walks.values()]
         return {"name": epic.name, "state": epic.state, "damaged": epic.damaged, "post": epic.post, "revision": epic.revision, "events": epic.events, "walks": walks, "together": found["together"]}
 
+    # @spec WORK-DESK-029
+    def machines(self, who):
+        with self.changed:
+            runner = self.runner
+            return {"machines": {name: {"heard": None if name not in runner.heard else round(runner.clock() - runner.heard[name]), "older": name in runner.older} for name in self.record.machines}}
+
+    # @spec WORK-DESK-026, WORK-DESK-027, WORK-DESK-030
+    def asker(self, who, verb, doc):
+        """The machine that a request came from, which is taken out of it: a door has put the key there that opened it. Its walk, if it is about one, is that
+        machine's own."""
+        by_door = "machine" in doc
+        key = doc.pop("machine", None)
+        machine = (self.names.get(key) if isinstance(key, str) else None) if by_door else MAIN
+        if by_door and (who != AGENT or verb not in ELSEWHERE):
+            raise Refused("another machine may not ask that of the desk")
+        if machine is None:
+            raise Refused("the main machine does not know this machine; there: sudo lid-homelab machine add")
+        if by_door and isinstance(doc.get("epic"), str) and "walk" in doc:
+            with self.changed:
+                epic = self.record.epic(doc["epic"])
+            its = epic.walks.get(doc["walk"]) if epic and isinstance(doc["walk"], str) else None
+            if not (epic and epic.damaged) and (its is None or its.card["machine"] != machine):
+                raise Refused(f"the machine {machine} has no such walk")
+        if who == AGENT and verb in BY_HANDS:
+            form = doc.get("form") if verb == "next" else None
+            with self.changed:
+                if self.runner.hear(machine, form if verb != "next" or type(form) is int else 0):
+                    self.changed.notify_all()
+            if form != wire.FORM if verb == "next" else verb in ("take", "to-try") and machine in self.runner.older:
+                raise Refused(f"{machine} has another version of lid-homelab than the main machine; run install.sh from the same version on both")
+        return machine
+
     # @spec WORK-RUNNER-029
-    def next(self, who, sessions):
+    def next(self, who, sessions, form, machine):
         live, models = {}, {}
         for s in sessions:
             if (not isinstance(s, dict) or set(s) - {"model"} != {"epic", "walk", "still"} or not is_name(s["epic"]) or not is_name(s["walk"])
@@ -179,7 +217,7 @@ class Desk:
             live[s["epic"], s["walk"]] = s["still"]
             if "model" in s:
                 models[s["epic"], s["walk"]] = s["model"]
-        return {"jobs": self.until(lambda: self.runner.jobs(live, models), WAIT_NEXT) or []}
+        return {"jobs": self.until(lambda: self.runner.jobs(live, models, machine), WAIT_NEXT) or []}
 
     # @spec WORK-RUNNER-034
     def card(self, who, epic, walk):
@@ -259,28 +297,28 @@ class Desk:
         return {}
 
     # @spec WORK-DESK-023, WORK-PREFLIGHT-020
-    def to_try(self, who, out):
+    def to_try(self, who, out, machine):
         """A card whose commands the hands are to try, with a bundle of its branch in `out`."""
-        trial = self.until(self.runner.preflight.offer, WAIT_NEXT)
+        trial = self.until(lambda: self.runner.preflight.offer(machine), WAIT_NEXT)
         if trial:
             try:
                 commit, = Lab(self.runner.labs[trial["repo"]].repo).give([trial["branch"]], out)
             except NotTaken as e:
-                self.untried(who, trial["id"], str(e))
+                self.untried(who, trial["id"], str(e), machine)
                 trial = None
             else:
                 with self.changed:
                     self.runner.preflight.given(trial["id"], commit)
         return {"trial": trial}
 
-    def tried(self, who, id, ends):
+    def tried(self, who, id, ends, machine):
         with self.change():
-            self.runner.preflight.tried(id, ends)
+            self.runner.preflight.tried(id, ends, machine)
         return {}
 
-    def untried(self, who, id, problem):
+    def untried(self, who, id, problem, machine):
         with self.change():
-            self.runner.preflight.untried(id, problem)
+            self.runner.preflight.untried(id, problem, machine)
         return {}
 
     # @spec WORK-PREFLIGHT-001
@@ -388,7 +426,7 @@ class Desk:
     # ---- The socket ----
 
     # @spec WORK-DESK-001, WORK-DESK-002, WORK-DESK-003, WORK-DESK-004, WORK-DESK-005, WORK-DESK-006, WORK-DESK-014
-    def serve(self, conn, uid):
+    def serve(self, conn, uid, counted):
         """Answer the one request of a connection."""
         with contextlib.suppress(wire.Broken), contextlib.ExitStack() as after:
             try:
@@ -400,8 +438,13 @@ class Desk:
                 allowed, keys = VERBS.get(verb, ((), {})) if isinstance(verb, str) else ((), {})
                 if who not in allowed:
                     raise Refused("your account may not ask that of the desk")
+                if who == AGENT and isinstance(doc.get("machine"), str) and doc["machine"] in self.names:
+                    self.count_with(doc["machine"], counted)
+                machine = self.asker(who, verb, doc)
                 if set(doc) != set(keys) or not all(isinstance(doc[k], t) and type(doc[k]) is not bool for k, t in keys.items()):
                     raise Refused(f"{verb} takes {', '.join(keys)}")
+                if verb in ("next", "to-try", "tried", "untried"):
+                    doc["machine"] = machine
                 out = None
                 if verb in ("hand-in", "take", "to-try"):
                     tmp = after.enter_context(tempfile.TemporaryDirectory(prefix=".bundle-", dir=self.state))
@@ -435,12 +478,23 @@ class Desk:
 
     # @spec WORK-DESK-007
     def connection(self, conn, uid):
+        counted = [uid]
         try:
             with conn:
-                self.serve(conn, uid)
+                self.serve(conn, uid, counted)
         finally:
             with self.counting:
-                self.open[uid] -= 1
+                self.open[counted[0]] -= 1
+
+    # @spec WORK-DESK-028
+    def count_with(self, key, counted):
+        """Count a connection with those of the machine whose key it holds, and not with the account's own, which every door comes in under."""
+        with self.counting:
+            if self.open[key] >= DOORS:
+                raise Refused(f"{DOORS} requests of this machine are open; end some first")
+            self.open[key] += 1
+            self.open[counted[0]] -= 1
+            counted[0] = key
 
     def admit(self, conn):
         """Start a thread for a connection, unless its account has too many already. Never waits for the desk's lock."""
@@ -511,7 +565,7 @@ def main(config, path=wire.SOCKET, page_path=page.SOCKET):
         raise Refused(f"the desk runs as {config['owner.account']}")
     os.umask(0o022)  # for the lab repo, whose files services read; what is the desk's own is made private by itself
     desk = Desk(config["paths.state"], config.repos, owner, agent, reader, [config[key] for key in ("agent.account", "reader.account", "paths.state")], others,
-                {key.removeprefix("models."): value for key, value in config.values.items() if key.startswith("models.")})
+                {key.removeprefix("models."): value for key, value in config.values.items() if key.startswith("models.")}, config.machines)
     desk.listen(path)
     desk.start = f"cd {shlex.quote(config['paths.lab'])} && sudo -u {shlex.quote(config['agent.account'])} -H /usr/bin/claude"  # @spec WORK-PAGE-049
     page.serve(desk, page_path, owner, config["page.port"], config["owner.name"])

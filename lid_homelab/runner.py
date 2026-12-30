@@ -3,22 +3,26 @@
 Every answer is worked out from the record, so nothing is lost when the desk is restarted.
 Design: docs/intent/work/runner/runner-design.md
 """
+import collections
 import contextlib
 import shlex
 import sys
+import time
 
 from . import report
 from .apply import change_of, folder_of, problems_of
 from .approval import handed_in
 from .merge import Lab, Moved, NotTaken, full, gathering, overlaps
 from .preflight import Preflight
-from .record import BESIDE, LAB, Refused
+from .record import BESIDE, LAB, MAIN, Refused
 from .review import LAST, reviews_of
 from .risk import Risk
+from .wire import FORM
 
 AT_ONCE = 3
 STILL = 60      # seconds a screen stands still before its session is taken to be idle
 QUIET = 600     # and before the owner is told
+AWAY = 180      # seconds without a word from a machine's hands
 BUSY = ("running", "waiting", "checking")
 TRIES = 3
 HAND_INS = 50   # of a walk since it was started, or its card was last changed; one that needs more goes round in a circle
@@ -27,16 +31,20 @@ HAND_INS = 50   # of a walk since it was started, or its card was last changed; 
 class Runner:
     """Every method but hand_in, take and look is called with the desk's lock held."""
 
-    def __init__(self, record, approval, labs, own=()):
-        """labs: {name: Lab} of the repos that cards may name."""
+    def __init__(self, record, approval, labs, own=(), clock=time.monotonic):
+        """labs: {name: Lab} of the repos that cards may name. The machines that they may name are the record's."""
         self.record, self.approval, self.labs, self.risk = record, approval, labs, Risk(record, labs, own)
-        self.preflight = Preflight(record, labs, lambda: (self.risk.tips, self.risk.absent))
+        self.preflight = Preflight(record, labs, lambda: (self.risk.tips, self.risk.absent), away=self.away)
         approval.verdict_on = lambda epic, walk: self.risk.now(epic, walk, "card")
         approval.preflight_on = lambda epic, walk: self.preflight.shows(epic, walk)["value"]
         self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
         self.waiting = {}    # (epic, walk): how many commands wait on the desk now
         self.blocked = {}    # (epic, walk): what the owner has to put right before it can start
         self.quiet = set()   # walks whose session has shown nothing new for a while
+        self.clock = clock
+        self.begun = clock()
+        self.heard = {}      # {machine: when its hands last asked for anything}
+        self.older = set()   # machines whose hands speak another form of requests
 
     @property
     def lab(self):
@@ -51,6 +59,28 @@ class Runner:
         if why:
             raise NotTaken(why)
         return lab
+
+    # ---- The machines ----
+
+    def hear(self, machine, form=None):
+        """Note that a machine's hands have asked for something, and in which form where they said so. Whether that changes what `away` says."""
+        before = self.away(machine)
+        self.heard[machine] = self.clock()
+        if form is not None:
+            (self.older.discard if form == FORM else self.older.add)(machine)
+        return self.away(machine) != before
+
+    # @spec WORK-RUNNER-084
+    def away(self, machine):
+        """Why a machine does nothing for its walks now, or None."""
+        if machine not in self.record.machines:
+            return f"the config has no machine {machine} any more. Add it again, or stop the walk"
+        if machine in self.older:
+            return f"{machine} has another version of lid-homelab than this machine. Run install.sh there from the same version as here"
+        if self.clock() - self.heard.get(machine, self.begun) > AWAY:
+            return (f"Nothing has been heard from {machine} for more than {AWAY // 60} minutes. Is it on, and does it reach this machine? Look there with: systemctl status lid-homelab-hands"
+                    if machine != MAIN else f"The service that runs agents' sessions has asked for nothing for more than {AWAY // 60} minutes. Look at it with: systemctl status lid-homelab-hands")
+        return None
 
     # ---- Walks that land together ----
 
@@ -102,6 +132,7 @@ class Runner:
         under_way = [(e, w) for e in epics for w in e.walks.values() if w.state in BUSY or w.state == "amending" and w.before == "running"]
         busy = [(w.card["repo"], w.card["scope"]) for _, w in under_way]
         taken = {e.name for e, _ in under_way if e.lands == "together"} | {e.name for e in epics if e.lands == "together" and any(w.state == "held" for w in e.walks.values())}
+        on = collections.Counter(w.card["machine"] for _, w in under_way)
         offered, kept, self.blocked = [], {}, {}
         for epic in epics:
             for walk in epic.walks.values():
@@ -122,13 +153,14 @@ class Runner:
                     kept[key] = "the walks of this epic land together, and go one after another"
                 elif walk.lands and (left := [w.name for w in epic.walks.values() if w is not walk and w.signed and w.state not in ("gathered", "merged")]):  # @spec WORK-RUNNER-079
                     kept[key] = f"it lands its epic, once these are done: {', '.join(left)}"
-                elif len(busy) >= AT_ONCE:
-                    kept[key] = f"{AT_ONCE} walks are under way"
-                elif any(repo == walk.card["repo"] and overlaps(walk.card["scope"], scope) for repo, scope in busy):
+                elif on[walk.card["machine"]] >= AT_ONCE:  # @spec WORK-RUNNER-082
+                    kept[key] = f"{AT_ONCE} walks are under way" + (f" on {walk.card['machine']}" if len(self.record.machines) > 1 else "")
+                elif any(repo == walk.card["repo"] and overlaps(walk.card["scope"], scope) for repo, scope in busy):  # @spec WORK-RUNNER-083
                     kept[key] = "a walk under way changes the same files"
                 else:
                     offered.append(key)
                     busy.append((walk.card["repo"], walk.card["scope"]))
+                    on[walk.card["machine"]] += 1
                     taken |= {epic.name} if epic.lands == "together" else set()
         return offered, kept
 
@@ -178,22 +210,24 @@ class Runner:
 
     # ---- What the hands do next ----
 
-    # @spec WORK-RUNNER-022, WORK-RUNNER-024, WORK-RUNNER-027, WORK-RUNNER-028, WORK-RUNNER-029
-    def jobs(self, sessions, models=None):
-        """What to do, given {(epic, walk): seconds its screen has stood still} for the live sessions, and {(epic, walk): the model it was opened with}."""
+    # @spec WORK-RUNNER-022, WORK-RUNNER-024, WORK-RUNNER-027, WORK-RUNNER-028, WORK-RUNNER-029, WORK-RUNNER-081, WORK-RUNNER-086
+    def jobs(self, sessions, models=None, machine=MAIN):
+        """What the hands of a machine are to do, given {(epic, walk): seconds its screen has stood still} for the sessions that are live there, and
+        {(epic, walk): the model it was opened with}."""
         self.take_up()
         jobs, offered = [], self.offers()[0]
         walks = {(e.name, w.name): w for e in self.record.epics() if not e.damaged for w in e.walks.values()}
         damaged = {e.name for e in self.record.epics() if e.damaged}
-        self.quiet = {k for k, still in sessions.items() if k in walks and walks[k].state == "running" and still >= QUIET and not self.waiting.get(k)}
+        own = {key for key, walk in walks.items() if walk.card["machine"] == machine}
+        self.quiet = {k for k in self.quiet if k in walks and k not in own} | {k for k, still in sessions.items() if k in own and walks[k].state == "running" and still >= QUIET and not self.waiting.get(k)}
         for key, still in sessions.items():
-            state = walks[key].state if key in walks else None
+            state = walks[key].state if key in own else None
             if key[0] in damaged:
                 continue  # what cannot be read is left as it is
             if state in (None, "posted", "approved", "stopped") or state in ("merged", "gathered", "failed") and still >= STILL:
                 jobs.append({"do": "end", "epic": key[0], "walk": key[1]})
         for key, walk in walks.items():
-            if walk.state != "running":
+            if walk.state != "running" or key not in own:
                 continue
             news, model = self.news(walk), (walk.agreed.get("models") or {}).get("driver")
             untold = news is not None and self.told.get(key, 0) < self.count(walk)
@@ -201,7 +235,7 @@ class Runner:
             if key not in sessions or other or untold and sessions[key] >= STILL and not self.waiting.get(key):
                 jobs.append({"do": "resume", "epic": key[0], "walk": key[1], "session": walk.last("started")["session"], "news": news is not None,
                              "model": model, "mode": walk.agreed["mode"]})
-        return jobs + [{"do": "start", "epic": e, "walk": w} for e, w in offered if (e, w) not in sessions]
+        return jobs + [{"do": "start", "epic": e, "walk": w} for e, w in offered if (e, w) in own and (e, w) not in sessions]
 
     @staticmethod
     def count(walk):

@@ -52,7 +52,7 @@ A card says of each of its checks whether it passes or fails on the code as it i
 
 **The try** is run as well, for what the owner is asked to rely on later: whether the command starts at all today, and what it says. It has no right outcome before the walk, so it never makes a warning. The page shows how it ended, and does not mark a failure as a fault.
 
-**When.** A card's checks are tried when it is posted or has changed, and again when its branch has moved, at the earliest ten minutes after the last time. One card is tried at a time. Only cards that can be approved are tried. One that the hands were given three times, and nothing was heard of, is left alone until it or its branch changes: its commands may be what ends the hands.
+**When.** A card's checks are tried when it is posted or has changed, and again when its branch has moved, at the earliest ten minutes after the last time. They are tried on the machine that the card names, one card at a time on each. While nothing is heard from a machine (Runner), its cards are said to wait for it, and nobody waits for how their checks end. Only cards that can be approved are tried. One that the hands were given three times, and nothing was heard of, is left alone until it or its branch changes: its commands may be what ends the hands.
 
 **What comes of it** is reported by the agent account, so it is that account's word. The commit is the desk's own, which gave out the branch. An agent could write a card whose checks lie, and could as well write one with no checks. The owner's own look at the work, and the reviews, are what a walk is held to later.
 

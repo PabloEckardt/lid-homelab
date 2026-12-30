@@ -216,7 +216,7 @@ function passwordForm() {
   return form(key, { words: change ? "Change the approval password" : "Set the approval password", main: !change, fields, make, action: change ? "change-password" : "set-password", done: `${change ? "The approval password is changed." : "The approval password is set."} One more step before anything can run as root: on the lab machine, run: sudo lid-homelab trust` });
 }
 
-const CHIP = { approve: "turn", addendum: "f-amending", "not landed": "f-failed", question: "f-waiting", look: "f-held", failed: "f-failed", stopped: "f-stopped", quiet: "f-running", "cannot start": "f-failed", close: "f-merged", damaged: "f-failed", drive: "f-running", "to-apply": "f-to-apply", "rolled-back": "f-failed", broken: "f-failed" };
+const CHIP = { approve: "turn", addendum: "f-amending", "not landed": "f-failed", question: "f-waiting", look: "f-held", failed: "f-failed", stopped: "f-stopped", quiet: "f-running", "no word": "f-failed", "cannot start": "f-failed", close: "f-merged", damaged: "f-failed", drive: "f-running", "to-apply": "f-to-apply", "rolled-back": "f-failed", broken: "f-failed" };
 
 /** The walks of an epic in the steps in which they run, each a link in its state's colour. */
 // @spec WORK-PAGE-043
@@ -367,12 +367,13 @@ function questions(epic, walk) {
 }
 
 /** The fields to correct a card with, and what the owner has made of them. only: the parts that can be changed. */
+// @spec WORK-PAGE-084
 function cardFields(key, walk, on, only) {
   const now = V.fieldsOf(walk.card), names = [
     ["change", "What will change"], ["why", "Why"], ["validate", "How to tell it worked"],
     ["checks", "What has to pass: passes or fails (as it ends today), then the command", "code"], ["tryRun", "How it is tried: the command", "code"], ["tryOn", "What the try works on, and why that is safe"],
-    ["scope", "Files it may change, one a line", "code"], ["merge_into", "Added to branch", "line"], ["waits_on", "Starts after these walks", "line"], ["repo", "In the repo", "line"],
-    ...Object.keys(now).filter(name => name.startsWith("answer ")).map(name => [name, `Your answer to: ${name.slice(7)}`])].filter(([name]) => (!only || only.includes(name)) && (name !== "repo" || S.view.repos.length > 1));
+    ["scope", "Files it may change, one a line", "code"], ["merge_into", "Added to branch", "line"], ["waits_on", "Starts after these walks", "line"], ["repo", "In the repo", "line"], ["machine", "Its agent works on the machine", "line"],
+    ...Object.keys(now).filter(name => name.startsWith("answer ")).map(name => [name, `Your answer to: ${name.slice(7)}`])].filter(([name]) => (!only || only.includes(name)) && (name !== "repo" || S.view.repos.length > 1) && (name !== "machine" || S.view.machines.length > 1 || now.machine !== "main"));
   const lines = words => Math.max(2, Math.min(14, words.split("\n").reduce((n, line) => n + 1 + Math.floor(line.length / 80), 0)));
   const fields = names.map(([name, words, kind]) => [`${key}/${name}`, words, kind, { value: now[name], lines: lines(now[name]), on }]);
   if (!only) fields.push(choose(`${key}/unclear`, "If something is unclear", [["ask", "If something is unclear, it stops and asks me"], ["narrow", "If something is unclear, it takes the narrower meaning and goes on"]], typed.get(`${key}/unclear`) ?? now.unclear, on));
@@ -702,7 +703,8 @@ function walkScreen(epic, walk) {
   if (walk.amendable && !epic.over) left.push(amending(epic, walk));
   if (V.canApprove(walk) && !epic.over) left.push(el("a", { className: "btn main", href: V.address(epic.name), textContent: "Go to the approval" }));
   if (V.hasSession(walk)) left.push(el("section", { className: "stack" }, label("Its session", "session"), command(key, `lid-homelab attach ${epic.name} ${walk.name}`),
-    el("p", { className: "quiet", textContent: "Run this on the lab machine to open it. All it shows comes from the agent, so never type a password there." })));
+    // @spec WORK-PAGE-083
+    el("p", { className: "quiet", textContent: `Run this on ${(walk.card.machine ?? "main") === "main" ? "the lab machine" : `the machine ${walk.card.machine}`} to open it. All it shows comes from the agent, so never type a password there.` })));
   const decide = walk.state !== "held" ? null : Object.assign(panel("Your decision", acceptForm(epic, walk, got),
     form(`return-${key}`, { words: "Ask for changes", tells: "Or have it changed. The agent goes on, and hands its work in again.", fields: [[`return-${key}`, "What should be different?"]], action: "return", make: () => written(`return-${key}`, { ...about, text: given(`return-${key}`) }), done: "Sent back to the agent." })), { id: "decide" });
   const plan = [label("The plan", "plan"), cardText(epic, walk)[1]], live = ["applied", "applying", "undoing"].includes(walk.machine);

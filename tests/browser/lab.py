@@ -69,7 +69,7 @@ def lead():
 
 class Lab:
     def begin(self):
-        self.desk = desk.Desk(STATE, repos(LAB), os.getuid(), 2 ** 31 - 7, models={**MODELS, "offered": ["opus", "sonnet", "haiku"]})
+        self.desk = desk.Desk(STATE, repos(LAB), os.getuid(), 2 ** 31 - 7, models={**MODELS, "offered": ["opus", "sonnet", "haiku"]}, machines={"attic": "a key"})
         self.desk.start = "cd /srv/lab && sudo -u agent -H /usr/bin/claude"
         self.desk.listen(TOP / "desk.sock")
         page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
@@ -116,6 +116,12 @@ class Lab:
     def quiet(self, epic, walk):
         with self.desk.change():
             self.desk.runner.quiet = {(epic, walk)}
+
+    def silent(self, machine, seconds):
+        """The hands of a machine were last heard from so long ago."""
+        with self.desk.change():
+            runner = self.desk.runner
+            runner.heard = {name: runner.clock() for name in runner.record.machines} | {machine: runner.clock() - seconds}
 
     def flood(self, epic, walk, seconds):
         """The record as an agent can make it change: as fast as it goes."""

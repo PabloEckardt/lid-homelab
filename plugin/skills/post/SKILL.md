@@ -48,12 +48,13 @@ A JSON object, every key required and no other accepted:
 - `lands`: `each` walk's work goes in when it is done; `together` when half of it would leave something broken.
 - `change` is one change that can be checked by itself. "And also" makes it two walks.
 - `why` is what goes wrong without it.
-- `validate` is what somebody can look at. Agents have no rights on the machine: what only root can do is checked by the walk's own scripts.
-- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` now shows that the walk did something. Each is tried beforehand in a fresh copy of the repo, without a network, the machine's data or your home folder.
+- `validate` is what somebody can look at.
+- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` now shows that the walk did something. Each is tried beforehand in a fresh copy of the repo, without a network or the machine's data.
 - `try` is one real use of the result and what it works on, which must be safe, or null.
 - `scope` lists every path the change must touch, documents and tests included; `/**` covers all below a folder. Work outside it is returned.
 - `waits_on` names walks of this epic that come first.
-- `merge_into` is a branch that exists, nearly always the main one. `repo` and `machine` are `lab` and `main` unless the owner has others.
+- `merge_into` is a branch that exists, nearly always the main one. `repo` is `lab` unless the owner has others.
+- `machine` is where the agent works (`lid-homelab machine list`). What has to see the services here, or ships a change, belongs on `main`.
 - `questions` are what is the owner's to settle, with choices and what follows from each.
 - `unclear`: `narrow` lets the session take the narrower of two readings where it would otherwise `ask`.
 

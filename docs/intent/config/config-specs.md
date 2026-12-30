@@ -25,6 +25,14 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/cli.py`,
 - [x] **CONFIG-043**: If a list of paths of a repo holds something else than a path as a card's scope takes it, then the config loader shall refuse the file and name the list.
 - [x] **CONFIG-044**: If a model under `models`, `offered` included, is not a name as CONFIG-013 takes it for the reader, then the config loader shall refuse the file and name the key.
 
+- [x] **CONFIG-050**: When a config file names machines, the config loader shall give the key of each by its name; `main`, which is always there, shall not be among them.
+- [x] **CONFIG-051**: If a machine is called `main` or something that is no name by CONFIG-041, has no key, has a key that is not `ssh-ed25519 ` and the 68 characters of an Ed25519 public key, or has a key of the table that the design does not know, then the config loader shall refuse the file and name the machine.
+- [x] **CONFIG-052**: If two machines have the same ssh key, then the config loader shall refuse the file and name both.
+- [x] **CONFIG-053**: When a config file has a table `main`, the config loader shall give the values of the design's table for another machine's file, with its defaults, and a program that asks shall be told that this is another machine.
+- [x] **CONFIG-054**: If a config file with a table `main` lacks `main.address`, `main.host_key` or `main.calls_this`, then the config loader shall refuse it and name each missing key.
+- [x] **CONFIG-055**: If a config file with a table `main` has any key but `format`, those of `owner`, `agent.account`, `paths.work` and those of `main`, then the config loader shall refuse it and say of each such key that it belongs in the main machine's file.
+- [x] **CONFIG-056**: If `main.address` is not 1 to 253 letters, digits, dots, colons and hyphens or starts with a hyphen, `main.host_key` is no key by CONFIG-051, `main.calls_this` is `main` or no name by CONFIG-041, `main.port` is not a whole number from 1 to 65535, or `main.account` is no account's name by CONFIG-005, then the config loader shall refuse the file and name the key.
+
 ## Loading the system file
 
 - [x] **CONFIG-020**: When a program of the package loads its config, the config loader shall read `/etc/lid-homelab/config.toml` and consult no environment variable.
