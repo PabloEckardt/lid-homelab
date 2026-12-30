@@ -78,6 +78,17 @@ class Processes(unittest.TestCase):
 
 
 class Decisions(unittest.TestCase):
+    # @spec INSTALL-091
+    def test_a_folder_that_others_can_write(self):
+        def said(mode, uid=0):
+            with mock.patch("os.lstat", return_value=mock.Mock(st_mode=mode, st_uid=uid)):
+                return install.not_only_roots("/a b", "It")
+        has_to = "It has to be a real folder that belongs to root and that only root can write"
+        for mode in (0o040775, 0o040757, 0o041777):
+            self.assertEqual(said(mode), f"{has_to}. This takes it from the others: sudo chmod go-w '/a b'")
+        for mode, uid in ((0o040755, 1000), (0o040777, 1000), (0o120777, 0), (0o100666, 0)):  # someone else's, a link, a file
+            self.assertEqual(said(mode, uid), has_to)
+
     # @spec INSTALL-002
     def test_supported_systems(self):
         def os_release(name, version):

@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import pwd
+import shlex
 import signal
 import stat
 import sys
@@ -199,7 +200,7 @@ def settle_config(args):
     """(config, the text to write or None)"""
     main = told_of_main(args)
     if os.path.lexists(config.FOLDER) and not only_roots(config.FOLDER):
-        raise Refused(f"{config.FOLDER} has to be a real folder that belongs to root and that only root can write")
+        raise Refused(not_only_roots(config.FOLDER, config.FOLDER))
     if os.path.lexists(config.SYSTEM_PATH):
         given = [option for option, value in (("--owner", args.owner), ("--name", args.name)) if value is not None]
         if given:
@@ -229,6 +230,14 @@ def settle_config(args):
 def only_roots(folder):
     info = os.lstat(folder)
     return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+
+
+# @spec INSTALL-091
+def not_only_roots(folder, name):
+    """What to say of a folder that `only_roots` turns down."""
+    info = os.lstat(folder)
+    cure = f". This takes it from the others: sudo chmod go-w {shlex.quote(str(folder))}" if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 else ""
+    return f"{name} has to be a real folder that belongs to root and that only root can write{cure}"
 
 
 # @spec INSTALL-005
@@ -276,7 +285,7 @@ def check_the_way(cfg, owner, made):
             if not os.path.lexists(above):
                 break
             if not only_roots(above):
-                problems.append(f"{above}, above {key}, has to be a real folder that belongs to root and that only root can write")
+                problems.append(not_only_roots(above, f"{above}, above {key},"))
                 break
     for what, place in (*(("the home of an account this makes", home) for home in homes), ("the programs", LIB), ("the program", PROGRAM),
                         ("Claude Code's settings", CLAUDE_FOLDER), ("the root helper's folder", root.STATE)):

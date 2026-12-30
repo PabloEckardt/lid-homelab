@@ -162,27 +162,33 @@ class Guards(Base):
         self.path = self.top / name
         page.serve(self.desk, self.path, self.owner, 8765, "Alex")
 
+    def labelled(self, label, put=None, on=True):
+        """What setxattr was asked, and what the log says, when the page is served on a machine whose sockets have this label."""
+        def read(path, name):
+            self.assertEqual((path, name, path.is_socket()), (self.path, "security.selinux", True))
+            if isinstance(label, Exception):
+                raise label
+            return label
+        there = self.top / "enforce"
+        there.touch()
+        with mock.patch.object(page, "SELINUX", str(there if on else self.top / "none")), mock.patch("os.getxattr", read), \
+                mock.patch("os.setxattr", side_effect=put) as asked, mock.patch("sys.stderr", io.StringIO()) as log:
+            self.serve_at("other.sock")
+        self.assertEqual(self.ask("GET", "/")[0], 200)
+        return [call.args for call in asked.call_args_list], log.getvalue()
+
     # @spec WORK-PAGE-055
     def test_its_label_where_selinux_is_on(self):
         """sshd may connect to a socket of an account's own program, and tells these by the label."""
         for label, new in ((b"system_u:object_r:var_run_t:s0\0", b"system_u:object_r:user_tmp_t:s0\0"),
                            (b"unconfined_u:object_r:var_run_t:s0:c1,c2", b"unconfined_u:object_r:user_tmp_t:s0:c1,c2")):
-            with mock.patch("os.getxattr", return_value=label), mock.patch("os.setxattr") as put, mock.patch("sys.stderr") as log:
-                self.serve_at("other.sock")
-            put.assert_called_once_with(self.top / "other.sock", "security.selinux", new)
-            log.write.assert_not_called()
+            self.assertEqual(self.labelled(label), ([(self.path, "security.selinux", new)], ""))
+        self.assertEqual(self.labelled(b"a:b:c:s0", on=False), ([], ""))
 
     # @spec WORK-PAGE-055
     def test_a_label_that_cannot_be_set(self):
-        with mock.patch("os.getxattr", return_value=b"a:b:c:s0"), mock.patch("os.setxattr", side_effect=PermissionError(13, "no")), mock.patch("sys.stderr", io.StringIO()) as log:
-            self.serve_at("other.sock")
-        self.assertIn("SELinux", log.getvalue())
-        self.assertEqual(self.ask("GET", "/")[0], 200)
-        # Without SELinux there is no label, and nothing to say.
-        with mock.patch("os.getxattr", side_effect=OSError(61, "no data")), mock.patch("os.setxattr") as put, mock.patch("sys.stderr", io.StringIO()) as log:
-            self.serve_at("other.sock")
-        put.assert_not_called()
-        self.assertEqual((log.getvalue(), self.ask("GET", "/")[0]), ("", 200))
+        for label, put in ((b"a:b:c:s0", PermissionError(13, "no")), (OSError(61, "no data"), None), (b"a:b:c", None), (b"\xff:b:c:s0", None)):
+            self.assertIn("SELinux may keep ssh from the page", self.labelled(label, put)[1])
 
 
 class Stranger(Base):

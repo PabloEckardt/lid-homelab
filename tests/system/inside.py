@@ -186,6 +186,8 @@ class Story(OnAMachine):
             for path, bad in (("/home/alex/work", "/home/alex"), ("/data/open/x/work", "/data/open"), ("/data/link/work", "/data/link")):
                 CONFIG.write_text(work(path))
                 self.refused("--yes", says=bad)
+            CONFIG.write_text(work("/data/open/x/work"))  # @spec INSTALL-091
+            self.refused("--yes", says="sudo chmod go-w /data/open")
         finally:
             shutil.rmtree(CONFIG.parent)
             shutil.rmtree("/data")

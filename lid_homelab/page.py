@@ -27,6 +27,7 @@ from .record import APPROVABLE, BESIDE, MACHINE_BUSY, MACHINE_WAITS, MARKS, MAX_
 from .review import propose
 
 SOCKET = "/run/lid-homelab/page.sock"
+SELINUX = "/sys/fs/selinux/enforce"  # there while SELinux is on, and not in a container
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
          "/style.css": ("style.css", "text/css"), **{f"/{name}.woff2": (f"{name}.woff2", "font/woff2") for name in ("inter", "jetbrains-mono", "space-grotesk")}}
 MAX_BODY = 1024 * 1024
@@ -299,15 +300,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 # @spec WORK-PAGE-055
 def label(path):
-    """With SELinux on, sshd may connect to a socket that is labelled as one of an account's own programs, and to none of a service."""
+    """With SELinux on, sshd may connect to a socket that is labelled as one of an account's own programs, and not to one of the desk as a service."""
+    if not os.path.exists(SELINUX):
+        return
     try:
         user, role, _, rest = os.getxattr(path, "security.selinux").decode().split(":", 3)
-    except (OSError, ValueError):
-        return  # no SELinux here
-    try:
         os.setxattr(path, "security.selinux", f"{user}:{role}:user_tmp_t:{rest}".encode())
-    except OSError as e:
-        print(f"SELinux may keep ssh from reaching the page, whose socket cannot be labelled for it: {e.strerror}", file=sys.stderr)
+    except (OSError, ValueError) as e:
+        print(f"SELinux may keep ssh from the page, whose socket could not be labelled for it: {e}", file=sys.stderr)
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

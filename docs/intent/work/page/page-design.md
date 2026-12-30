@@ -23,9 +23,9 @@ Then they open `http://localhost:8765/`. `lid-homelab page` prints both lines wi
 
 ssh connects to the socket as the account that logged in, so the desk sees which account asks, as it does on its other socket. Only the owner's account is answered. On a port of the lab's own, every account on the machine could connect, the agent account among them, and answer its own questions. It could also take the port while the desk is down, and show the owner a page that asks for the password.
 
-Where SELinux is on, as on Fedora, it also decides which sockets sshd may connect to. It allows the sockets of an account's own programs, and not those of services. The page is the owner's own program, so it is run and labelled as one: systemd starts the desk in the domain of the owner's session (`install` § What it does), and the desk gives the page's socket the type `user_tmp_t`, which the sockets of a session have. If the label cannot be set, the desk says so in its log and serves the page all the same.
-
 The same holds for a forward whose near end is on the lab machine: that port is open to the agent account too, and ssh would vouch for it. So the command is for another computer, and `lid-homelab page` says so.
+
+SELinux, which Fedora has on, also decides which sockets sshd may connect to: those of an account's own programs, and few of services. The page is the owner's own program, so it is run and labelled as one. systemd starts the desk in the domain of a login (`install` § What it does), and at each start the desk gives the page's socket the type `user_tmp_t`, which the sockets of a login have. If the label cannot be set, the desk says so in its log and serves the page all the same.
 
 ## Keeping other web pages out
 
@@ -136,7 +136,7 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 | Decision | Chosen | Alternatives Considered | Rationale |
 |---|---|---|---|
 | How it is reached | ssh to a socket | A port on the loopback address; a port on the network with a certificate and a login | The first is open to the agent account. The second is a login page to defend, on a machine that may face the internet. ssh is already there. |
-| With SELinux on | The desk is run and labelled as the owner's own program | A rule that lets sshd connect to services; leaving it as systemd has it | A rule would hold for every service on the machine, and would be one more thing to keep in step with the system's own. Left alone, the page works only as long as Fedora's policy marks ssh sessions as permissive, and stops with the update that ends that. |
+| With SELinux on | The desk is run and labelled as the owner's own program | A rule that lets sshd connect to services; leaving it as systemd has it | A rule would hold for every service on the machine, and would be one more thing to keep in step with the system's own. Left alone, the page works on Fedora 44 only as long as its policy marks ssh sessions as permissive, which means that what it would refuse is logged and let pass. The price is that SELinux keeps fewer confined programs from the socket. The desk still answers none that does not run as the owner. |
 | Reading needs the password | No | A login | ssh is the login. |
 | Remembering the password | No | For some minutes, in the page | A forgotten open tab could then approve. |
 | *Epic* and *walk* on the page | Kept, and explained | Plainer words on the page alone | The owner would have to translate between the page, the command line and what agents say. |
@@ -161,7 +161,7 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 - States and events (`record` § Events, § States).
 - The desk's domain with SELinux on (`install` § What it does; INSTALL-090). Pinned by `test_the_desk_runs_as_a_program_of_the_owners` in `tests/test_install.py`.
 - ssh forwards a local port to a socket (`ssh -L port:remote_socket`, OpenSSH 6.7 and later: https://man.openbsd.org/ssh), and connects to it as the account that logged in.
-- Fedora's SELinux policy lets an ssh session connect to a socket of type `user_tmp_t` that a program in a user's domain listens on (`selinux-policy-targeted` 43.3 on Fedora 44 and 43.10 on Fedora 43, asked with `sesearch`). Not pinned: the containers of `tests/system` have no SELinux, so it takes a virtual machine.
+- Fedora's SELinux policy lets an ssh session connect to a socket of type `user_tmp_t` that a program in the domain of a login listens on (`selinux-policy-targeted` 43.3 on Fedora 44 and 43.10 on Fedora 43, asked with `sesearch`). Not pinned: the containers of `tests/system` have no SELinux, so it takes a virtual machine.
 
 ## References
 
