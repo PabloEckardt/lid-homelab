@@ -150,10 +150,16 @@ class Story(unittest.TestCase):
             time.sleep(0.5)
         self.fail(f"{what}\n" + "\n".join(box.run("journalctl -u 'lid-homelab-*' -u ssh -u sshd -n 30 --no-pager").stdout for box in (self.main, self.far)))
 
-    def heard(self, seconds=5):
-        """Whether the other machine was heard from within these seconds."""
+    def heard(self, since):
+        """Whether the other machine has asked for something after this moment. Its hands ask every 15 seconds."""
+        asked = time.time()
         found = re.search(r"^workshop +heard from (\d+) second", self.main.run("lid-homelab machine list", "alex").stdout, re.M)
-        return found and int(found[1]) <= seconds
+        return found and asked - int(found[1]) - 0.5 >= since  # it is told in whole seconds
+
+    def comes(self, what, seconds=150):
+        """Wait until the other machine is heard from again, from now on. One whose key was refused waits a minute itself."""
+        began = time.time()
+        self.until(lambda: self.heard(began), what, seconds)
 
     def shown(self):
         return json.loads(self.ok(self.main.run(f'python3 -c "{SHOW}"', "alex")))["epics"][0]
@@ -214,12 +220,12 @@ class Story(unittest.TestCase):
         type(self).before = self.files()
         said = self.ok(self.main.run(f"lid-homelab machine add workshop '{self.key}'"))
         self.assertIn("the branch that it names is then given to that machine", said)
-        self.until(self.heard, "it does not come in", 90)
+        self.comes("it does not come in")
         after = self.files()
         self.assertIn(f'\n[machines.workshop]\nkey = "{self.key}"\n', after)
         self.ok(self.main.run(f"lid-homelab machine add workshop '{self.key}'"))
         self.assertEqual(self.files(), after)
-        self.until(self.heard, "it does not come back", 90)
+        self.comes("it does not come back")
         self.no(self.main.run(f"lid-homelab machine add attic '{self.key}'"), "this is the key of workshop")
 
     # @spec MACHINES-020, MACHINES-024, MACHINES-026
@@ -243,7 +249,7 @@ class Story(unittest.TestCase):
         self.assertEqual(self.ssh(given=show), no)
         self.assertIn("Permission denied", self.far.run(
             f"ssh -F none -T -i ~/other -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -l lidagent {self.main.address} x", "lidagent").stdout)
-        self.assertTrue(self.heard(20))
+        self.assertTrue(self.heard(time.time() - 30))
         # The other accounts come in as they did
         self.ok(self.main.run("mkdir -p .ssh && chmod 700 .ssh", "alex"))
         self.main.write("/home/alex/.ssh/authorized_keys", other, "600", "alex")
@@ -308,26 +314,21 @@ class Story(unittest.TestCase):
         self.until(lambda: not any(line.split()[0] == serving for line in self.connections()), "sshd keeps a silent connection", 180)
         self.assertGreater(time.time() - began, 50)
         self.ok(self.far.run(f"kill -CONT {pid}"))
-        self.until(self.heard, "it does not come back", 60)
+        self.comes("it does not come back")
         serving = next(line for line in self.connections() if "lidagent" in line).split()[0]
         self.ok(self.main.run(f"kill -STOP {serving}"))
         began = time.time()
         self.until(lambda: "cannot be reached" in self.far.run(f"journalctl -u lid-homelab-hands --since @{int(began) + 1} --no-pager").stdout, "ssh keeps a silent connection", 100)
         self.assertGreater(time.time() - began, 50)
-        self.until(self.heard, "it does not come back", 60)
+        self.comes("it does not come back")
         self.main.run(f"kill -KILL {serving}")
 
     # @spec MACHINES-045
     def test_08_a_restart_of_the_hands(self):
-        def one():
-            """Whether the new hands have a connection, and nothing keeps another."""
-            return self.far.run("pgrep -c -u lidagent -f 'ssh .* -M '").stdout == "1\n" and self.heard()
-        self.ok(self.far.run("systemctl restart lid-homelab-hands"))
-        time.sleep(6)  # what was heard from those before does not count
-        self.until(one, "it does not come back", 60)
-        self.ok(self.far.run("systemctl kill -s KILL lid-homelab-hands"))
-        time.sleep(6)
-        self.until(one, "it does not come back", 60)
+        for how in ("restart", "kill -s KILL"):
+            self.ok(self.far.run(f"systemctl {how} lid-homelab-hands"))
+            self.comes("it does not come back")
+            self.until(lambda: self.far.run("pgrep -c -u lidagent -f 'ssh .* -M '").stdout == "1\n", "it does not keep one connection, and only one")
 
     def alive(self):
         """Whether the main machine's sshd still answers its owner."""
@@ -372,7 +373,7 @@ class Story(unittest.TestCase):
         other = self.far.run("cat ~/other.pub", "lidagent").stdout
         self.ok(self.main.run(f"lid-homelab machine add workshop '{self.key}'"))
         self.ok(self.main.run(f"lid-homelab machine add attic '{' '.join(other.split()[:2])}'"))
-        self.until(self.heard, "it is not let in", 90)
+        self.comes("it is not let in")
         self.main.write("/etc/ssh/sshd_config.d/60-mine.conf", "Nonsense yes\n")
         self.no(self.main.run("lid-homelab machine remove workshop"), "workshop is not let in. Run this again")
         self.assertEqual(self.connections(), [])
@@ -394,26 +395,26 @@ class Story(unittest.TestCase):
         got = self.main.run("exec 9>/run/lid-homelab.lock; flock 9; lid-homelab machine remove workshop 9>&-; cd /home/alex/lid-homelab; sh install.sh --yes 9>&-; lid-homelab uninstall --yes 9>&-")
         self.assertEqual(got.stdout.count("another command is changing this machine"), 3, got.stdout)
         self.ok(self.main.run("cd /home/alex/lid-homelab && sh install.sh --yes"))
-        self.until(self.heard, "it is not let in", 90)
+        self.comes("it is not let in")
         self.ok(self.main.run("cat /tmp/config > /etc/lid-homelab/config.toml; cd /home/alex/lid-homelab && sh install.sh --yes"))
         self.assertEqual((self.connections(), self.files()), ([], self.before))
 
     # @spec INSTALL-086
     def test_12_uninstall_the_main_machine(self):
         self.ok(self.main.run(f"lid-homelab machine add workshop '{self.key}'"))
-        self.until(self.heard, "it is not let in", 90)
+        self.comes("it is not let in")
         session = subprocess.Popen(["podman", "exec", self.main.name, "runuser", "-u", "lidagent", "--", "sleep", "3600"])
         self.addCleanup(session.kill)
         time.sleep(1)
         self.no(self.main.run("lid-homelab uninstall --yes"), "lidagent still has a process running (sleep)")
-        self.until(self.heard, "it was not let in again", 90)
+        self.comes("it was not let in again")
         # One that begins while the owner is asked: the way in is shut by then, and opened again
         self.main.run("pkill -u lidagent sleep")
         time.sleep(1)
         late = "(sleep 1; exec runuser -u lidagent -- sleep 3600) & (sleep 4; echo y) | python3 -c 'import pty; pty.spawn([\"lid-homelab\", \"uninstall\"])'; true"
         self.assertIn("still has a process running (sleep)", self.main.run(late).stdout)
         self.assertIn("command=", self.main.run(f"cat {KEYS}").stdout)
-        self.until(self.heard, "it was not let in again", 90)
+        self.comes("it was not let in again")
         self.main.run("pkill -u lidagent sleep")
         time.sleep(1)
         self.ok(self.main.run("lid-homelab uninstall --yes --with-data"))
