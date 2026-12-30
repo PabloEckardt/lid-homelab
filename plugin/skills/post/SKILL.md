@@ -1,18 +1,17 @@
 ---
 name: post
-description: Post an epic to this lab's record, a draft that the owner reads and approves on the page before anything starts. Use when the owner asks to post an epic, to break a request into walks, or to put work on the page.
+description: Post an epic to this lab's record, a draft that the owner reads, answers and approves on the page before anything starts, or revise one. Use when the owner asks to post an epic, to break a request into walks, to put work on the page, or to change a draft.
 ---
 
 # Post an epic
 
-An epic is something the owner asked for, with the walks that deliver it. A walk is one change to the lab repo, carried out by one agent session through LID. A post is a draft: it starts nothing, and it cannot be changed afterwards. The owner reads every card before approving, so write for that reader.
+An epic is something the owner asked for, with the walks that deliver it. A walk is one change to a repo, made by one agent session. A post is a draft and starts nothing. The owner reads every card, so write for them.
 
 ## Before you write
 
-- **The lab repo comes first.** When it has no commit yet, there is no lab to change. Ask the owner to run `lid-homelab interview` as themselves, in a terminal outside of Claude Code. You cannot run it for them, and with `!` in this session it does not work either.
-- **Post only when the owner has asked for this post.** You may offer; then wait. A yes to one epic is not a yes to the next.
-- **Read the lab repo's design documents** that the change touches. Without that you cannot name its scope.
-- **Ask the owner about what is not settled**: a choice between two designs, or how to tell that it is done. Do not settle it yourself inside a card.
+- **The lab repo comes first.** When it has no commit yet, there is no lab to change. The owner has to run `lid-homelab interview` themselves, in a terminal outside of Claude Code. You cannot run it, and `!` in this session does not work either.
+- **Post only when the owner has asked for this post.** You may offer; then wait.
+- **Read the design documents** that the change touches, or you cannot name its scope.
 
 ## The post
 
@@ -23,15 +22,22 @@ A JSON object, every key required and no other accepted:
   "name": "photo-backup",
   "request": "Back up my photos every night, I lost a week of them in March.",
   "done": "This morning's photos are on the second disk without anybody having done anything.",
+  "lands": "each",
   "walks": [
     {
       "name": "nightly-timer",
       "waits_on": [],
-      "change": "A systemd timer runs the photo backup every night at 02:00, in place of the weekly one.",
+      "repo": "lab",
+      "machine": "main",
+      "change": "A systemd timer runs the photo backup every night, in place of the weekly one.",
       "why": "The weekly run loses up to a week of photos.",
-      "validate": "systemd-analyze calendar accepts the timer's time, and the backup's tests pass.",
+      "validate": "The timer's time is every night, and the backup's tests pass.",
+      "checks": [{"run": "grep -q 'OnCalendar=.*02:00' services/photo-backup/backup.timer", "now": "fails"}],
+      "try": {"run": "systemd-analyze calendar 02:00", "on": "nothing: it only prints when that is"},
       "scope": ["services/photo-backup/**", "docs/intent/photo-backup/**"],
-      "merge_into": "main"
+      "merge_into": "main",
+      "unclear": "ask",
+      "questions": [{"ask": "How long are old copies kept? A year needs a larger disk.", "choices": ["A month", "A year"], "answer": null}]
     }
   ]
 }
@@ -39,24 +45,23 @@ A JSON object, every key required and no other accepted:
 
 - `request` is what the owner said, in their words. Do not improve it.
 - `done` is what the owner will see when the whole epic works.
-- `change` is one change that can be checked by itself. If you need "and also", it is two walks.
+- `lands`: `each` walk's work goes in when it is done; `together` when half of it would leave something broken.
+- `change` is one change that can be checked by itself. "And also" makes it two walks.
 - `why` is what goes wrong without it.
-- `validate` is what somebody can run or look at. Agents have no rights on the machine. What only root can do goes in the walk's change, whose own check the owner sees.
-- `scope` lists every path the change must touch, its design documents, specs and tests included; `/**` at the end covers all below a folder. Work outside it is returned, and so is a guess that is too narrow. A scope wider than the change gives the owner more to worry about.
-- `waits_on` names walks of this epic that must be merged first. Walks whose scopes overlap run one after the other in any case.
-- `merge_into` is the branch the work goes into, nearly always the lab repo's main one. It has to exist.
-- Names are lower-case letters, digits and hyphens.
+- `validate` is what somebody can look at. Agents have no rights on the machine: what only root can do is checked by the walk's own scripts.
+- `checks` are commands that pass once the walk is done. `now` is how each ends today: run it. One that `fails` now shows that the walk did something.
+- `try` is one real use of the result and what it works on, which must be safe, or null.
+- `scope` lists every path the change must touch, documents and tests included; `/**` covers all below a folder. Work outside it is returned.
+- `waits_on` names walks of this epic that come first.
+- `merge_into` is a branch that exists, nearly always the main one. `repo` and `machine` are `lab` and `main` unless the owner has others.
+- `questions` are what is the owner's to settle, with choices and what follows from each.
+- `unclear`: `narrow` lets the session take the narrower of two readings where it would otherwise `ask`.
 
-Never put a password, a key or a token in a card. The record is kept for good.
+Never put a password, a key or a token in a card. Say plainly what a walk does to data, storage, the network, remote access or secrets, and whether it can be undone: each card is read for risk.
 
-## Posting
+## Posting, and staying with it
 
-Write the post to a file and run:
-
-```
-lid-homelab post <file>
-```
-
-If it is refused, it says everything that is wrong at once. Put that right and post again. If the `request` is refused for a character in it, ask the owner before you change their words.
-
-Then tell the owner in a few lines: the epic's name, its walks and anything you were unsure of. Each card is then read for risk by somebody else, and the page proposes which walks the owner drives. The owner chooses that when approving. So name plainly in the card what a walk does to data, storage, the network, remote access, secrets, backups or money.
+1. `lid-homelab post <file>`. A refusal names everything that is wrong. Ask before you change the owner's words.
+2. Tell the owner its name, its walks and what you were unsure of. They answer, correct and approve on the page (`lid-homelab page` says how to open it). Never ask for the password.
+3. `lid-homelab draft <epic> --wait` returns once the owner has done something with it. That can take hours, so run it in the background.
+4. If they sent it back, change the post that it prints, keep their answers and corrections, and run `lid-homelab revise <file> --of <revision>`. To wait again, after this or when there was nothing to change, run `lid-homelab draft <epic> --wait --after <event>` with the `event` it printed last, until all is approved.

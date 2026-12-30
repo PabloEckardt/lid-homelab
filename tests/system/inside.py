@@ -392,6 +392,14 @@ class Story(OnAMachine):
 
     # ---- taking it off ----
 
+    # @spec INSTALL-075
+    def test_29_the_installed_program_does_not_install(self):
+        before = picture()
+        r = sh(PROGRAM, "install", "--yes")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("install.sh", r.stderr)
+        self.assertEqual(differences(before, picture()), [])
+
     # @spec INSTALL-053, INSTALL-054
     def test_30_uninstall_refuses(self):
         r = sh(PROGRAM, "uninstall")
@@ -478,8 +486,10 @@ folder.mkdir(parents=True, exist_ok=True)
 print("terminal", os.ttyname(0), flush=True)
 time.sleep(600)
 """
-POST = {"name": "photos", "request": "Back up my photos.", "done": "A copy exists.", "walks": [
-    {"name": "one", "waits_on": [], "change": "Add a timer.", "why": "x", "validate": "x", "scope": ["services/**"], "merge_into": "main"}]}
+POST = {"name": "photos", "request": "Back up my photos.", "done": "A copy exists.", "lands": "each", "walks": [
+    {"name": "one", "waits_on": [], "repo": "lab", "machine": "main", "change": "Add a timer.", "why": "x", "validate": "x", "checks": [], "try": None, "scope": ["services/**"], "merge_into": "main",
+     "unclear": "ask", "questions": []}]}
+CHOSEN = {"mode": "auto", "preflight": "none", "review": "standard", "tool": "claude-code", "models": {"driver": "opus", "reviewer": "opus", "worker": "sonnet", "final": "opus"}, "way": "merge"}
 CHANGE = {
     "hello.service": "[Unit]\nDescription=Hello\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
     "change.toml": 'touches = ["/etc/systemd/system/hello.service", "/etc/lh-old"]\nuses = ["services/hello.service"]\n',
@@ -490,12 +500,13 @@ APPROVE = """
 import sys
 sys.path.insert(0, "/usr/local/lib/lid-homelab/app")
 from lid_homelab.approval import Approval
-from lid_homelab.record import Record, card_hash
+from lid_homelab.record import Record
 with Record("/var/lib/lid-homelab") as rec:
     a = Approval(rec)
     a.set_password("a good password")
-    a.approve("a good password", "photos", {"one": {"card": card_hash(rec.epic("photos").walks["one"].card), "mode": "auto", "verdict": rec.epic("photos").walks["one"].verdict("card")["verdict"]}})
-"""
+    epic = rec.epic("photos")
+    a.approve("a good password", "photos", {"one": {**%r, "card": epic.walks["one"].sha256, "asked": epic.asked, "lands": epic.lands, "verdict": epic.walks["one"].verdict("card")["verdict"]}})
+""" % CHOSEN
 
 
 class Services(OnAMachine):
@@ -652,15 +663,29 @@ class Services(OnAMachine):
         self.until(lambda: self.verdicts("word"), "its card was not judged")
         walk = self.walk_on_page("word")
         self.assertEqual(walk["risk"]["card"]["verdict"], "auto")
-        self.assertIn("ok", self.page("/api/approve", {"epic": "word", "password": "a good password", "walks": {"one": {"card": walk["sha256"], "mode": "auto", "verdict": "auto"}}}))
+        # @spec WORK-DESK-020, WORK-DESK-021
+        self.assertIn("ok", self.page("/api/send-back", {"epic": "word", "of": 1, "text": "Two words."}))
+        got = json.loads(self.ok(as_account("lidagent", PROGRAM, "draft", "word", "--wait")))
+        self.assertEqual((got["revision"], got["the_owner"][0]["text"]), (1, "Two words."))
+        got["post"]["walks"][0]["change"] = "Write two words."
+        Path("/tmp/post.json").write_text(json.dumps(got["post"]))
+        self.assertIn("revision 2", self.ok(as_account("lidagent", PROGRAM, "revise", "/tmp/post.json", "--of", "1")))
+        self.until(lambda: self.walk_on_page("word")["risk"]["card"], "its new card was not judged")
+        epic, walk = self.epic_on_page("word"), self.walk_on_page("word")
+        self.assertEqual((walk["seen"]["change"], walk["review"]["kind"]), ("Write a word.", "standard"))
+        choice = {**CHOSEN, "card": walk["sha256"], "asked": epic["asked"], "lands": "each", "verdict": "auto"}
+        self.assertIn("ok", self.page("/api/approve", {"epic": "word", "of": epic["revision"], "password": "a good password", "walks": {"one": choice}}))
         self.until(lambda: "word_one" in self.sessions(), "the walk did not start")
         folder = WORK / "word/one"
         self.assertIn('"verdict": "auto"', self.ok(agent(f"cd {folder} && {PROGRAM} walk card")))
         self.assertIn("merged as", self.ok(agent(f"cd {folder} && echo hello > docs/word && git add -A && git commit -qm word && {PROGRAM} walk hand-in")))
-        self.assertEqual([v[:2] for v in self.verdicts("word")], [("card", "auto"), ("work", "auto")])
+        self.assertEqual([v[:2] for v in self.verdicts("word")], [("card", "auto"), ("card", "auto"), ("work", "auto")])
+
+    def epic_on_page(self, epic):
+        return next(e for e in self.page("/api/record")["ok"]["view"]["epics"] if e["name"] == epic)
 
     def walk_on_page(self, epic):
-        return next(e for e in self.page("/api/record")["ok"]["view"]["epics"] if e["name"] == epic)["walks"][0]
+        return self.epic_on_page(epic)["walks"][0]
 
     def test_06_the_work_comes_back(self):
         folder = WORK / "photos/one"
@@ -717,7 +742,7 @@ class Services(OnAMachine):
             R.place_of("/home/lidagent/site/profile")
         self.assertIn("ok", self.page("/api/apply", {**about, "package": shown["package"], "password": "a good password"}))
         for command in ("install", "uninstall"):
-            r = sh(PROGRAM, command, "--yes")
+            r = sh(REPO / "bin/lid-homelab", command, "--yes")
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("the change of photos/one is being carried out", r.stderr)
         self.on_the_machine("applied")

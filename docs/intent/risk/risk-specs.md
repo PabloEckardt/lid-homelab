@@ -16,6 +16,11 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 
 ## Rules
 
+- [x] **RISK-030**: When an epic is revised or an addendum is proposed, the desk shall give a verdict anew on each card that can be approved and on the one that the addendum would make, and shall show none that was given beside other cards than the epic has now.
+- [x] **RISK-031**: When work is about to land an epic together, the desk shall judge the whole of what lands, and the text of the reading shall hold the cards of all walks that land.
+- [x] **RISK-032**: For a walk in another repo than the lab's, the text of a reading shall hold the lab repo's `AGENTS.md` as it is checked out as the owner's rules, and that repo's `AGENTS.md` on the walk's branch as a part of its own that is said to ask for more care and never for less; if either repo is not there, then the desk shall show no verdict on that walk.
+- [x] **RISK-033**: If the rules for one card cannot be read, then that card shall have no verdict, and the desk shall judge the other cards all the same.
+- [x] **RISK-034**: Where an epic lands together, the text of a reading of its cards shall say so, and when the way in which an epic lands changes, the desk shall judge its cards anew.
 - [x] **RISK-010**: The rules shall find each reason of the design's table in a line that does what the table names for it, and shall give the reason, what was found and where.
 - [x] **RISK-011**: The rules shall find nothing in the scripts, unit file and container file of a plain service that listens on the loopback address.
 - [x] **RISK-012**: The rules shall judge added and removed lines of work, except in documents and tests, and not the lines around them.
@@ -29,8 +34,8 @@ Design: `risk-design.md`. Code: `lid_homelab/rules.py`, `lid_homelab/risk.py`, `
 
 ## Readings
 
-- [x] **RISK-020**: The text of a reading shall hold the lab repo's `AGENTS.md` on the walk's branch, the epic's request, the cards asked about, and for work and a change all that is judged.
-- [x] **RISK-021**: The desk shall ask about all cards of an epic that go into one branch and that the rules pass in one reading.
+- [x] **RISK-020**: The text of a reading about a walk of the lab repo shall hold that repo's `AGENTS.md` on the walk's branch, and any text the epic's request, the cards asked about, and for work and a change all that is judged.
+- [x] **RISK-021**: The desk shall ask about all cards of an epic that go into one branch of one repo and that the rules pass in one reading.
 - [x] **RISK-022**: If an answer lacks a walk that was asked about, names another or one twice, has a risk other than `low` or `high`, or a reason that is not text as in a post or is longer than 1,000 characters, then the desk shall take nothing from it.
 - [x] **RISK-023**: When the model has been asked three times for one reading and gave no answer in the form or none in time, or Claude Code refused the text itself, the verdict shall be `manual` with that and the last failure as its reason.
 - [x] **RISK-024**: When the model could not be asked for a reading, or Claude Code failed at no cost and for no reason that lies in the text, the desk shall offer it again after 10 seconds, then 40, then 160, then every 300, and shall show the last reason with each walk it is about.

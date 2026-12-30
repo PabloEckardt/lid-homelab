@@ -6,8 +6,9 @@ A package for starting a homelab that agents build and you stay in charge of. Yo
 
 ## What it does
 
-- **You ask in plain words.** "Back up my photos every night." An agent asks about what is unclear and writes a plan.
-- **Nothing starts without you.** You read each plan on a web page and approve it with a password that agents never see.
+- **You ask in plain words.** "Back up my photos every night." An agent writes a plan, with questions for you where something is unclear.
+- **Nothing starts without you.** You read each plan on a web page, answer, correct it or send it back, and approve it with a password that agents never see.
+- **Care follows what is at stake.** A note gets a light review, a change to how your data is stored a thorough one. You see which is proposed and why, and choose the review and the AI models yourself.
 - **Agents build it for you.** They design, test and write each change under an account of their own, without root. Let one work alone, or guide it step by step.
 - **Risky changes come to you.** Fixed rules and an AI model look for danger, such as deleting data, opening ports or creating accounts. Harmless ones, such as a new document, can go in without another question.
 - **You sign what runs as root.** You see the exact scripts first, and agents have no other way to root.
@@ -58,13 +59,19 @@ It asks what the lab is for, what runs in it, which data must survive and what a
 cd /srv/lid-homelab/lab && sudo -u lidagent -H /usr/bin/claude   # on the lab machine
 ```
 
-This starts Claude Code as the agents' account, in your lab repo. Say what you want, and ask it to post it: "Back up my photos every night. Post it to the lab page." It asks about what is not clear, and what it posts appears on the page for you to read and approve. The interview comes first: without it there is no lab repo to work in. Never type your own password there, and leave Claude with `/exit` before you type any other command of this README.
+This starts Claude Code as the agents' account, in your lab repo. Say what you want, and ask it to post it: "Back up my photos every night. Post it to the lab page." It asks about what is not clear, and what it posts appears on the page for you to answer, correct and approve. The interview comes first: without it there is no lab repo to work in. Never type your own password there, and leave Claude with `/exit` before you type any other command of this README.
 
 ## The page
 
 `lid-homelab page`, run on the lab machine, prints an ssh command to run on the computer you sit at, and the address to open there. The page opens no port on the lab machine and answers only your own login account. The first thing it asks for is a password, which approves work and is stored nowhere.
 
-An agent posts a request as an *epic*, made of *walks* of one change each. Nothing starts until you approve it. A walk that has a question, whose work you should look at, or that failed, stands at the top of the page. `lid-homelab attach <epic> <walk>` shows its session.
+An agent posts a request as an *epic*, made of *walks* of one change each. It is a draft at first: the page draws its walks as a picture, with who should drive each, the kind of review and what it asks you. You can answer and correct it there, or send it back with what should be different, and the page then shows you what an agent has changed since. Nothing starts until you approve it.
+
+A walk that has a question, whose work you should look at, or that failed, stands at the top of the page. One that finds its plan too narrow asks you to sign a change to it. The walks of an epic can go into your repo one by one, or all at once when half of the work would leave something broken. `lid-homelab attach <epic> <walk>` shows a walk's session.
+
+## Other repos
+
+Walks can work in other git repos of yours too. Name each in `/etc/lid-homelab/config.toml`, as [config.example.toml](config.example.toml) shows, and restart the desk with `sudo systemctl restart lid-homelab-desk`. The repo has to be on this machine and belong to you, and nobody else may be able to write to it. There you can also name the paths that call for a precise or a security review.
 
 ## Risk
 

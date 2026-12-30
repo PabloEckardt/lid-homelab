@@ -3,6 +3,7 @@
 Functions of text alone. An agent wrote that text, so no pattern may take long over any of it.
 Design: docs/intent/risk/risk-design.md, "The rules"
 """
+import functools
 import posixpath
 import re
 import time
@@ -163,9 +164,15 @@ def reasons(found):
 # ---- What is judged ----
 
 # @spec RISK-010, RISK-016
+@functools.lru_cache(maxsize=20000)
+def of_path(path, own=()):
+    """[(reason, what was found)] that a scope's path gives by itself."""
+    return look("/" + path, "its scope", owned(own))
+
+
 def of_card(card, own=()):
     """Reasons that a card's scope gives."""
-    return reasons([hit for path in card["scope"] if not path.lower().endswith(DOCUMENTS) for hit in look("/" + path, "its scope", owned(own))])
+    return reasons([hit for path in card["scope"] if not path.lower().endswith(DOCUMENTS) for hit in of_path(path, tuple(own))])
 
 
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")

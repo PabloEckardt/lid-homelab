@@ -33,12 +33,16 @@ WALK = {"epic": str, "walk": str}
 # verb: (who may ask, {key: type})
 VERBS = {
     "post": ((OWNER, AGENT), {"post": str}),
+    "revise": ((OWNER, AGENT), {"post": str, "of": int}),
     "show": ((OWNER, AGENT), {"epic": (str, type(None))}),
+    "follow": ((OWNER, AGENT), {"epic": str, "after": int}),
     "next": ((AGENT,), {"sessions": list}),
+    "card": ((AGENT,), WALK),
     "take": ((AGENT,), WALK),
     "started": ((AGENT,), {**WALK, "session": str, "base": str}),
     "failed": ((AGENT,), {**WALK, "reason": str}),
     "ask": ((AGENT,), {**WALK, "question": str}),
+    "amend": ((AGENT,), {**WALK, "why": str, "changes": dict}),
     "hand-in": ((AGENT,), {**WALK, "bundle": int}),
     "wait": ((AGENT,), WALK),
     "to-read": ((READER,), {}),
@@ -49,12 +53,13 @@ VERBS = {
 
 
 class Desk:
-    def __init__(self, state, lab, owner, agent, reader=None, own=()):
-        """owner, agent and reader are the accounts' numbers; own is what else decides here (Risk)."""
-        self.state = Path(state)
-        self.record = Record(state)
+    def __init__(self, state, repos, owner, agent, reader=None, own=(), others=None, models=None):
+        """repos, models: as the config has them; owner, agent and reader are the accounts' numbers; own is what else decides here (Risk), and others who
+        must not write to a repo (Runner)."""
+        self.state, self.repos, self.own, self.models = Path(state), repos, own, models or {}
+        self.record = Record(state, repos=tuple(repos))
         self.approval = Approval(self.record)
-        self.runner = Runner(self.record, self.approval, Lab(lab), own)
+        self.runner = Runner(self.record, self.approval, {name: Lab(repo["path"], others=others) for name, repo in repos.items()}, own)
         self.applier = Applier(self.runner)
         self.who = {agent: AGENT, owner: OWNER, **({} if reader is None else {reader: READER})}  # None is every stranger
         self.changed = threading.Condition(threading.RLock())  # held for every change and every reading
@@ -106,6 +111,23 @@ class Desk:
         with self.change():
             return {"epic": self.record.post(post.encode(errors="surrogatepass"), who)}
 
+    # @spec WORK-DESK-021, WORK-DESK-022
+    def revise(self, who, post, of):
+        """By the command. Agents have it on the owner's account too, so it is an agent's word whoever runs it."""
+        return self.write_anew(AGENT, post, of)
+
+    def write_anew(self, by, post, of):
+        with self.change():
+            return {"revision": self.record.revise(post.encode(errors="surrogatepass"), by, of)}
+
+    # @spec WORK-DESK-019
+    def follow(self, who, epic, after):
+        """The epic, once the owner has done something with it since so many events of it."""
+        def look():
+            found = self.record.sound(epic)
+            return self.shown(found, {}) if any(e["by"] == OWNER for e in found.events[max(after, 0):]) else None
+        return {"epic": self.until(look, WAIT)}
+
     def show(self, who, epic):
         with self.changed:
             kept = self.runner.offers()[1]
@@ -115,17 +137,24 @@ class Desk:
     def shown(self, epic, kept):
         walks = [{"name": w.name, "state": w.state, "quiet": (epic.name, w.name) in self.runner.quiet, "kept": kept.get((epic.name, w.name))}
                  for w in epic.walks.values()]
-        return {"name": epic.name, "state": epic.state, "damaged": epic.damaged, "post": epic.post, "events": epic.events, "walks": walks}
+        return {"name": epic.name, "state": epic.state, "damaged": epic.damaged, "post": epic.post, "revision": epic.revision, "events": epic.events, "walks": walks}
 
     # @spec WORK-RUNNER-029
     def next(self, who, sessions):
-        live = {}
+        live, models = {}, {}
         for s in sessions:
-            if (not isinstance(s, dict) or set(s) != {"epic", "walk", "still"} or not is_name(s["epic"]) or not is_name(s["walk"])
-                    or type(s["still"]) not in (int, float)):
-                raise Refused("sessions: a list of objects with epic, walk and still")
+            if (not isinstance(s, dict) or set(s) - {"model"} != {"epic", "walk", "still"} or not is_name(s["epic"]) or not is_name(s["walk"])
+                    or type(s["still"]) not in (int, float) or not isinstance(s.get("model"), (str, type(None)))):
+                raise Refused("sessions: a list of objects with epic, walk, still and, where it is known, model")
             live[s["epic"], s["walk"]] = s["still"]
-        return {"jobs": self.until(lambda: self.runner.jobs(live), WAIT_NEXT) or []}
+            if "model" in s:
+                models[s["epic"], s["walk"]] = s["model"]
+        return {"jobs": self.until(lambda: self.runner.jobs(live, models), WAIT_NEXT) or []}
+
+    # @spec WORK-RUNNER-034
+    def card(self, who, epic, walk):
+        with self.changed:
+            return self.runner.told_of(epic, walk)
 
     def take(self, who, epic, walk, out):
         with self.one_take:
@@ -146,6 +175,12 @@ class Desk:
             self.runner.add(epic, walk, "asked", by=who, question=question)
         return {}
 
+    # @spec WORK-RUNNER-036
+    def amend(self, who, epic, walk, why, changes):
+        with self.change():
+            self.runner.add(epic, walk, "proposed", by=who, why=why, changes=changes)
+        return {}
+
     def hand_in(self, who, epic, walk, bundle):
         with self.one_hand_in:
             self.runner.hand_in(epic, walk, bundle, self.change)
@@ -158,7 +193,7 @@ class Desk:
         def look():
             found = self.runner.walk(epic, walk)[1]
             news = self.runner.news(found)
-            if news is None and found.state not in ("waiting", "checking"):
+            if news is None and found.state not in ("waiting", "amending", "checking"):
                 raise Refused(f"{walk} is {found.state}, and nothing is being waited for")
             return news and {"news": news, "events": len(found.events)}
         with self.changed:
@@ -205,10 +240,11 @@ class Desk:
     # ---- What the owner does on the page ----
 
     # @spec WORK-PAGE-020, WORK-PAGE-021
-    def owner(self, kind, epic, walk=None, seen=None, **more):
-        """One event by the owner. `seen` is how many events the walk had on the owner's page."""
+    def owner(self, kind, epic, walk=None, seen=None, of=None, **more):
+        """One event by the owner. On the owner's page the walk had `seen` events, and the epic was at revision `of`; None where that does not matter."""
         with self.change():
-            if walk is not None and seen != len(self.runner.walk(epic, walk)[1].events):
+            self.is_at(epic, of)
+            if walk is not None and seen is not None and seen != len(self.runner.walk(epic, walk)[1].events):
                 raise Refused("something has happened since your page showed this; look again")
             self.record.add(epic, {"kind": kind, "by": OWNER, **({} if walk is None else {"walk": walk}), **more})
 
@@ -220,10 +256,22 @@ class Desk:
         with self.change():
             self.approval.change_password(old, new)
 
-    def approve(self, epic, walks, password):
+    # @spec WORK-PAGE-074
+    def is_at(self, epic, of):
+        """Refused unless the epic is at the revision that the owner was shown, where one is named."""
+        if of is not None and of != (now := self.record.sound(epic).revision):
+            raise Refused(f"{epic} is at revision {now}, and your page showed revision {of}; look at what has changed")
+
+    def approve(self, epic, walks, of, password):
         with self.change():
+            self.is_at(epic, of)
             self.runner.risk.sweep()  # the owner may have changed their rules a moment ago
             self.approval.approve(password, epic, walks)
+
+    def sign_addendum(self, epic, walk, choice, password):
+        with self.change():
+            self.runner.risk.sweep()
+            self.approval.amend(password, epic, walk, choice)
 
     def accept(self, epic, walk, card, commit, tip, tree, password):
         with self.change():
@@ -378,10 +426,12 @@ def tell_systemd(word):
 def main(config, path=wire.SOCKET, page_path=page.SOCKET):
     """Run the desk until it is told to stop."""
     owner, agent, reader = (pwd.getpwnam(config[key]).pw_uid for key in ("owner.account", "agent.account", "reader.account"))
+    others = {account.pw_name: (account.pw_uid, set(os.getgrouplist(account.pw_name, account.pw_gid))) for account in map(pwd.getpwuid, (agent, reader))}
     if os.getuid() != owner:
         raise Refused(f"the desk runs as {config['owner.account']}")
     os.umask(0o022)  # for the lab repo, whose files services read; what is the desk's own is made private by itself
-    desk = Desk(config["paths.state"], config["paths.lab"], owner, agent, reader, [config[key] for key in ("agent.account", "reader.account", "paths.state")])
+    desk = Desk(config["paths.state"], config.repos, owner, agent, reader, [config[key] for key in ("agent.account", "reader.account", "paths.state")], others,
+                {key.removeprefix("models."): value for key, value in config.values.items() if key.startswith("models.")})
     desk.listen(path)
     desk.start = f"cd {shlex.quote(config['paths.lab'])} && sudo -u {shlex.quote(config['agent.account'])} -H /usr/bin/claude"  # @spec WORK-PAGE-049
     page.serve(desk, page_path, owner, config["page.port"], config["owner.name"])

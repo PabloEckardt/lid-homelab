@@ -16,7 +16,8 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-011**: While any part of the package has not been on the screen, the page's button to apply shall not work and shall say so.
 - [x] **APPLY-012**: When the owner applies a change with the right password, the desk shall sign a statement that names the epic, the walk and the package's SHA-256, record `applying`, and hand statement, signature and package to the helper.
 - [x] **APPLY-013**: If the package is not the one the page showed, the password is wrong, the helper cannot be reached, or a run is under way, then the desk shall sign and record nothing and say why.
-- [x] **APPLY-014**: If a walk that was merged later, by the lab repo's history or, on another branch, by the time of its merge, touches a path of the change, a path above it or one below it, and is applied, then the desk shall refuse to apply the change and name that walk.
+- [x] **APPLY-016**: The package shall name the repo that its walk is for and `main` as the machine it is for.
+- [x] **APPLY-014**: If a walk that was merged later, by the repo's history, by the order in which the work of two that landed together was gathered, or, on another branch or in another repo, by the time of its merge, touches a path of the change, a path above it or one below it, and is applied, then the desk shall refuse to apply the change and name that walk, also when the other's repo is not there or the config does not name it any more; if neither its repo nor the root helper can tell what the other touched, then the desk shall refuse as well.
 - [x] **APPLY-015**: When the owner sets a change aside, the desk shall record it, and shall let the owner apply the change later.
 
 ## The helper
@@ -24,7 +25,7 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-020**: The helper shall take requests from the owner's account and from no other.
 - [x] **APPLY-021**: If the signature does not verify against the helper's copy of the owner's key, or the statement is not an apply or undo of one walk, then the helper shall refuse and run nothing.
 - [x] **APPLY-022**: If a statement's id has been used or it was signed more than ten minutes ago, then the helper shall refuse.
-- [x] **APPLY-023**: If the package does not have the signed SHA-256, or names another epic or walk than the statement, then the helper shall refuse.
+- [x] **APPLY-023**: If the package does not have the signed SHA-256, names another epic or walk than the statement, or is for another machine than `main`, then the helper shall refuse.
 - [x] **APPLY-024**: While a run is under way, the helper shall refuse to begin another.
 - [x] **APPLY-025**: If the helper has no copy of the owner's key, or the key it is given is another one, then it shall refuse, keep its copy as it is and name `sudo lid-homelab trust`.
 - [x] **APPLY-026**: When root runs `lid-homelab trust` and gives the password that opens the owner's present key, its public key shall take the place of the helper's copy.

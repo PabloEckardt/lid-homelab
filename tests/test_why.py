@@ -8,11 +8,11 @@ import time
 import unittest
 from unittest import mock
 
-from lid_homelab import cli, why
+from lid_homelab import cli, config, why
 from lid_homelab.merge import Lab
 from lid_homelab.record import Record, Refused, card_hash
 from tests import test_apply
-from tests.test_record import card, post
+from tests.test_record import card, post, repos
 from tests.test_runner import PASSWORD
 
 
@@ -21,6 +21,7 @@ class Base(test_apply.Base):
         super().setUp()
         self.places = {}
         self.uses = {}    # port: what listens there
+        self.others = {}  # the repos that the config names beside the lab repo
         # Real terminals differ, and these tests look for whole sentences.
         self.wide = mock.patch.object(why.textwrap, "wrap", lambda line, *_, **more: [line])
         self.wide.start()
@@ -28,7 +29,7 @@ class Base(test_apply.Base):
 
     def why(self, thing, record=None):
         with contextlib.closing(record or Record(self.state, write=False)) as rec:
-            return why.Why(rec, Lab(self.repo), lambda word: self.places.get(word, []), lambda port: self.uses.get(port, [])).ask(str(thing))
+            return why.Why(rec, {"lab": Lab(self.repo), **self.others}, lambda word: self.places.get(word, []), lambda port: self.uses.get(port, [])).ask(str(thing))
 
     def again(self):
         """The next walk starts from what the branch is now."""
@@ -54,7 +55,7 @@ class Machine(Base):
         said = self.why(self.etc / "old")
         commit = self.record.epic("photos").walks["one"].last("merged")["commit"]
         self.has(said, f"Changes that touch {self.etc}/old, those that are applied first:", "photos/one\n", f"Its change touches {self.etc}/old.", ", posted by an agent:\n             │ Back up my photos every night.",
-                 "  Change     │ Add a timer.", "  Because    │ Backups are forgotten.", "By you on 20", "to run without you.", f"git -C {self.repo} show --first-parent {commit[:12]}", "The change is applied.", "Applied on 20")
+                 "  Change     │ Add a timer.", "  Because    │ Backups are forgotten.", "By you on 20", "to run without you, with a standard review.", f"git -C {self.repo} show --first-parent {commit[:12]}", "The change is applied.", "Applied on 20")
         self.assertNotIn("could not be checked", said)
         self.assertNotIn("Not searched", said)
         self.assertTrue(self.git(self.repo, "show", "--first-parent", commit[:12]))
@@ -161,7 +162,7 @@ class Machine(Base):
         def unseen(port):
             raise why.Unseen("ss is not installed")
         with contextlib.closing(Record(self.state, write=False)) as rec:
-            said = why.Why(rec, Lab(self.repo), lambda word: [], unseen).ask("22")
+            said = why.Why(rec, {"lab": Lab(self.repo), **self.others}, lambda word: [], unseen).ask("22")
         self.has(said, "not everything could be searched", "Not searched:", "what uses port 22: ss is not installed")
 
     # @spec WHY-018, WHY-019
@@ -301,7 +302,7 @@ class Repo(Base):
         path = self.repo / ".git/objects" / tip[:2] / tip[2:]
         path.rename(self.top / "away")
         said = self.why("services/a")
-        self.has(said, "Nothing was found about services/a in the lab repo, but not everything could be searched.", "Not searched:\n  the lab repo's history: git ")
+        self.has(said, "Nothing was found about services/a in the lab repo, but not everything could be searched.", "Not searched:\n  the history of the lab repo: git ")
         self.has(self.why("nothing"), "but not everything could be searched", "the lab repo's documents: git grep")
         self.assertIn("photos/one\n", self.why("services/b"))
         self.repo.rename(self.top / "old")
@@ -409,7 +410,89 @@ class Repo(Base):
         self.assertNotIn("it was there before", said)
 
 
+class Repos(Base):
+    # @spec WHY-028
+    def test_another_repo(self):
+        shop = self.top / "lab/shop"  # within the lab repo's own folder
+        self.git(self.top, "clone", "-q", "lab", shop)
+        self.commit(shop, {"services/till": "x\n"})
+        self.record.repos = ("lab", "shop")
+        self.runner.labs["shop"] = self.others["shop"] = Lab(shop)
+        self.git(self.work, "pull", "-q", shop, "main")
+        self.epic("photos", card(repo="shop", scope=["services/**", "docs/**"]))
+        self.base = self.git(self.work, "rev-parse", "HEAD")
+        self.started()
+        self.hand({"services/films": "x\n", "docs/films.md": "x\n"})
+        self.assertEqual(self.state_of(), "merged", self.last())
+        said = self.why(shop / "services/films")
+        self.has(said, "These merges changed services/films in the shop repo, the last first:", "Its merge changed services/films in the shop repo.", "into main of the shop repo. To see it:",
+                 f"git -C {shop} show --first-parent", "Documents  docs/films.md")
+        self.has(self.why(shop / "services/till"), "No walk in the record changed services/till in the shop repo.", "Changed in the shop repo outside of any walk:")
+        self.has(self.why("services/films"), "Nothing in the record is about services/films in the lab repo.")
+        self.others["shop"] = Lab(self.top / "gone")
+        self.has(self.why("photos/one"), "Not searched:", "the shop repo and all changes that came with it, since there is no repo at")
+        del self.others["shop"]
+        self.has(self.why("photos/one"), "the shop repo, which the config does not name any more", "git -C shop show")
+
+    # @spec WHY-029
+    def test_walks_that_landed_together(self):
+        self.epic("both", card("a", scope=["services/**", "docs/**"]), card("b", scope=["services/**", "docs/**"]), lands="together")
+        ref = "refs/lid-homelab/epic/both"
+
+        def hand(walk, files):
+            if self.state_of(walk, "both") == "approved":
+                with open(self.top / "out", "w+b") as f:
+                    self.runner.take("both", walk, f)
+                self.runner.started("both", walk, "s", self.base)
+            self.git(self.work, "switch", "-q", "-C", f"walk/{walk}", self.base)
+            self.git(self.work, "pull", "-q", "--no-rebase", self.repo, ref)
+            self.commit(self.work, files)
+            self.git(self.work, "bundle", "create", "-q", self.top / "in", f"walk/{walk}")
+            self.runner.hand_in("both", walk, self.top / "in")
+        self.commit(self.repo, {"mine": "x\n"})
+        hand("a", {"services/one": "a\n", "docs/a.md": "a\n"})
+        hand("b", {"services/two": "b\n", "docs/b.md": "b\n"})
+        self.has(self.why("both/a"), "The walk is gathered, and nothing of it is merged.")
+        with mock.patch.object(type(self.runner.risk), "work", lambda *a, **more: ["It opens a port."]):
+            hand("b", {"services/one": "a, mended\n"})
+        shown = self.runner.look("both", "b")
+        self.runner.accept(PASSWORD, "both", "b", self.record.epic("both").walks["b"].sha256, shown["commit"], shown["tip"], shown["tree"])
+        epic = self.record.epic("both")
+        gathered = {walk: epic.walks[walk].last("gathered")["commit"][:12] for walk in "ab"}
+        merge = epic.walks["a"].last("merged")["commit"][:12]
+        for path, walks in (("services/one", ["a", "b"]), ("services/two", ["b"]), ("docs/a.md", ["a"]), ("mine", [])):
+            with self.subTest(path):
+                said = self.why(path)
+                self.assertEqual(sorted(re.findall("^both/(.)$", said, re.M)), walks)
+                self.assertEqual("outside of any walk" in said, path == "mine")
+        a, b = self.why("both/a"), self.why("both/b")
+        self.has(a, "together with b. To see it:", f"show --first-parent {gathered['a']}", "Documents  docs/a.md", "│ It opens a port.\n             You looked at the work and accepted it.\n")
+        self.has(b, "together with a. To see it:", f"show --first-parent {gathered['b']}", f"show --first-parent {merge}", "Documents  docs/b.md", "│ It opens a port.\n             You looked at the work and accepted it.\n")
+        self.assertNotIn(merge, a)
+        self.assertNotIn("docs/a.md", b)
+
+
 class Decisions(Base):
+    # @spec WHY-030
+    def test_an_addendum(self):
+        self.epic()
+        self.started()
+        self.runner.add("photos", "one", "proposed", by="agent", why="It needs the docs.", changes={"scope": ["services/**", "docs/**"], "change": "Add a timer and say so."})
+        self.runner.approval.amend(PASSWORD, "photos", "one", self.chosen("photos", "one", **{"from": self.record.epic("photos").walks["one"].sha256}))
+        said = self.why("photos/one")
+        self.has(said, "  Change     │ Add a timer and say so.", "you signed a change to its card: the files it may change, what it changes.", "It was needed because:\n             │ It needs the docs.")
+        self.assertNotIn("could not be checked", said)
+        for kind in ("approved", "amended"):
+            path = self.state / f"record/epics/photos/approvals/{self.record.epic('photos').walks['one'].last(kind)['approval']}.sig"
+            text = path.read_bytes()
+            path.unlink()
+            self.assertEqual(self.why("photos/one").count("signature could not be checked"), 1)
+            path.write_bytes(text)
+        # Approved again, it is that approval that counts
+        self.runner.add("photos", "one", "stopped", by="owner")
+        self.approve("photos", one="auto")
+        self.assertNotIn("you signed a change", self.why("photos/one"))
+
     # @spec WHY-021
     def test_questions(self):
         self.epic()
@@ -436,9 +519,9 @@ class Decisions(Base):
         walk = self.record.epic("photos").walks["one"]
         self.record.add("photos", {"kind": "judged", "by": "desk", "walk": "one", "about": "card", "of": "0" * 64, "verdict": "manual", "reasons": ["It can delete films."], "model": None})
         self.runner.approval.verdict_on = lambda epic, walk: walk.verdict("card")
-        self.runner.approval.approve(PASSWORD, "photos", {"one": {"card": card_hash(walk.card), "mode": "auto", "verdict": "manual"}})
+        self.runner.approval.approve(PASSWORD, "photos", {"one": self.chosen("photos", "one", verdict="manual")})
         self.started()
-        self.has(self.why("photos"), "to run without you. The risk check had said manual:\n             │ It can delete films.")
+        self.has(self.why("photos"), "with a standard review. The risk check had said manual:\n             │ It can delete films.")
         with mock.patch.object(type(self.runner.risk), "work", lambda *a, **more: ["It opens a port."]):
             self.hand({"services/b": "x\n"})
         self.assertEqual(self.state_of(), "held")
@@ -484,7 +567,7 @@ class Decisions(Base):
         self.record.post(json.dumps(post("mail", walks=[card(scope=["mail/**"])])).encode(), "agent")
         self.record.add("mail", {"kind": "judged", "by": "desk", "walk": "one", "about": "card", "of": "0" * 64, "verdict": "auto", "reasons": ["Fine."], "model": "m"})
         self.runner.approval.verdict_on = lambda epic, walk: walk.verdict("card")
-        self.runner.approval.approve(PASSWORD, "mail", {"one": {"card": card_hash(self.record.epic("mail").walks["one"].card), "mode": "auto", "verdict": "auto"}})
+        self.runner.approval.approve(PASSWORD, "mail", {"one": self.chosen("mail", "one", verdict="auto")})
         self.assertNotIn("had said", self.why("mail"))
         self.assertIn("There was no verdict on its risk yet.", self.why("photos"))
         # The one that the owner had before them, and not a later one
@@ -534,7 +617,7 @@ class Decisions(Base):
 
 class Command(Base):
     def run_it(self, *args, owner=None):
-        cfg = {"owner.account": "alex", "paths.state": str(self.state), "paths.lab": str(self.repo)}
+        cfg = config.Config({"owner.account": "alex", "paths.state": str(self.state)}, set(), repos(self.repo))
         out, err = io.StringIO(), io.StringIO()
         with mock.patch("lid_homelab.config.load", return_value=cfg), mock.patch("pwd.getpwnam", return_value=mock.Mock(pw_uid=os.geteuid() if owner is None else owner)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

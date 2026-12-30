@@ -16,7 +16,8 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 async function tell(...words) {
   lab.stdin.write(JSON.stringify(words) + "\n");
-  assert.equal((await answers.next()).value, "done", words.join(" ").slice(0, 80));
+  const [, got] = (await answers.next()).value.match(/^done ?(.*)$/) || assert.fail(words.join(" ").slice(0, 80));
+  return got ? JSON.parse(got) : undefined;
 }
 function send(method, params = {}) {
   const id = ++next;
@@ -81,9 +82,14 @@ before(async () => {
 });
 after(() => { socket?.close(); chrome?.kill(); lab?.kill(); });
 
+/** The id of what is chosen for a walk: it belongs to the card, or the addendum, that is on the screen. */
+const pickId = (form, end) => run(`const e = [...document.querySelectorAll('[id]')].find(e => e.id.slice(2).startsWith(${JSON.stringify(form)} + "/") && e.id.endsWith(${JSON.stringify(end)})); return e ? e.id : null`);
+const click = async (form, end) => run(`document.getElementById(${JSON.stringify(await pickId(form, end))}).click()`);
+const readAll = async () => { for (let y = 0; y < await run("return document.documentElement.scrollHeight"); y += 300) { await run(`scrollTo(0, ${y})`); await sleep(40); } };
+
 const EVIL = "<img src=x onerror=\"window.taken=1\"><script>window.taken=1</script>";
 const card = (name, more) => ({ name, waits_on: [], change: `Run the photo backup every night at 02:00. ${EVIL}`, why: "It ran once a week, and a week of photos was lost in March.",
-  validate: "systemctl list-timers shows backup.timer for 02:00, and this morning's copy is on the second disk.", scope: ["services/**"], merge_into: "main", ...more });
+  validate: "systemctl list-timers shows backup.timer for 02:00, and this morning's copy is on the second disk.", scope: ["services/**"], merge_into: "main", repo: "lab", machine: "main", checks: [], try: null, unclear: "ask", questions: [], ...more });
 
 // @spec WORK-PAGE-034, WORK-PAGE-023
 test("the password comes first", async () => {
@@ -92,7 +98,7 @@ test("the password comes first", async () => {
   await sees("Nothing here yet");
   await sees("cd /srv/lab && sudo -u agent -H /usr/bin/claude");
   await picture("0-nothing-yet");
-  await tell("post", { name: "photo-backup", request: `Back up my photos every night. ${EVIL}`, done: "Last night's photos are on the second disk.", walks: [
+  await tell("post", { name: "photo-backup", request: `Back up my photos every night. ${EVIL}`, done: "Last night's photos are on the second disk.", lands: "each", walks: [
     card("nightly-timer"), card("mail-on-failure", { waits_on: ["nightly-timer"], change: "Send me a mail when a backup fails.\n\n" + "It says which disk and what went wrong.\n".repeat(45) })] });
   await send("Page.navigate", { url: "http://localhost:8765/" });
   await sees("First, choose an approval password");
@@ -119,7 +125,7 @@ test("the password comes first", async () => {
 test("approving takes the whole card on the screen, and the right password", async () => {
   await go("#/photo-backup");
   // @spec WORK-PAGE-040, WORK-PAGE-041
-  const chosen = () => run("return ['nightly-timer', 'mail-on-failure'].map(w => document.getElementById(`p-approve-photo-backup/${w}-auto`).checked)");
+  const chosen = () => run("return ['nightly-timer', 'mail-on-failure'].map(w => document.querySelector(`[id^='p-approve-photo-backup/${w}/'][id$='-mode-auto']`).checked)");
   await sees("Risk check: under way.");
   // @spec WORK-PAGE-044, WORK-PAGE-045
   assert.deepEqual(await run("return [document.querySelectorAll('.graph .node').length, document.querySelectorAll('.graph .arrow').length]"), [2, 1]);
@@ -128,7 +134,7 @@ test("approving takes the whole card on the screen, and the right password", asy
   await tell("unread", "Claude Code failed: Not logged in");
   await sees("Risk check: could not be done yet, so treat it as risky:");
   await sees("Not logged in");
-  await run("document.getElementById('p-approve-photo-backup/mail-on-failure-auto').click()");
+  await click("approve-photo-backup/mail-on-failure", "-mode-auto");
   await type("f-approve-photo-backup-password", "half");
   await tell("read", { "nightly-timer": "low", "mail-on-failure": "high" }, `A mail could carry a password. ${EVIL}`);
   await sees("Risk check: we suggest you guide this one:");
@@ -170,9 +176,9 @@ test("approving takes the whole card on the screen, and the right password", asy
   await run("scrollTo(0, document.documentElement.scrollHeight)");  // the End key: the middle is never on the screen
   await sleep(300);
   assert.ok(await run("return document.getElementById('b-approve-photo-backup').disabled"), "a card counts as read of which only the ends were seen");
-  for (let y = 0; y < 4000; y += 300) { await run(`scrollTo(0, ${y})`); await sleep(40); }
+  await readAll();
   await until("!document.getElementById('b-approve-photo-backup').disabled", "the button stays off after the cards were read");
-  await run("document.getElementById('p-approve-photo-backup/mail-on-failure-manual').click()");
+  await click("approve-photo-backup/mail-on-failure", "-mode-manual");
   await type("f-approve-photo-backup-password", "wrong password");
   await press("b-approve-photo-backup");
   await sees("Wrong approval password");
@@ -181,8 +187,8 @@ test("approving takes the whole card on the screen, and the right password", asy
   await press("b-approve-photo-backup");
   await until("!document.getElementById('b-approve-photo-backup')", "it was not approved");
   await run("document.getElementById('s-events-photo-backup').click()");
-  await sees("Alex approved: you guide it");
-  await sees("Alex approved: agent works alone");
+  await sees("Alex approved: you guide it, standard review");
+  await sees("Alex approved: agent works alone, standard review");
 });
 
 // @spec WORK-PAGE-030, WORK-PAGE-032, WORK-PAGE-035
@@ -254,9 +260,9 @@ test("held work is looked at and merged", async () => {
   await tell("move", "photo-backup", "nightly-timer", null);
   await sees("Nothing to do with it.");
   await sleep(1500);
-  assert.ok(!(await shown()).includes("your lab repo has changed"));
+  assert.ok(!(await shown()).includes("the repo has changed"));
   await tell("move", "photo-backup", "nightly-timer", "services/start.timer");
-  await sees("Your lab repo has changed since you opened this");
+  await sees("The repo has changed since you opened this");
   await sees("services/start.timer");
   assert.ok(await run("return document.getElementById('b-accept-photo-backup/nightly-timer').disabled"));
   await picture("6-moved");
@@ -265,7 +271,7 @@ test("held work is looked at and merged", async () => {
   assert.ok(!(await run("return document.getElementById('b-accept-photo-backup/nightly-timer').disabled")));
   await type("f-accept-photo-backup/nightly-timer-password", PASSWORD);
   await press("b-accept-photo-backup/nightly-timer");
-  await sees("lid-homelab added the work to your lab repo");
+  await sees("lid-homelab added the work to its repo");
   await sees("What it changed in the repo");
 });
 
@@ -308,6 +314,151 @@ test("a change is read, applied to the machine and undone", async () => {
   await press("b-undo-photo-backup/nightly-timer");
   await until(`${says("lid-homelab undid the change")} || ${says("needs repair by hand")}`, "it is not undone");
   assert.ok(!(await shown()).includes("needs repair by hand"));
+});
+
+// @spec WORK-PAGE-060, WORK-PAGE-061, WORK-PAGE-062, WORK-PAGE-065, WORK-PAGE-066, WORK-PAGE-067, WORK-PAGE-070, WORK-PAGE-072
+test("a draft is answered, corrected, sent back and seen again", async () => {
+  const music = (more, second = {}) => ({ name: "music", request: "Play my music in every room.", done: "Two rooms play the same song.", lands: "together", walks: [
+    card("player", { change: "Install the player.", scope: ["services/player/**"], checks: [{ run: "test -e services/player/unit", now: "fails" }], questions: [{ ask: `Which room first? ${EVIL}`, choices: ["Kitchen", "Study"], answer: null }], ...more }),
+    card("speakers", { waits_on: ["player"], change: "Add the speakers.", scope: ["services/speakers/**"], ...second })] });
+  await tell("post", music());
+  await go("#/music");
+  await sees("Which room first?");
+  await sees("Added to main all at once");
+  await sees("standard review \u00b7 1 open question");
+  await sees("The walk done last puts it together");
+  await until("/Answer the open questions first: player/.test(document.getElementById('b-approve-music').parentElement.innerText)", "it does not say what is open");
+  await picture("10-draft");
+  await press("b-ask-music/player");
+  await sees("Choose or write an answer first.");
+  await run("[...document.querySelectorAll('input[type=radio]')].find(e => e.id.endsWith('-pick-Kitchen')).click()");
+  await press("b-ask-music/player");
+  await until("!document.getElementById('b-ask-music/player')", "it was not answered");
+  await sees("Your answer: Kitchen");
+  assert.ok(!(await shown()).includes("changed since you last looked"), "the owner's own answer is shown to them as news");
+  // An agent changes the draft while the owner corrects a part of it
+  await press("s-correct-music/player");
+  await type("f-correct-music/player/change", " Quietly.");
+  const answered = { questions: [{ ask: `Which room first? ${EVIL}`, choices: ["Kitchen", "Study"], answer: "Kitchen" }] };
+  await tell("revise", music({ ...answered, scope: ["services/player/**", "docs/music.md"] }, { change: `Add the speakers, and a switch. ${EVIL}` }), 2);
+  await sees("Changed since you last looked");
+  assert.deepEqual(await run("return [...document.querySelectorAll('#w-player .differs .add')].map(e => e.innerText.replace(/\\s+/g, ' ').toLowerCase())"), ["new docs/music.md"]);
+  await picture("11-changed");
+  await press("b-correct-music/player");
+  await sees("music is at revision 3, and this was made from revision 2");
+  assert.equal(await run("return document.getElementById('f-correct-music/player/change').value"), "Install the player. Quietly.");
+  await press("b-correct-music/player");
+  await until("[...document.querySelectorAll('#w-player dd')][0].innerText === 'Install the player. Quietly.'", "it was not corrected");
+  assert.ok(await run("return document.querySelector('#w-player .differs') !== null"), "what the agent changed was not seen, and is not shown any more");
+  await type("f-back-music", "Leave out the switch.");
+  await press("b-back-music");
+  await sees("You sent this back");
+  await sees("lid-homelab draft music");
+  assert.ok(await run("return document.querySelector('.differs') === null"));
+  await picture("12-sent-back");
+  await go("#");
+  assert.ok(!(await run("return document.getElementById('main').innerText.split(/under way/i)[0].includes('music')")), "a draft that was sent back still waits for the owner");
+  await go("#/music");
+  await run("document.getElementById('p-lands-music-each').click()");
+  await press("b-lands-music");
+  await until("!document.querySelector('.graph .frame')", "it still lands together");
+  await tell("revise", { ...music({ ...answered, change: "Install the player. Quietly." }), lands: "each", walks: [music({ ...answered, change: "Install the player. Quietly." }).walks[0]] }, 5);
+  await sees("Taken out: speakers");
+});
+
+// @spec WORK-PAGE-024, WORK-PAGE-067, WORK-PAGE-074, WORK-PAGE-077
+test("a plan that changes while the password is typed", async () => {
+  const films = (validate, request, ...more) => ({ name: "films", request, done: "They are there.", lands: "each", walks: [card("copy", { validate, scope: ["films/**"] }), ...more] });
+  await tell("post", films("Each film plays.\nNothing in /srv/films is deleted by it.", "Copy my films. Never delete one."));
+  await go("#/films");
+  await sees("Copy my films. Never delete one.");
+  await readAll();
+  await until("!document.getElementById('b-approve-films').disabled", "it cannot be approved though all of it was read");
+  await click("approve-films/copy", "-mode-auto");
+  assert.match(await pickId("approve-films/copy", "-mode-auto"), /[0-9a-f]{64}/, "a choice belongs to a part of the card's hash, which another card can share");
+  await type("f-approve-films-password", PASSWORD);
+  await tell("revise", films("Each film plays.", "Copy my films. Delete them after that.", card("sort", { scope: ["sort/**"] })), 1);
+  await sees("This has changed while you typed your password. Look at what is new, and type it again.");
+  assert.deepEqual(await run("return [document.getElementById('f-approve-films-password').value, document.getElementById('b-approve-films').disabled]"), ["", true]);
+  assert.ok(!(await run(`return document.getElementById(${JSON.stringify(await pickId("approve-films/copy", "-mode-auto"))}).checked`)), "what was chosen for the card of before counts for the new one");
+  assert.deepEqual(await run("return [...document.querySelectorAll('.differs .del, .differs .add')].map(e => e.innerText.replace(/\\s+/g, ' '))"),
+    ["Before Copy my films. Never delete one.", "Now Copy my films. Delete them after that.", "Before Each film plays. Nothing in /srv/films is deleted by it.", "Now Each film plays."].map(words => words.replace(/^(\w+)/, w => w.toUpperCase())));
+  await sees("New since you last looked");
+  await picture("12b-changed-while-typing");
+  await readAll();
+  await until("!document.getElementById('b-approve-films').disabled", "it cannot be approved though what is new was read");
+  await tell("trash", "films");
+});
+
+// @spec WORK-PAGE-063, WORK-PAGE-064, WORK-PAGE-068, WORK-PAGE-071
+test("a review and models are chosen, and an addendum is read and signed", async () => {
+  await go("#/music");
+  await sees("Proposed: standard");
+  await readAll();
+  const pick = (id, value) => run(`const e = document.getElementById(${JSON.stringify(id)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('change'))`);
+  await pick(await pickId("approve-music/player", "-review"), "precise");
+  await sees("Other agents look at every step.");
+  await run("document.querySelector('[id^=\"s-models-approve-music/player/\"]').click()");
+  await sees("lid-homelab starts the agent with the first of these. The others, and the kind of review, are what the agent is told to do.");
+  await pick(await pickId("approve-music/player", "-model-worker"), "haiku");
+  await click("approve-music/player", "-mode-auto");
+  await type("f-approve-music-password", PASSWORD);
+  await picture("13-choices");
+  await press("b-approve-music");
+  await until("!document.getElementById('b-approve-music')", "it was not approved");
+  assert.deepEqual(await tell("approved", "music", "player"), { mode: "auto", review: "precise", worker: "haiku" });
+  await tell("start", "music", "player");
+  await tell("event", "music", "player", "proposed", { why: `It has to open a port. ${EVIL}`, changes: { scope: ["services/player/**", "etc/ssh/**"], change: "Install the player and open its port.\n" + "A line to scroll past.\n".repeat(60) } });
+  await go("#");
+  await sees("asks to change its plan");
+  await go("#/music/player");
+  await sees("Any agent in your lab can have asked for this.");
+  await sees("Proposed: security, because of etc/ssh/**");
+  const beforehand = async () => run(`return [document.getElementById(${JSON.stringify(await pickId("sign-music/player", "-review"))}).value, document.getElementById(${JSON.stringify(await pickId("sign-music/player", "-mode-manual"))}).checked]`);
+  assert.deepEqual(await beforehand(), ["security", true]);
+  await run("scrollTo(0, 0)");
+  assert.ok(await run("return document.getElementById('b-sign-music/player').disabled"));
+  await sees("Read all that changes first.");
+  await picture("14-addendum");
+  await run("for (const e of document.querySelectorAll('.differs .part > div')) e.scrollTop = 0");
+  for (let i = 0; i < 40; i++) {
+    await run(`const e = [...document.querySelectorAll('.differs .part > div')].find(e => e.scrollHeight > e.clientHeight && e.scrollTop + e.clientHeight < e.scrollHeight - 2); if (e) { e.scrollIntoView({ block: 'center' }); e.scrollTop += 200; } else scrollBy(0, 300)`);
+    await sleep(40);
+  }
+  await until("!document.getElementById('b-sign-music/player').disabled", "it cannot be signed though all that differs was on the screen");
+  // @spec WORK-PAGE-074, WORK-PAGE-077
+  // Another addendum takes its place while the password is typed: neither that nor what was chosen counts for it
+  await click("sign-music/player", "-mode-auto");
+  await pick(await pickId("sign-music/player", "-review"), "light");
+  await type("f-sign-music/player-password", PASSWORD);
+  await tell("event", "music", "player", "failed", { reason: "It gave up." });
+  await tell("event", "music", "player", "proposed", { why: "It has to open a port.", changes: { scope: ["services/player/**", "etc/ssh/**", "etc/sudoers"] } });
+  await sees("This has changed while you typed your password.");
+  assert.equal(await run("return document.getElementById('f-sign-music/player-password').value"), "");
+  assert.deepEqual(await beforehand(), ["security", true]);
+  await readAll();
+  await until("!document.getElementById('b-sign-music/player').disabled", "the second cannot be signed though it was read");
+  await type("f-sign-music/player-password", PASSWORD);
+  await press("b-sign-music/player");
+  await until("!document.getElementById('b-sign-music/player')", "it was not signed");
+  await sees("etc/sudoers");
+  // One that failed, whose plan the owner changes
+  await tell("post", { name: "lights", request: "Lights at night.", done: "They go on.", lands: "each", walks: [card("lamp", { scope: ["lamps/**"] })] });
+  await tell("approve", "lights", "lamp", PASSWORD);
+  await tell("start", "lights", "lamp");
+  await tell("event", "lights", "lamp", "failed", { reason: "It has to change docs/lamp.md too." });
+  await go("#/lights/lamp");
+  await press("s-amend-lights/lamp");
+  await type("f-amend-lights/lamp-why", "It may.");
+  await type("f-amend-lights/lamp/scope", "\ndocs/lamp.md");
+  await picture("15-amend");
+  await press("b-amend-lights/lamp");
+  await sees("You want to change its plan");
+  await type("f-decline-sign-lights/lamp", "Not now.");
+  await press("b-decline-sign-lights/lamp");
+  await until("!document.getElementById('b-decline-sign-lights/lamp')", "it was not declined");
+  await press("s-events-lights/lamp");
+  await sees("Alex declined the change to its plan");
 });
 
 // @spec WORK-PAGE-033

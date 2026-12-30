@@ -19,6 +19,12 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/cli.py`,
 
 - [x] **CONFIG-013**: If `reader.model` is not a string of 1 to 100 letters, digits, dots, hyphens, underscores, colons, slashes, `@` or square brackets that starts with a letter or digit, then the config loader shall refuse the file and name the key.
 
+- [x] **CONFIG-040**: When a config file names repos, the config loader shall give for each its path and its lists of paths, and for `lab` the path of `paths.lab`; a list that is not given shall be empty.
+- [x] **CONFIG-041**: If a repo's name is not 1 to 50 lower-case letters, digits and hyphens starting with a letter or digit, one other than `lab` has no path, `lab` has one, or a repo has a key that the design's table does not know, then the config loader shall refuse the file and name the repo.
+- [x] **CONFIG-042**: If a repo's path breaks the rules for paths, or is the same as, lies in or holds the path of another repo, the lab, the work or the state path or `/etc/lid-homelab`, then the config loader shall refuse the file and name both.
+- [x] **CONFIG-043**: If a list of paths of a repo holds something else than a path as a card's scope takes it, then the config loader shall refuse the file and name the list.
+- [x] **CONFIG-044**: If a model under `models`, `offered` included, is not a name as CONFIG-013 takes it for the reader, then the config loader shall refuse the file and name the key.
+
 ## Loading the system file
 
 - [x] **CONFIG-020**: When a program of the package loads its config, the config loader shall read `/etc/lid-homelab/config.toml` and consult no environment variable.
@@ -36,4 +42,4 @@ Design: `config-design.md`. Code: `lid_homelab/config.py`, `lid_homelab/cli.py`,
 - [x] **CONFIG-035**: When `bin/lid-homelab` is run directly, it shall load no Python file from the current folder and none that an environment variable points to.
 - [x] **CONFIG-036**: If a module of `lid_homelab` is run with `python3 -m`, then it shall run no command.
 - [x] **CONFIG-037**: If `bin/lid-homelab` is started by a Python that is not in isolated mode or is older than 3.11, then it shall load nothing of the package, say what is wrong and exit with status 1.
-- [x] **CONFIG-034**: The example file `config.example.toml` shall be valid and shall hold every key in the design's key table.
+- [x] **CONFIG-034**: The example file `config.example.toml` shall be valid and shall hold every key in the design's key table, those of an example repo included.

@@ -42,23 +42,28 @@ What waits for the owner is one of these, for a walk:
 
 | Label | When |
 |---|---|
-| *approve* | It is `posted` |
+| *approve* | It is `posted`, and the owner has not sent the epic back since an agent last revised it |
 | *question* | It is `waiting`; the question is shown |
+| *addendum* | It is `amending`; why is shown |
 | *look* | Its work is `held`; the reasons are shown |
 | *failed*, *stopped* | It ended so; the reason is shown |
 | *guided* | It is `running` and the owner guides it: its agent works with them, and cannot finish without them |
 | *quiet* | Its session stands still (Runner) |
 | *cannot start* | It is approved and something keeps it from starting that the owner has to put right: the lab repo or its branch is not there |
 
-A merged walk whose change is *ready to apply*, *was taken back* or *needs your hands* waits too (Apply). An epic whose walks are all merged, with no such change, waits to be *closed*. A damaged epic is listed with the reason.
+A merged walk whose change is *ready to apply*, *was taken back* or *needs your hands* waits too (Apply). An epic whose walks are all merged, with no such change, waits to be *closed*. One that lands together is *not landed* when two days have passed since the first work of it was gathered and it still is not on its branch. A damaged epic is listed with the reason.
 
 **An epic's card** on the first screen has the reasons it waits for the owner, and a *timeline*: one stage for each step in which its walks can run, with walks of the same step stacked, each in the colour of its state. A walk that the owner drives has a dashed edge and a figure.
 
-**An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do. Where it has more than one walk, a graph shows what each waits on.
+**An epic** shows the request, the done condition, each walk with its state in the order they run, and what the owner can do. A graph shows its walks and what each waits on.
+
+**A draft is a picture.** As long as a walk can be approved, its box in the graph also says what the owner is about to decide on: who the risk check proposes should drive and the first reason, the kind of review, how many questions are open, and its repo and machine where these are not the lab's own. A frame stands around walks that land together, with the branch they land on. A box leads to the walk's card further down on the same screen, where the owner answers, corrects and chooses.
+
+**What the owner has not seen** is shown on each card that revisions have changed, as the old and the new text of each part that differs from what they last left there (Record), until they approve the walk or send the epic back. The request, the done line and how the epic lands are shown in the same way. A card that is new says so, and a walk that was taken out is named.
 
 **What comes next** stands with every walk in one sentence: what the owner has to do, on a blue ground, or that there is nothing to do and why, on a plain one. It is worked out from the record alone, so nothing an agent wrote is in it but names.
 
-**A walk** shows its card, every event with its time and who caused it, and what the owner can do. For work that has been handed in it shows what the merge would change on the branch as it is now, or did change, as `git diff` gives it, with none of the repo's or the owner's own diff programs run. That is not always what the agent's own commits changed: a merge can also take something out, or follow a file the owner has renamed. The buttons to accept and to return come below the changes, so that the way to them leads past what they are about. When the branch moves while the owner reads, and the same work would then do something else, the page says so and takes no acceptance until the owner has said that they looked again. All files are named first. Changes over 1 MiB are cut off there. The page then says so, gives the command that shows them all, and takes no acceptance until the owner has said that they looked.
+**A walk** shows its card, every event with its time and who caused it, and what the owner can do. For a walk that lands its epic, this is what the walk itself brought until it has handed in the whole. For work that has been handed in it shows what the merge would change on the branch as it is now, or did change, as `git diff` gives it, with none of the repo's or the owner's own diff programs run. That is not always what the agent's own commits changed: a merge can also take something out, or follow a file the owner has renamed. The buttons to accept and to return come below the changes, so that the way to them leads past what they are about. When the branch moves while the owner reads, and the same work would then do something else, the page says so and takes no acceptance until the owner has said that they looked again. All files are named first. Changes over 1 MiB are cut off there. The page then says so, gives the command that shows them all, and takes no acceptance until the owner has said that they looked.
 
 **What cannot be seen is made visible.** The record refuses hidden characters in text, but a file may hold them. In changes, each is shown as its number, such as `⟨U+202E⟩`, and so are a carriage return that is not at a line's end and a space that is not the plain one. More than 40 blanks in a row are shown as their number, and marks piled on one letter are cut after the fourth. Lines wrap, so that nothing stands beyond the edge of the screen.
 
@@ -70,7 +75,11 @@ Times are shown in the time zone of the owner's browser.
 
 | Action | Where | Password |
 |---|---|---|
-| Approve walks, each as `auto` or `manual` | An epic | yes |
+| Answer an open question, correct a card, take a walk out, choose how the epic lands: each a revision | A draft | no |
+| Send the draft back, with what should be different | A draft | no |
+| Approve walks, each with its mode, review and models | An epic | yes |
+| Sign an addendum | A walk | yes |
+| Decline an addendum with a reason; write one for a walk that has failed | A walk | no |
 | Accept held work | A walk | yes |
 | Answer a question; return held work with a reason | A walk | no |
 | Stop a walk | A walk | no |
@@ -81,9 +90,21 @@ Times are shown in the time zone of the owner's browser.
 
 **On the machine.** Where a merged walk ships a change, its screen shows that change, what became of it and what can be done about it, above all else, with what was merged folded away: `docs/intent/apply/apply-design.md` § On the page.
 
-**Approving.** Every walk that can be approved is listed with the verdict on its card and the reasons, and with its mode, and can be left out. The verdict's mode is chosen beforehand, and `manual` while there is no verdict. The owner may choose the other one, and what they sign names the verdict they were shown (Risk). The button names how many walks it approves. While any part of a card has not been on the screen, the button says to read it first. Going to the end of a long card is not enough: an approval of what was never opened is no approval.
+**Revising.** The owner corrects a card in a form that holds its parts as they are. What they send is a whole new post, made from the one their page shows, so a revision by an agent in between is not lost: the desk then refuses, the page shows the new one, and what the owner typed is still there.
 
-**An action is about what was shown.** Each sends what the owner had in front of them: the card's SHA-256, the held commit with the merge that was shown, or how many events the walk had. When that has changed, the desk refuses, and the page shows the new state.
+**Sending back** leaves the draft as it is and says what should be different. The page then gives the command that starts an agent, for when the one that posted the draft is gone. The epic does not wait for the owner until an agent has revised it. They can approve it all the same.
+
+**Approving.** Every walk that can be approved is listed with the verdict on its card and the reasons, and with its mode, and can be left out, but for the walks of an epic that lands together, which are approved together. For these the page says that whichever walk is done last may change the files of all of them, so that its agent's model is the one that counts, and that the whole gets the strictest review among them. A walk with an open question cannot be approved, and the page says which question. A question stands with each of its choices on a line of its own, and with its answer below them. The verdict's mode is chosen beforehand, and `manual` while there is no verdict. The owner may choose the other one, and what they sign names the verdict they were shown (Risk). With each walk stands the kind of review that is proposed and the path that decided it (Review), and, folded, the model for each role; the owner may change both. The page says that the driver's model is seen to, and that the kind of review and the other models are what the agent is told. The button names how many walks it approves. While any part of a card, of what was asked for, or of what has changed in either has not been on the screen, the button says to read it first. Going to the end of a long card is not enough: an approval of what was never opened is no approval.
+
+**An addendum** is shown as what differs: each part of the card with its old and its new text, and for a scope the paths that come and go. Above it stands why it is needed, that any session of the lab may have proposed it, and the verdict on the card that would result. Signing works once all of what differs has been on the screen. The mode and the review that are chosen beforehand are the stricter of what was approved and what the new card would be proposed, and the models stay as they were.
+
+**A choice is made for one card.** The mode, the review and the models that the owner picks belong to the card, or to the addendum, that they were picked for. When an agent puts another in its place, the page proposes anew.
+
+**A password is typed for what is on the screen.** When an agent revises the epic, or proposes another addendum, while the owner types their password, the page empties the field and says that something has changed. An Enter that is already on its way then signs nothing.
+
+**An action is about what was shown.** Each sends what the owner had in front of them: the SHA-256 of the card and of what was asked, how the epic lands, the held commit with the merge that was shown, the revision, or how many events the walk had. When that has changed, the desk refuses, and the page shows the new state. Stopping a walk is about nothing that was shown, and is never refused for that: an agent that makes events without end could otherwise not be stopped.
+
+**Closing or trashing an epic with gathered work** leaves that work out of the branch. The page says so beside the button. It stays in the repo under the epic's gathering ref.
 
 **The password** is sent with the one request that needs it. The page empties the field after every try, and stores it nowhere.
 
@@ -111,6 +132,8 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 | Remembering the password | No | For some minutes, in the page | A forgotten open tab could then approve. |
 | *Epic* and *walk* on the page | Kept, and explained | Plainer words on the page alone | The owner would have to translate between the page, the command line and what agents say. |
 | Explaining a term | A button that opens a short text | The browser's own `title`; a help page | A `title` cannot be reached by touch or keyboard. A help page is not where the question comes up. |
+| Correcting a draft | On the page, by the owner, as a new revision | Only through an agent; an editor for the JSON | A wrong word should not cost a session, and an owner should not have to learn a format. |
+| What a revision is compared with | What the owner last left there | The one before it; the one the owner last read | A change could be hidden behind a second, smaller one. The desk does not know what was read, but it knows what the owner last acted on. |
 | Dark scheme | None | One that follows the browser | Every state's colour would be needed twice, and checked twice for contrast. |
 | Made with | One HTML file, two scripts, one style sheet and three typefaces, by hand | A framework and a build step | An owner can read what asks for their password. |
 | Live updates | A request that waits for a change | WebSocket; asking every few seconds | The desk already has waiting requests. |
@@ -124,6 +147,8 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 
 - Who asks, waiting, and one change at a time (`desk` § Who may ask for what, § Waiting).
 - What is signed and what an owner has to have seen (`approval` § What needs the password, § The statement; WORK-APPROVAL-022, WORK-APPROVAL-023).
+- Revisions and addenda (`record` § Revisions, § An addendum; WORK-RECORD-050, WORK-RECORD-060). Pinned by `tests/test_page.py`.
+- The kind of review that is proposed (`review` § Which one a walk gets; WORK-REVIEW-001). Pinned by `tests/test_page.py`.
 - States and events (`record` § Events, § States).
 - ssh forwards a local port to a socket (`ssh -L port:remote_socket`, OpenSSH 6.7 and later: https://man.openbsd.org/ssh), and connects to it as the account that logged in.
 

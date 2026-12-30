@@ -22,6 +22,7 @@ AGAIN = 2          # seconds before the desk is tried again
 SCREEN = 1500
 START = ("Use the lid-homelab:walk skill. You are walk {walk} of epic {epic}, in {mode} mode, and this folder is yours alone. "
          "Run `lid-homelab walk card` to see what the walk is to do.")
+LANDS = " The work of the epic's other walks is gathered, and it falls to this one to land it: run `lid-homelab walk refresh`, merge what it brings, and review and try the whole."
 MANUAL = " The owner drives this walk: read the card, say in a few lines how you would go about it, and wait for the owner to answer here."
 GO_ON = "Your session was cut off and has been brought back. Look at what is committed and what is not, and go on with the walk."
 NEWS = "Something has come for you from the owner's side. Run `lid-homelab walk wait` to read it, and go on from there."
@@ -80,6 +81,14 @@ class Hands:
                 found[epic, walk] = max(0, int(time.time()) - int(at))
         return found
 
+    # @spec WORK-RUNNER-080
+    def opened_with(self, epic, walk):
+        """{"model": the one that its session was opened with}, or {} where that is not known."""
+        try:
+            return {"model": json.loads((self.work / epic / f"{walk}.model").read_text())}
+        except (OSError, ValueError):
+            return {}
+
     def end(self, epic, walk):
         self.begins.pop((epic, walk), None)
         try:
@@ -103,33 +112,36 @@ class Hands:
         try:
             with open(bundle, "w+b") as f:
                 got = self.ask("take", epic=epic, walk=walk, into=f)
-            into = got["card"]["merge_into"]
-            run("git", "clone", "-q", "-b", into, bundle, folder)
+            run("git", "init", "-q", folder)
+            fetch(bundle, got["refs"], folder)
         finally:
             bundle.unlink(missing_ok=True)
-        for args in (("remote", "remove", "origin"), ("update-ref", f"refs/remotes/desk/{into}", got["base"]), ("switch", "-q", "-c", f"walk/{walk}"),
+        for args in (("switch", "-q", "--no-track", "-c", f"walk/{walk}", f"refs/remotes/{got['refs'][0]['as']}"),
                      ("config", "user.name", "lid-homelab agent"), ("config", "user.email", "agent@localhost")):
             run("git", *args, cwd=folder)
         session = str(uuid.uuid4())
         beside.write_text(json.dumps({**got, "epic": epic, "walk": walk, "session": session}, ensure_ascii=False))
         self.ask("started", epic=epic, walk=walk, session=session, base=got["base"])
-        self.open(epic, walk, session)
+        self.open(epic, walk, session, (got["models"] or {}).get("driver"), got["mode"])
 
-    def open(self, epic, walk, session, prompt=None):
-        """A tmux session that runs Claude Code: a new session, or, with a prompt, the one there is a transcript of."""
+    # @spec WORK-RUNNER-011
+    def open(self, epic, walk, session, model, mode, prompt=None):
+        """A tmux session that runs Claude Code: a new session, or, with a prompt, the one there is a transcript of. model: None for its own default."""
         folder = self.work / epic / walk
         if not folder.is_dir():
             raise Trouble(f"its folder {folder} is gone")
         if prompt and transcript(session):
             args = ["--resume", session, prompt]
         else:
-            mode = json.loads(folder.with_name(f"{walk}.json").read_text())["mode"]
-            args = ["--session-id", session, START.format(epic=epic, walk=walk, mode=mode) + (MANUAL if mode == "manual" else "")]
+            lands = json.loads(folder.with_name(f"{walk}.json").read_text()).get("landing")
+            args = ["--session-id", session, START.format(epic=epic, walk=walk, mode=mode) + (LANDS if lands else "") + (MANUAL if mode == "manual" else "")]
         trust(folder)
+        folder.with_name(f"{walk}.model").write_text(json.dumps(model))
         if not transcript(session):
             self.begins[epic, walk] = (session, time.monotonic() + BEGIN)
         # tmux ends a command at an argument that ends in ";", and none of these does.
-        self.tmux("new-session", "-d", "-s", f"{epic}_{walk}", "-x", "200", "-y", "50", "-c", folder, self.claude, "--permission-mode", "auto", *args)
+        self.tmux("new-session", "-d", "-s", f"{epic}_{walk}", "-x", "200", "-y", "50", "-c", folder, self.claude, "--permission-mode", "auto",
+                  *(("--model", model) if model else ()), *args)
 
     def watch_begins(self, live):
         """After a restart of the hands: take up the wait for a session to begin."""
@@ -157,7 +169,7 @@ class Hands:
                 self.give_up(epic, walk, f"its session did not begin within {BEGIN} seconds. Its screen showed:\n{screen}")
 
     # @spec WORK-RUNNER-022, WORK-RUNNER-023, WORK-RUNNER-028
-    def resume(self, epic, walk, session, news, live):
+    def resume(self, epic, walk, session, news, model, mode, live):
         if (epic, walk) in live:
             self.end(epic, walk)
         else:
@@ -165,7 +177,7 @@ class Hands:
             ends = self.ends[epic, walk] = [t for t in self.ends.get((epic, walk), []) if now - t < HOUR] + [now]
             if len(ends) >= ENDS:
                 raise Trouble(f"its session ended {ENDS} times within an hour")
-        self.open(epic, walk, session, NEWS if news else GO_ON)
+        self.open(epic, walk, session, model, mode, NEWS if news else GO_ON)
 
     def give_up(self, epic, walk, why):
         self.end(epic, walk)
@@ -184,13 +196,13 @@ class Hands:
         self.watch_begins(live)
         self.check_begins(live)
         live = self.live()
-        for job in self.ask("next", sessions=[{"epic": e, "walk": w, "still": s} for (e, w), s in live.items()])["jobs"]:
+        for job in self.ask("next", sessions=[{"epic": e, "walk": w, "still": s, **self.opened_with(e, w)} for (e, w), s in live.items()])["jobs"]:
             do, epic, walk = job["do"], job["epic"], job["walk"]
             try:
                 if do == "start":
                     self.start(epic, walk)
                 elif do == "resume":
-                    self.resume(epic, walk, job["session"], job["news"], live)
+                    self.resume(epic, walk, job["session"], job["news"], job["model"], job["mode"], live)
                 elif do == "end":
                     self.end(epic, walk)
             except (Trouble, OSError, ValueError, KeyError) as e:
@@ -211,6 +223,11 @@ class Hands:
 
 def log(text):
     print(text, file=sys.stderr, flush=True)
+
+
+def fetch(bundle, refs, folder):
+    """Bring what the desk gave into a walk's folder, each under the name the desk has for it there."""
+    run("git", "fetch", "-q", "--no-tags", bundle, *(f"+{r['ref']}:refs/remotes/{r['as']}" for r in refs), cwd=folder)
 
 
 def claude_home():
@@ -254,6 +271,12 @@ def main(config):
 TOLD = {
     "answered": "The owner answers:\n{said}",
     "returned": "The work was returned. Put this right, commit, and hand it in again:\n{said}",
+    "amended": "The owner has signed the addendum. `lid-homelab walk card` prints the card as it is now. The walk is in {said} mode from here on.{more}",
+    "declined": "The owner declines the addendum, and the card stays as it was:\n{said}",
+    "gathered": "The work is gathered with that of the epic's other walks, and this walk has nothing more to do for now. End here.",
+    "landing": "The work of all of the epic's walks is gathered, and it falls to you to land it. Run `lid-homelab walk refresh` and merge what it brings. "
+               "`lid-homelab walk card` prints the cards of all of these walks. Review and try the joined result as a whole, mend what is wrong, and hand it in; "
+               "where nothing is, hand it in as it is.",
     "held": "The work is held for the owner to look at, and there is nothing for you to do. End here.\n{said}",
     "merged": "The work is merged as {said}. The walk is done. End here.",
     "failed": "The walk has failed. End here.\n{said}",
@@ -276,8 +299,11 @@ class Session:
     def ask(self, verb, **more):
         return wire.ask(verb, path=self.path, epic=self.epic, walk=self.walk, **more)
 
+    # @spec WORK-RUNNER-034
     def card(self):
-        return json.dumps({k: self.told.get(k) for k in ("epic", "mode", "risk", "request", "done", "card")}, indent=1, ensure_ascii=False)
+        told = {"epic": self.epic, **self.ask("card")}
+        return json.dumps({k: told[k] for k in ("epic", "mode", "risk", "review", "models", "lands", "landing", "request", "done", "card", *(("with",) if told["with"] else ()))},
+                          indent=1, ensure_ascii=False)
 
     # @spec WORK-RUNNER-020, WORK-RUNNER-021, WORK-RUNNER-032
     def wait(self):
@@ -288,10 +314,17 @@ class Session:
                 time.sleep(AGAIN)
                 continue
             if news:
-                return TOLD[news["what"]].format(said=news["said"])
+                more = news["what"] == "amended" and (MANUAL if news["said"] == "manual" else " Go on with it by the card.")
+                return TOLD[news["what"]].format(said=news["said"], more=more)
 
     def question(self, text):
         self.ask("ask", question=text)
+        return self.wait()
+
+    # @spec WORK-RUNNER-033
+    def amend(self, file):
+        """Propose the addendum in a file, and wait for the owner."""
+        self.ask("amend", **addendum_in(file))
         return self.wait()
 
     # @spec WORK-RUNNER-030
@@ -299,11 +332,14 @@ class Session:
         if run("git", "status", "--porcelain", cwd=self.folder):
             raise Trouble("there are changes that are not committed; commit them, or take them out, first")
         branch, base = f"walk/{self.walk}", self.told["base"]
-        if not run("git", "rev-list", "-n1", f"refs/heads/{branch}", f"^{base}", cwd=self.folder):
+        there = [f"^{base}"]
+        if self.ask("card")["landing"]:  # it may have nothing to add, and git makes no bundle of nothing
+            there = [f"^{c}" for c in run("git", "rev-list", "--parents", "-n1", base, cwd=self.folder).split()[1:2]]
+        elif not run("git", "rev-list", "-n1", f"refs/heads/{branch}", f"^{base}", cwd=self.folder):
             raise Trouble(f"{branch} has no commit of its own yet")
         bundle = self.folder.with_name(f"{self.walk}.bundle")
         try:
-            run("git", "bundle", "create", "-q", bundle, f"refs/heads/{branch}", f"^{base}", cwd=self.folder)
+            run("git", "bundle", "create", "-q", bundle, f"refs/heads/{branch}", *there, cwd=self.folder)
             with open(bundle, "rb") as f:
                 self.ask("hand-in", bundle=f)
         finally:
@@ -312,19 +348,36 @@ class Session:
 
     # @spec WORK-RUNNER-031
     def refresh(self):
-        into = self.told["card"]["merge_into"]
         bundle = self.folder.with_name(f"{self.walk}.bundle")
         try:
             with open(bundle, "w+b") as f:
-                self.ask("take", into=f)
-            run("git", "fetch", "-q", "--no-tags", bundle, f"+refs/heads/{into}:refs/remotes/desk/{into}", cwd=self.folder)
+                refs = self.ask("take", into=f)["refs"]
+            fetch(bundle, refs, self.folder)
         finally:
             bundle.unlink(missing_ok=True)
-        return f"desk/{into} is the branch as it is now. Merge it: git merge desk/{into}"
+        return "\n".join(f"{r['as']} is {'the branch as it is now' if r['ref'].startswith('refs/heads/') else 'the work of the epic so far'}. Merge it: git merge {r['as']}" for r in refs)
 
     def fail(self, reason):
         self.ask("failed", reason=reason)
         return "The walk is given up. End here."
+
+
+def addendum_in(file):
+    """The why and the changes of an addendum that is written down in a file."""
+    try:
+        got = json.loads(Path(file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Trouble(f"{file} cannot be read: {e}") from None
+    if not isinstance(got, dict) or set(got) != {"why", "changes"} or not isinstance(got["why"], str) or not isinstance(got["changes"], dict):
+        raise Trouble(f'{file}: an addendum is {{"why": text, "changes": {{the new values, by their keys on the card}}}}')
+    return got
+
+
+# @spec WORK-RUNNER-036
+def amend(epic, walk, file, path=wire.SOCKET):
+    """Propose an addendum for a walk whose session has ended."""
+    wire.ask("amend", path=path, epic=epic, walk=walk, **addendum_in(file))
+    return f"The addendum waits for the owner on the page. When they sign it, {walk} goes on."
 
 
 # @spec WORK-RUNNER-025

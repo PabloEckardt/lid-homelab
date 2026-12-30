@@ -14,22 +14,31 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 ## What is given to the page
 
 - [x] **WORK-PAGE-010**: When the page asks for the record with the mark of the record it has, the desk shall answer once something has changed, or after 25 seconds that nothing has.
-- [x] **WORK-PAGE-011**: When the page asks for the changes of a walk that has handed in work, the desk shall give what merging it would change on its branch as the branch is now, or what the merge did change once it is made, with the names of all files, without running any program that the repo or git's settings name.
+- [x] **WORK-PAGE-011**: When the page asks for the changes of a walk that has handed in work, the desk shall give what merging it would change on its branch as the branch is now, or what the merge did change once it is made, and for a walk whose work was gathered and that did not land its epic what that work changed there, with the names of all files, without running any program that the repo or git's settings name.
 - [x] **WORK-PAGE-012**: Where changes hold a character that cannot be seen, a carriage return within a line or a space other than the plain one, the desk shall give its number in its place; for more than 40 blanks in a row, and for more than four marks on one letter, it shall give how many there are.
 - [x] **WORK-PAGE-013**: If changes are larger than 1 MiB, then the desk shall cut them at the end of a line, say so, and give a command that shows all of them.
 
 ## What the owner does
 
 - [x] **WORK-PAGE-020**: When the owner acts on the page, the desk shall carry out the action of the design's table as an event by `owner`, and wake whatever waits for it.
-- [x] **WORK-PAGE-021**: If a walk has had another event since the owner's page showed it, then the desk shall refuse an answer, a return and a stop, and change nothing.
+- [x] **WORK-PAGE-021**: If a walk has had another event since the owner's page showed it, then the desk shall refuse an answer, a return and the declining of an addendum, and change nothing; it shall refuse no stop for that.
 - [x] **WORK-PAGE-022**: If the password is wrong, then the page shall say so, apart from every other failure.
 - [x] **WORK-PAGE-023**: The page shall empty a password's field after every try, and the desk shall write no password to its log.
-- [x] **WORK-PAGE-024**: While any part of the card of a walk that is chosen for approval has not been on the screen, its button to approve shall not work and shall say which card is unread.
+- [x] **WORK-PAGE-024**: While any part of the card of a walk that is chosen for approval, of the epic's request and done line, or of what the page shows as changed in either has not been on the screen, the button to approve shall not work and shall say what is unread.
 - [x] **WORK-PAGE-025**: While the changes of held work have not been shown, or were cut and the owner has not said that they looked at the rest, the page's button to accept shall not work and shall say why.
 - [x] **WORK-PAGE-040**: Beside each walk that can be approved, the page shall show the verdict on its card with the reasons, or why there is none yet, and shall choose the verdict's mode beforehand, and `manual` while there is none.
 - [x] **WORK-PAGE-041**: When a verdict arrives after the owner has chosen a mode for that walk the page shall leave the owner's choice as it is; while a password is being typed, a mode that nobody chose shall change to `manual` with the verdict and never to `auto`.
 - [x] **WORK-PAGE-042**: The page shall show the verdict on a change that can be applied, with its reasons, above the change's scripts.
 - [x] **WORK-PAGE-039**: When merging held work would change something else than the page first showed for that hold, the page shall say so, and its button to accept shall not work until the owner has said that they looked again.
+
+- [x] **WORK-PAGE-060**: When the owner answers an open question, corrects a card, takes a walk out or changes how the epic lands, the page shall send a whole post made from the revision it shows, and the desk shall make it a revision by the owner.
+- [x] **WORK-PAGE-061**: If the epic has been revised since the owner's page showed it, then the desk shall refuse the owner's revision, and the page shall keep what they typed.
+- [x] **WORK-PAGE-062**: While a walk that is chosen for approval has an open question, the button to approve shall not work and shall say which walk has one.
+- [x] **WORK-PAGE-063**: Beside each walk that can be approved, the page shall show the kind of review that is proposed with the path that decided it, and the models that the config proposes, let the owner change both, and say which of them the package sees to.
+- [x] **WORK-PAGE-074**: When the epic is revised, or another addendum takes the place of the one that is shown, while the owner's password stands in the field to approve or to sign, the page shall empty the field and say so; if what the owner approves or sends back was made from another revision than the epic's last, then the desk shall refuse it.
+- [x] **WORK-PAGE-077**: When the owner has chosen a mode, a kind of review or a model for a card or an addendum, the page shall not carry the choice over to another card or addendum of the same walk.
+- [x] **WORK-PAGE-076**: The page shall show each question of a card, each of its choices and its answer on lines of their own, and shall show two cards as different wherever a value of theirs differs.
+- [x] **WORK-PAGE-064**: While any of what differs between a card and its addendum has not been on the screen, the button to sign the addendum shall not work and shall say so.
 
 ## What the page shows
 
@@ -43,7 +52,17 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 - [x] **WORK-PAGE-038**: The page shall wrap the lines of changes, so that no part of them stands beyond the edge of the screen.
 - [x] **WORK-PAGE-043**: An epic's card on the first screen shall show each of its walks in the colour of its state, in the order in which they can run, with walks that wait on none of each other in one step together, and shall mark those that the owner guides.
 - [x] **WORK-PAGE-044**: With every walk, the page shall say in one sentence what the owner has to do next, or that there is nothing to do, worked out from its state, its mode and its change and not from what an agent wrote.
-- [x] **WORK-PAGE-045**: Where an epic has more than one walk, its screen shall show them as a graph with what each waits on.
+- [x] **WORK-PAGE-045**: An epic's screen shall show its walks as a graph with what each waits on.
+- [x] **WORK-PAGE-075**: The page shall ask the rules about a path of a card once, and not at all for an epic that is closed or trashed.
+- [x] **WORK-PAGE-065**: While a walk of an epic can be approved, its box in the graph shall say who the risk check proposes should drive it and the first reason, the kind of review, how many of its questions are open, and its repo and machine where they are not `lab` and `main`.
+- [x] **WORK-PAGE-066**: Where an epic lands together, its graph shall have a frame around its walks with the branch they land on.
+- [x] **WORK-PAGE-067**: Where the card of a walk that can be approved, or the epic's request, done line or way of landing, differs from what the owner has seen of it (`record` § Revisions), the page shall show the old and the new text of each part that differs; where a walk is new or was taken out since then, it shall say so.
+- [x] **WORK-PAGE-068**: While a walk is amending, its screen shall show why the addendum is needed, each part of the card that differs with its old and new text, and the verdict on the card that would result.
+- [x] **WORK-PAGE-071**: When an addendum is shown for signing, the page shall choose beforehand the stricter mode and the stricter kind of review of those that were approved and those that would be proposed for the card that results.
+- [x] **WORK-PAGE-072**: Where walks that land together can be approved, the page shall say that the walk done last may change the files of all of them and that the whole gets the strictest review among them.
+- [x] **WORK-PAGE-073**: Where an epic with gathered work that is not merged can be closed or trashed, the page shall say beside the button that this work will not reach the branch.
+- [x] **WORK-PAGE-069**: While work of an epic that lands together has been gathered for two days and is not on its branch, the first screen shall list the epic among what waits for the owner.
+- [x] **WORK-PAGE-070**: When the owner has sent a draft back, the page shall say that an agent has to revise it, with the command that starts one on this lab machine.
 - [x] **WORK-PAGE-046**: The page shall show each state in words, not by its colour alone.
 - [x] **WORK-PAGE-047**: The page shall set scripts and changes without ligatures, and load its typefaces from the desk alone.
 - [x] **WORK-PAGE-048**: While a walk that the owner guides is running, the first screen shall list it among what waits for the owner.

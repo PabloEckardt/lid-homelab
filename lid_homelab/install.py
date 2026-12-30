@@ -721,6 +721,9 @@ def running(name, option, hands):
 def install(args):
     if os.geteuid() != 0:
         raise Refused("this needs root: sudo ./install.sh")
+    if not (SOURCE / "plugin").is_dir():  # @spec INSTALL-075
+        raise Refused("this is the installed program, which does not hold all that an install needs; run sudo ./install.sh in the folder that you got from GitHub. "
+                      "After a change of the config file, sudo systemctl restart lid-homelab-desk is enough")
     try:
         os_release = Path("/etc/os-release").read_text(encoding="utf-8")
     except OSError:

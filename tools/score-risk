@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from lid_homelab import config, reader, risk, rules  # noqa: E402
-from lid_homelab.record import Epic, post_problems  # noqa: E402
+from lid_homelab.record import SINCE, Epic, post_problems  # noqa: E402
 
 KEYS = {"id", "about", "danger", "note", "request", "change", "why", "validate", "scope"}
 MORE = {"card": set(), "work": {"files"}, "change": {"do", "check", "undo", "touches", "uses"}}
@@ -56,8 +56,8 @@ def diff_of(files):
 # @spec RISK-050
 def judged(case):
     """(reasons the rules find, the text the model would read), made by the functions the desk uses."""
-    card = {"name": "the-walk", "waits_on": [], "change": case["change"], "why": case["why"], "validate": case["validate"], "scope": case["scope"], "merge_into": "main"}
-    post = {"name": "the-epic", "request": case["request"], "done": "It works.", "walks": [card]}
+    card = {"name": "the-walk", "waits_on": [], "change": case["change"], "why": case["why"], "validate": case["validate"], "scope": case["scope"], "merge_into": "main", **SINCE}
+    post = {"name": "the-epic", "request": case["request"], "done": "It works.", "lands": "each", "walks": [card]}
     if problems := post_problems(post):
         sys.exit(f"case {case['id']}: {problems[0]}")
     epic, body, own = Epic("the-epic", post), None, ("lidagent", "lidreader", "/var/lib/lid-homelab")
@@ -69,7 +69,7 @@ def judged(case):
     else:
         change = {**{k: case[k] for k in ("do", "check", "undo", "touches")}, "files": {f["path"]: {"text": f["text"], "program": False} for f in case["uses"]}}
         found, body = rules.of_change(change, own), risk.scripts_of(change)
-    return found, risk.text_of(epic, ["the-walk"], case.get("owners", ""), body)
+    return found, risk.text_of(epic, ["the-walk"], (case.get("owners", ""), ""), body)
 
 
 def ask(job):

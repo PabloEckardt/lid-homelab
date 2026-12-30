@@ -17,7 +17,7 @@ Everything it says is in the record or in the lab repo already. So it stores not
 
 | The owner types | It is taken for |
 |---|---|
-| An absolute path | A place on the machine, and where its links lead. What lies below the lab folder is a path in the lab repo. |
+| An absolute path | A place on the machine, and where its links lead. What lies below the folder of the lab repo, or of another repo that the config names, is a path in that repo. |
 | `<epic>` or `<epic>/<walk>` | That epic's walks, or that walk |
 | Any text with a `/` in it | A path in the lab repo. The answer says so, because the owner may have meant one below the folder they are in. |
 | A word, such as `jellyfin` | A systemd unit and a program of that name, by the files they come from; a path in the lab repo; and a word in what changes and cards say |
@@ -33,7 +33,7 @@ The kinds of finding, the best first. The first three are facts, and the rest ar
 
 1. **It is this one.** The walk that was named.
 2. **A change touches it.** The path is an entry of the change's `touches`, lies in one, or holds one.
-3. **A merge changed it in the lab repo.** Each merge in the record is compared with what was there before it, wherever it stands in the history by now: a plain `git pull` can move it off the branch's own line. What a commit's message says of an epic is not believed, since anybody who commits can write that.
+3. **A merge changed it in the lab repo**, or in another repo that the config names. Each merge in the record is compared with what was there before it, wherever it stands in the history by now: a plain `git pull` can move it off the branch's own line. Of an epic that landed together, each walk is told by the merge that gathered its work, and what was changed after that by the walk that landed it. What a commit's message says of an epic is not believed, since anybody who commits can write that.
 4. **A change writes the whole path** in a script or a file it uses, and does not list it.
 5. **A change names it,** as a whole word. A touched file that merely has this name counts here, since it may be another program's file about it. For a path, its last part is the word, and is looked for only when no merge changed the path and no change that touches it may be in effect. A word is always looked for: what touches a service's settings must not hide what installed it.
 6. **The epic has this name.** Whoever posts an epic chooses its name.
@@ -56,7 +56,8 @@ For each walk that is told in full:
 | How it was found | The entry that covers the path, or the line that has the word |
 | What was asked for, when, and whether the owner or an agent posted it | The epic's request |
 | What the walk changes, and why | The card |
-| Who approved it, when, in which mode, and whether there was no verdict or the owner decided against it | The last `approved`, with the reasons of the verdict before it |
+| Who approved it, when, in which mode, with which kind of review, and whether there was no verdict or the owner decided against it | The last `approved`, with the reasons of the verdict before it |
+| What was changed on its card under way, why, and that the owner signed it | The last `amended` and the `proposed` before it |
 | What the agent asked and what the owner answered | `asked` and `answered` |
 | Why work was held, each reason on a line of its own, where the owner then accepted it | The last `held` before `merged` |
 | The merge, with the command that shows it, and the documents it changed | The merge commit |
@@ -64,7 +65,7 @@ For each walk that is told in full:
 
 A text of more than 1,000 characters is cut, and says so.
 
-**What the owner decided is checked.** The stored statement behind an approval, an acceptance, the last apply and the last undo has to carry the owner's signature and say what the record says. Where it does not, the trail says that the signature could not be checked with the present key. For decisions from before a new key that is no sign of harm.
+**What the owner decided is checked.** The stored statement behind an approval, an addendum, an acceptance, the last apply and the last undo has to carry the owner's signature and say what the record says. Where it does not, the trail says that the signature could not be checked with the present key. For decisions from before a new key that is no sign of harm.
 
 **An epic that is closed or trashed is called that.**
 

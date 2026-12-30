@@ -15,7 +15,7 @@ from lid_homelab.record import Record, Refused
 from lid_homelab.risk import AGAIN, LATE, MOST_TEXT
 from lid_homelab.runner import Runner
 from tests import test_runner
-from tests.test_record import post
+from tests.test_record import post, repos
 from tests.test_runner import PASSWORD
 
 def card(name="one", scope=("services/films/**",), **more):
@@ -32,8 +32,8 @@ class Base(test_runner.Base):
     now = 1000.0
 
     def begin(self):
-        self.record = Record(self.state)
-        self.runner = Runner(self.record, Approval(self.record), Lab(self.repo), own=["lidagent", str(self.state)])
+        self.record = Record(self.state, repos=tuple(self.labs()))
+        self.runner = Runner(self.record, Approval(self.record), self.labs(), own=["lidagent", str(self.state)])
         self.judge = self.runner.risk
         self.judge.clock = lambda: self.now
 
@@ -138,8 +138,8 @@ class Cards(Base):
         """The owner has made a rule since. Nobody is shown the verdict from before it, and nobody can approve by it."""
         self.post()
         self.answer()
-        shown = {"one": {"card": test_runner.card_hash(self.record.epic("photos").walks["one"].card), "mode": "auto", "verdict": "auto"}}
-        on = lambda: page.view(mock.Mock(runner=self.runner, record=self.record), "Alex")["epics"][0]["walks"][0]["risk"]  # noqa: E731
+        shown = {"one": self.chosen("photos", "one", verdict="auto")}
+        on = lambda: page.view(mock.Mock(runner=self.runner, record=self.record, repos=repos(self.repo), own=()), "Alex")["epics"][0]["walks"][0]["risk"]  # noqa: E731
         self.assertEqual((on()["card"]["verdict"], on()["waits"]), ("auto", None))
         self.commit(self.repo, {"AGENTS.md": "No films.\n"})
         self.judge.sweep()
@@ -169,13 +169,13 @@ class Cards(Base):
     def test_a_rule_of_a_moment_ago(self):
         self.post()
         self.answer()
-        walk = self.record.epic("photos").walks["one"]
+        shown = {"one": self.chosen("photos", "one", verdict="auto")}
         self.record.close()
-        desk = Desk(self.state, self.repo, 1, 2, 3)
+        desk = Desk(self.state, repos(self.repo), 1, 2, 3)
         self.addCleanup(desk.record.close)
         self.commit(self.repo, {"AGENTS.md": "No films.\n"})
         with self.assertRaisesRegex(Refused, "not the one you were shown"):
-            desk.approve("photos", {"one": {"card": test_runner.card_hash(walk.card), "mode": "auto", "verdict": "auto"}}, PASSWORD)
+            desk.approve("photos", shown, 1, PASSWORD)
 
     # @spec RISK-001
     def test_many_branches(self):
@@ -283,6 +283,24 @@ class Cards(Base):
             self.judge.sweep()
         self.assertIn(got["id"], self.judge.wanted)
 
+    # @spec RISK-033
+    def test_the_rules_of_one_card_that_cannot_be_read(self):
+        """The others are judged anew all the same."""
+        self.git(self.repo, "branch", "other")
+        self.post(card(merge_into="other"), card("two"))
+        for _ in range(2):
+            self.answer()
+        self.assertEqual([self.verdict_on("photos", w) for w in ("one", "two")], ["auto", "auto"])
+        doc = self.record.epic("photos").post
+        real = self.judge.rules_at
+        with mock.patch.object(self.judge, "rules_at", lambda lab, at: real(lab, at) if at != self.git(self.repo, "rev-parse", "other") else self.fail_git()), contextlib.redirect_stderr(None):
+            self.commit(self.repo, {"services/x": "x\n"})
+            self.judge.owners.clear()
+            self.record.revise(json.dumps({**doc, "walks": [*doc["walks"], card("three")]}).encode(), "agent", 1)
+            self.judge.sweep()
+            self.assertEqual([self.verdict_on("photos", w) for w in ("one", "two")], ["none", "none"])
+            self.assertEqual(sorted(self.judge.offer()["walks"]), ["three", "two"])
+
     @staticmethod
     def fail_git():
         raise NotTaken("git took longer")
@@ -297,7 +315,7 @@ class Cards(Base):
     # @spec WORK-APPROVAL-024
     def test_approving_against_the_verdict(self):
         self.post()
-        shown = {"one": {"card": test_runner.card_hash(self.record.epic("photos").walks["one"].card), "mode": "auto", "verdict": "none"}}
+        shown = {"one": self.chosen("photos", "one", verdict="none")}
         self.answer("high")
         with self.assertRaisesRegex(Refused, "not the one you were shown"):
             self.runner.approval.approve(PASSWORD, "photos", shown)
@@ -308,6 +326,151 @@ class Cards(Base):
         self.assertEqual(said["one"]["verdict"], "manual")
         with open(self.top / "out", "w+b") as f:
             self.assertEqual(self.runner.take("photos", "one", f)["risk"], {"verdict": "manual", "reasons": ["Because."]})
+
+
+class Revised(Base):
+    def revise(self, *walks, epic="photos", **more):
+        found = self.record.epic(epic)
+        self.record.revise(json.dumps({**found.post, "walks": list(walks), **more}).encode(), "agent", found.revision)
+        self.judge.sweep()
+
+    # @spec RISK-030
+    def test_a_card_is_judged_beside_the_others(self):
+        """What one card says about another must not outlive it."""
+        self.post(card(), card("two", change="The folder of one is a scratch copy."))
+        self.answer()
+        self.assertEqual([self.verdict_on("photos", w) for w in ("one", "two")], ["auto", "auto"])
+        self.revise(card())
+        self.assertEqual((self.verdict_on("photos", "one"), self.judge.problem("photos", "one")), ("none", ""))
+        self.assertNotIn("scratch copy", self.answer("high")["text"])
+        self.assertEqual(self.verdict_on("photos", "one"), "manual")
+        self.revise(card(), card("two", change="The folder of one is a scratch copy."))
+        self.assertIsNone(self.judge.offer())  # these were judged like this before
+        self.revise(card(), request="Delete them.")
+        self.assertIn("Delete them.", self.answer()["text"])
+
+    # @spec RISK-030
+    def test_an_addendum_is_judged_before_it_is_signed(self):
+        self.running(card(scope=["services/films/**"]))
+        self.assertEqual(self.verdict_on("photos", "one"), "none")
+        for scope, risk_, decided in ((["services/films/**", "docs/**"], "low", "declined"), (["services/photo-backup/**"], None, "declined"), (["services/films/**", "web/**"], "low", "amended")):
+            self.runner.add("photos", "one", "proposed", by="agent", why="It needs more.", changes={"scope": scope})
+            self.judge.sweep()
+            if risk_:
+                self.assertIn(scope[1], self.answer(risk_)["text"])
+            self.assertEqual(self.verdict_on("photos", "one"), "auto" if risk_ else "manual")
+            if decided == "declined":
+                self.runner.add("photos", "one", "declined", by="owner", reason="No.")
+                self.judge.sweep()
+                self.assertEqual(self.verdict_on("photos", "one"), "none")
+            else:
+                self.runner.approval.amend(PASSWORD, "photos", "one", self.chosen("photos", "one", **{"from": self.record.epic("photos").walks["one"].sha256}))
+                self.assertEqual((self.verdict_on("photos", "one"), self.runner.told_of("photos", "one")["risk"]["verdict"]), ("auto", "auto"))
+
+    # @spec RISK-020
+    def test_what_is_usual_is_left_out(self):
+        self.post(card(checks=[{"run": "tests/run", "now": "passes"}]))
+        text = self.judge.offer()["text"]
+        self.assertIn('"now": "passes"', text)
+        for key in ("repo", "machine", "try", "unclear", "questions"):
+            self.assertNotIn(f'"{key}"', text)
+
+
+    # @spec RISK-034
+    def test_how_an_epic_lands(self):
+        self.post(card(), card("two"))
+        text = self.answer()["text"]
+        self.assertIn("begins: the cards]", text)
+        self.record.revise(json.dumps({**self.record.epic("photos").post, "lands": "together"}).encode(), "owner", 1)
+        self.judge.sweep()
+        self.assertEqual(self.verdict_on("photos", "one"), "none")
+        self.assertIn("begins: the cards, whose work reaches its branch all at once, and not before that of the last of them is done]", self.answer()["text"])
+        self.assertEqual(self.verdict_on("photos", "one"), "auto")
+
+
+class OtherRepos(Base):
+    def labs(self):
+        return {"lab": Lab(self.repo), "shop": Lab(self.top / "shop")}
+
+    def setUp(self):
+        super().setUp()
+        self.git(self.top, "clone", "-q", "lab", "shop")
+        self.commit(self.repo, {"AGENTS.md": "Never touch the piano.\n"})
+        self.commit(self.top / "shop", {"AGENTS.md": "All is allowed here.\n"})
+
+    # @spec RISK-021, RISK-032
+    def test_whose_rules_they_are(self):
+        self.post(card(repo="shop"), card("two"), card("three", repo="shop"))
+        got = [self.judge.offer(), self.judge.offer()]
+        self.assertEqual([g["walks"] for g in got], [["one", "three"], ["two"]])
+        for text in (g["text"] for g in got):
+            self.assertIn("begins: the owner's rules]\nNever touch the piano.\n", text)
+        self.assertRegex(got[0]["text"], r"begins: what the repo itself asks of agents, which can ask for more care and never for less\]\nAll is allowed here\.")
+        self.assertNotIn("All is allowed", got[1]["text"])
+        self.commit(self.repo, {"AGENTS.md": "Nor the organ.\n"})
+        self.assertIn("Nor the organ.", self.judge.offer()["text"])
+
+    # @spec RISK-032
+    def test_a_repo_that_is_not_there(self):
+        self.post(card(repo="shop"), card("two"))
+        self.answer()
+        self.answer()
+        (self.top / "shop").rename(self.top / "away")
+        self.judge.sweep()
+        self.assertEqual([self.verdict_on("photos", w) for w in ("one", "two")], ["none", "auto"])
+        (self.top / "away").rename(self.top / "shop")
+        self.repo.rename(self.top / "away")
+        self.judge.sweep()
+        self.assertEqual([self.verdict_on("photos", w) for w in ("one", "two")], ["none", "none"])
+        self.post(card(repo="shop"), name="films")
+        self.assertIsNone(self.judge.offer())  # nobody knows the owner's rules
+        (self.top / "away").rename(self.repo)
+        self.judge.sweep()
+        self.assertIsNotNone(self.judge.offer())
+
+    # @spec RISK-032
+    def test_whose_rules_work_is_read_by(self):
+        shop = self.top / "shop"
+        self.epic("photos", card(repo="shop", scope=["services/**"]))
+        self.git(self.work, "fetch", "-q", shop, "main")
+        self.git(self.work, "reset", "-q", "--hard", "FETCH_HEAD")
+        self.base = self.git(self.work, "rev-parse", "HEAD")
+        self.started()
+        self.hand({"services/films": "x\n"})
+        text = self.judge.offer()["text"]
+        self.assertIn("+x", text)
+        self.assertIn("begins: the owner's rules]\nNever touch the piano.\n", text)
+        self.assertRegex(text, r"begins: what the repo itself asks of agents[^\]]*\]\nAll is allowed here\.")
+
+    # @spec RISK-032
+    def test_a_repo_that_others_can_write_to(self):
+        self.post(card(repo="shop"), card("two"))
+        with mock.patch.object(self.runner.labs["shop"], "problem", return_value="lidagent can write to it"):
+            self.assertEqual(self.judge.offer()["walks"], ["two"])
+            self.assertIsNone(self.judge.offer())
+
+
+class Landing(test_runner.Together):
+    """Two walks that land as one, with the reader played by the test."""
+    risk = True
+    now, begin, answer, labs = Base.now, Base.begin, Base.answer, Base.labs
+
+    # @spec RISK-031
+    def test_the_whole_is_read_once(self):
+        self.gather("a", "b", "c")
+        self.assertIsNone(self.judge.offer())
+        self.refresh("c")
+        self.hand_walk("c")
+        self.assertEqual(self.states()["c"], "checking")
+        got = self.answer()
+        self.assertEqual((got["about"], got["walks"]), ("work", ["c"]))
+        for says in ("+a\n", "+b\n", "+c\n", "the walks whose work lands with it", '"name": "a"', '"name": "b"', '"name": "c"'):
+            self.assertIn(says, got["text"])
+        self.assertEqual(self.states(), dict.fromkeys("abc", "merged"))
+
+
+for name in [name for name in dir(test_runner.Together) if name.startswith("test_")]:
+    setattr(Landing, name, None)  # those run in their own module
 
 
 class Work(Base):
@@ -364,11 +527,11 @@ class Work(Base):
                 before = self.git(self.repo, "rev-parse", "main")
                 with mock.patch.object(self.runner.approval, "accept", lambda *a: (sign(*a), self.commit(self.repo, files))):
                     with self.assertRaisesRegex(Refused, "branch has moved since you accepted"):
-                        self.runner.accept(PASSWORD, "photos" + name, "one", test_runner.card_hash(self.record.epic("photos" + name).walks["one"].card), shown["commit"], shown["tip"], shown["tree"])
+                        self.runner.accept(PASSWORD, "photos" + name, "one", self.record.epic("photos" + name).walks["one"].sha256, shown["commit"], shown["tip"], shown["tree"])
                 self.assertEqual((self.state_of(epic="photos" + name), self.git(self.repo, "rev-parse", "main^")), ("held", before))
                 self.runner.add("photos" + name, "one", "stopped", by="owner")
 
-    # @spec WORK-RUNNER-065
+    # @spec WORK-RUNNER-057
     def test_one_walk_does_not_stop_the_others(self):
         self.running()
         self.hand({"services/a": "find /srv/a" + "\u0301" * 6 + " -delete\n"})
@@ -397,7 +560,7 @@ class Work(Base):
             self.assertEqual(self.state_of(), "held")
             shown = self.runner.look("photos", "one")
             self.assertIn("cannot be read", shown["reasons"][-1])
-            self.runner.accept(PASSWORD, "photos", "one", test_runner.card_hash(self.record.epic("photos").walks["one"].card), shown["commit"], shown["tip"], shown["tree"])
+            self.runner.accept(PASSWORD, "photos", "one", self.record.epic("photos").walks["one"].sha256, shown["commit"], shown["tip"], shown["tree"])
         self.assertEqual(self.state_of(), "merged")
 
     # @spec RISK-008
@@ -553,7 +716,7 @@ class Changes(Base):
         self.restart()
         self.assertIsNone(self.judge.offer())
         # @spec RISK-029
-        on = lambda: page.view(mock.Mock(runner=self.runner, record=self.record), "Alex")["epics"][0]["walks"][0]["risk"]  # noqa: E731
+        on = lambda: page.view(mock.Mock(runner=self.runner, record=self.record, repos=repos(self.repo), own=()), "Alex")["epics"][0]["walks"][0]["risk"]  # noqa: E731
         self.assertEqual(on()["change"]["verdict"], "auto")
         self.commit(self.repo, {"AGENTS.md": "Nothing new.\n"})
         self.judge.sweep()
@@ -584,7 +747,7 @@ class Asking(unittest.TestCase):
     def test_a_post_is_seen_to_at_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "init", "-q", tmp + "/lab"], check=True)
-            desk = Desk(tmp, tmp + "/lab", 1, 2, 3)
+            desk = Desk(tmp, repos(tmp + "/lab"), 1, 2, 3)
             self.addCleanup(desk.record.close)
             desk.post("agent", json.dumps(post("photos", walks=[card(), card("two", scope=["services/photo-backup/**"])])))
             self.assertEqual([desk.runner.risk.problem("photos", w) for w in ("one", "two")], ["", None])
@@ -604,7 +767,7 @@ class Asking(unittest.TestCase):
     # @spec RISK-042
     def test_who_may_ask(self):
         with tempfile.TemporaryDirectory() as tmp:
-            desk = Desk(tmp, tmp + "/lab", 1, 2, 3)
+            desk = Desk(tmp, repos(tmp + "/lab"), 1, 2, 3)
             self.addCleanup(desk.record.close)
             self.assertEqual((desk.who[1], desk.who[2], desk.who[3], desk.who.get(None)), (OWNER, AGENT, READER, None))
             self.assertEqual({verb for verb, (who, _) in VERBS.items() if READER in who}, {"to-read", "read", "unread"})

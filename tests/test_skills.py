@@ -10,7 +10,7 @@ from unittest import mock
 from lid_homelab import cli, hands
 from lid_homelab.apply import change_of
 from lid_homelab.merge import Lab
-from lid_homelab.record import CARD_KEYS, POST_KEYS, post_problems
+from lid_homelab.record import AMENDABLE, CARD_KEYS, POST_KEYS, Walk, post_problems
 from tests import test_merge
 
 PLUGIN = Path(__file__).resolve().parent.parent / "plugin"
@@ -40,7 +40,7 @@ class Skills(unittest.TestCase):
             self.assertEqual(head[1], name)
             self.assertRegex(head[2], r"Use when")
             self.assertLessEqual(len(head[2]), 1024)
-            self.assertLess(len(text.split()), 700, name)
+            self.assertLess(len(re.sub(r"```.*?```", "", text, flags=re.S).split()), 700, name)
         self.assertEqual(json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["name"], "lid-homelab")
 
     def check_commands(self, text):
@@ -66,6 +66,19 @@ class Skills(unittest.TestCase):
         for key in (*POST_KEYS, *CARD_KEYS):
             self.assertIn(f"`{key}`" if key not in ("name", "walks") else key, SKILLS["post"])
 
+    # @spec WORK-SKILLS-007
+    def test_a_draft_and_an_addendum(self):
+        for command in ("draft <epic> --wait", "draft <epic> --wait --after <event>", "revise <file> --of"):
+            self.assertIn(f"lid-homelab {command}", SKILLS["post"])
+        self.assertIn("lid-homelab walk amend <file>", SKILLS["walk"])
+        said = json.loads(re.search(r"```json\n(.*?)```", SKILLS["walk"], re.S)[1])
+        self.assertEqual(set(said), {"why", "changes"})
+        walk = Walk(json.loads(re.search(r"```json\n(.*?)```", SKILLS["post"], re.S)[1])["walks"][0])
+        walk.began = True
+        self.assertIsNone(walk.addendum_problem(said["changes"]))
+        named = re.search(r"It can change (.*?),? each given whole", SKILLS["walk"])[1]
+        self.assertEqual(set(re.findall(r"`(\w+)`", named)), set(AMENDABLE))
+
     # @spec WORK-SKILLS-006
     def test_the_interview_comes_first(self):
         said = next(line for line in SKILLS["post"].splitlines() if "lid-homelab interview" in line)
@@ -74,7 +87,7 @@ class Skills(unittest.TestCase):
 
     # @spec WORK-SKILLS-005
     def test_prompts(self):
-        for text in (hands.START, hands.NEWS, hands.GO_ON):
+        for text in (hands.START, hands.LANDS, hands.NEWS, hands.GO_ON):
             for name in re.findall(r"lid-homelab:([a-z-]+)", text):
                 self.assertIn(name, SKILLS)
         self.check_commands(hands.START.replace("lid-homelab:walk", "") + hands.NEWS)

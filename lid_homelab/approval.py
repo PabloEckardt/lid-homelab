@@ -15,7 +15,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from .record import MODES, Refused, card_hash, flush_folder, now, strict_json, write_new
+from .record import CHOSEN, OLD_CARD_KEYS, OLD_CHOSEN, Refused, card_hash, flush_folder, now, strict_json, write_new
 
 KEYGEN = "/usr/bin/ssh-keygen"
 ASKPASS = str(Path(__file__).resolve().parent.parent / "bin" / "askpass")
@@ -23,6 +23,7 @@ ROUNDS = 64  # how slow the key is to open; about a third of a second
 LIMIT = 30
 NAMESPACE = "lid-homelab"
 KEYS = {"at", "epic", "format", "id", "kind", "walks"}
+FORMAT = {"approve": 2, "amend": 2, "accept": 1, "apply": 1, "undo": 1}  # which form the statements of a kind have now
 
 
 class WrongPassword(Refused):
@@ -131,9 +132,23 @@ class Approval:
 
     # ---- Signing ----
 
-    # @spec WORK-APPROVAL-020, WORK-APPROVAL-021, WORK-APPROVAL-022
+    def choice_problem(self, epic, walk, choice, more=()):
+        """Why what the owner chose for a walk cannot be signed, or None. It has to be about what they were shown."""
+        if not isinstance(choice, dict) or set(choice) != {"card", "asked", "lands", *CHOSEN, *more} or not all(right(choice[key]) for key, right in CHOSEN.items()):
+            return "choose who drives it, the kind of review, the tool and a model for each role"
+        if choice["card"] != walk.in_question[1]:
+            return "its card is not the one you were shown; read it again"
+        if choice["asked"] != epic.asked:  # @spec WORK-APPROVAL-028
+            return "what its epic was asked for is not what you were shown; read it again"
+        if choice["lands"] != epic.lands:  # @spec WORK-APPROVAL-026
+            return f"its epic lands {epic.lands}, which is not what you were shown; look at it again"
+        if choice["verdict"] != (self.verdict_on(epic.name, walk) or {"verdict": "none"})["verdict"]:  # @spec WORK-APPROVAL-024
+            return "the verdict on its risk is not the one you were shown; look at it again"
+        return None
+
+    # @spec WORK-APPROVAL-020, WORK-APPROVAL-021, WORK-APPROVAL-022, WORK-APPROVAL-025, WORK-APPROVAL-026
     def approve(self, password, name, chosen):
-        """chosen: {walk: {"card": the SHA-256 of the card the owner saw, "mode": ..., "verdict": the one they saw on it, or "none"}}. Returns the approval's id."""
+        """chosen: {walk: what the owner agrees to with it: the SHA-256 of the card they saw and of what was asked, how its epic lands, and what CHOSEN names}. Returns the approval's id."""
         epic = self.record.sound(name)
         if not isinstance(chosen, dict) or not chosen:
             raise Refused("name at least one walk to approve")
@@ -142,42 +157,54 @@ class Approval:
         for walk, choice in chosen.items():
             if walk not in epic.walks:
                 problems.append(f"{name} has no walk {str(walk)[:60]}")
-            elif not isinstance(choice, dict) or set(choice) != {"card", "mode", "verdict"} or choice["mode"] not in MODES:
-                problems.append(f"{walk}: choose auto or manual")
-            elif choice["card"] != card_hash(epic.walks[walk].card):
-                problems.append(f"{walk}: its card is not the one you were shown; read it again")
-            elif choice["verdict"] != (self.verdict_on(name, epic.walks[walk]) or {"verdict": "none"})["verdict"]:  # @spec WORK-APPROVAL-024
-                problems.append(f"{walk}: the verdict on its risk is not the one you were shown; look at it again")
+            elif why := self.choice_problem(epic, epic.walks[walk], choice):
+                problems.append(f"{walk}: {why}")
             else:
-                event = {"kind": "approved", "by": "owner", "walk": walk, "mode": choice["mode"], "approval": number, "verdict": choice["verdict"]}
+                event = {"kind": "approved", "by": "owner", "walk": walk, "approval": number, **{key: choice[key] for key in CHOSEN}}
                 why = epic.problem({"at": now(), **event})
                 problems += [why] if why else []
                 events.append(event)
+        left = [walk.name for walk in epic.walks.values() if walk.state == "posted" and walk.name not in chosen]
+        if epic.lands == "together" and left:
+            problems.append(f"the walks of {name} land together, so they are approved together: {', '.join(left)} is left out")
         if problems:
             raise Refused(*problems)
         self.sign(password, name, {"id": number, "kind": "approve", "walks": chosen})
-        for event in events:
-            self.record.add(name, event)
+        self.record.add_all(name, events)
         return number
 
-    # @spec WORK-APPROVAL-023
-    def accept(self, password, name, walk, card, commit, tip, tree):
+    # @spec WORK-APPROVAL-027
+    def amend(self, password, name, walk, choice):
+        """Sign the addendum that is proposed for a walk. choice: as for an approval, about the card that results, with the SHA-256 of the present card as `from`."""
+        epic = self.record.sound(name)
+        if walk not in epic.walks or epic.walks[walk].state != "amending":
+            raise Refused(f"no addendum is proposed for {str(walk)[:60]}")
+        why = self.choice_problem(epic, epic.walks[walk], choice, ("from",))
+        if why or choice["from"] != epic.walks[walk].sha256:
+            raise Refused(f"{walk}: {why or 'its card is not the one you were shown; read it again'}")
+        number, _, _ = self.sign_as(password, name, "amend", FORMAT["amend"], {walk: choice})
+        self.record.add(name, {"kind": "amended", "by": "owner", "walk": walk, "approval": number, **{key: choice[key] for key in CHOSEN}})
+        return number
+
+    # @spec WORK-APPROVAL-023, WORK-APPROVAL-029
+    def accept(self, password, name, walk, card, commit, tip, tree, others=()):
         """Accept the held work of one walk, as the owner saw it: its card's SHA-256, the commit, and what the merge makes of the branch:
-        where the branch stands and the tree it gets."""
+        where the branch stands and the tree it gets. others: {walk: its card's SHA-256} of those that land with it."""
         epic = self.record.sound(name)
         if walk not in epic.walks or epic.walks[walk].state != "held":
             raise Refused(f"no work of {str(walk)[:60]} is held")
-        if card != card_hash(epic.walks[walk].card) or commit != handed_in(epic.walks[walk]):
+        if card != epic.walks[walk].sha256 or commit != handed_in(epic.walks[walk]):
             raise Refused(f"{walk}: this is not the work that is held now; look at it again")
         number = secrets.token_hex(16)
-        self.sign(password, name, {"id": number, "kind": "accept", "walks": {walk: {"card": card, "commit": commit, "tip": tip, "tree": tree, "held": hold_of(epic.walks[walk])}}})
+        what = {"commit": commit, "tip": tip, "tree": tree, "held": hold_of(epic.walks[walk])}
+        self.sign(password, name, {"id": number, "kind": "accept", "walks": {one: {"card": theirs, **what} for one, theirs in {**dict(others), walk: card}.items()}})
         return number
 
     def sign(self, password, name, more):
         self.record.writing()
         self.need_key()
         check_password(password)
-        said = json.dumps({"format": 1, "at": now(), "epic": name, **more}, sort_keys=True, separators=(",", ":")).encode()
+        said = json.dumps({"format": FORMAT[more["kind"]], "at": now(), "epic": name, **more}, sort_keys=True, separators=(",", ":")).encode()
         signature = must(keygen("-Y", "sign", "-n", NAMESPACE, "-f", self.folder / "approval", passwords=(password,), data=said), "sign")
         folder = self.record.path(name) / "approvals"
         if not self.verifies(said, signature):
@@ -188,11 +215,15 @@ class Approval:
         flush_folder(folder)
         return said, signature
 
+    def sign_as(self, password, name, kind, form, walks):
+        """(id, statement, signature) of a new statement of this kind and form."""
+        number = secrets.token_hex(16)
+        return number, *self.sign(password, name, {"id": number, "kind": kind, "format": form, "walks": walks})
+
     # @spec APPLY-012
     def sign_for_root(self, password, name, walk, kind, terms):
-        """(id, statement, signature) for the root helper, which checks it by itself."""
-        number = secrets.token_hex(16)
-        return number, *self.sign(password, name, {"id": number, "kind": kind, "walks": {walk: terms}})
+        """The same for the root helper, which checks it by itself."""
+        return self.sign_as(password, name, kind, FORMAT[kind], {walk: terms})
 
     def public_key(self):
         return (self.folder / "approval.pub").read_text(encoding="ascii")
@@ -231,31 +262,38 @@ class Approval:
                 os.close(fd)
         return code == 0
 
-    def statement(self, name, number, kind):
-        """What the stored statement of this id says about its walks, when all but its walks is right; else {}."""
+    def statement(self, name, number, kind, form=None):
+        """What the stored statement of this id says about its walks, when all but its walks is right; else {}. form: that of today, unless another is named."""
         folder = self.record.path(name) / "approvals"
         try:
             said, signature = (folder / f"{number}.json").read_bytes(), (folder / f"{number}.sig").read_bytes()
             doc = strict_json(said)
         except (OSError, ValueError, RecursionError):
             return {}
-        if (not isinstance(doc, dict) or set(doc) != KEYS or doc["format"] != 1 or doc["kind"] != kind or doc["id"] != number
+        if (not isinstance(doc, dict) or set(doc) != KEYS or doc["format"] != (form or FORMAT[kind]) or doc["kind"] != kind or doc["id"] != number
                 or doc["epic"] != name or not isinstance(doc["walks"], dict) or not self.verifies(said, signature)):
             return {}
         return doc["walks"]
 
-    # @spec WORK-APPROVAL-030, WORK-APPROVAL-031
+    # @spec WORK-APPROVAL-030, WORK-APPROVAL-031, WORK-APPROVAL-034
     def holds(self, name, walk):
         """The mode the walk is approved in, or None."""
         epic = self.record.epic(name)
         if epic is None or epic.damaged or walk not in epic.walks:
             return None
-        approved = [e for e in epic.walks[walk].events if e["kind"] == "approved"]
-        if not approved:
-            return None
-        mode = approved[-1]["mode"]
-        want = {"card": card_hash(epic.walks[walk].card), "mode": mode, "verdict": approved[-1]["verdict"]}
-        return mode if self.statement(name, approved[-1]["approval"], "approve").get(walk) == want else None
+        found = epic.walks[walk]
+        return found.agreed["mode"] if found.agreed and self.is_signed(epic, found, found.agreed) else None
+
+    def is_signed(self, epic, walk, event):
+        """Whether the owner's signature stands behind an `approved` or `amended` event, for the card that the walk had then."""
+        card, before = walk.signed[event["approval"]]
+        if "review" not in event:  # @spec WORK-APPROVAL-035
+            want = {"card": card_hash(card), **{key: event[key] for key in OLD_CHOSEN}}
+            return set(card) == set(OLD_CARD_KEYS) and self.statement(epic.name, event["approval"], "approve", 1).get(walk.name) == want
+        want = {"card": card_hash(card), "asked": epic.asked, "lands": epic.lands, **{key: event[key] for key in CHOSEN}, **({"from": before} if before else {})}
+        said = self.statement(epic.name, event["approval"], "amend" if before else "approve")
+        # A stop while an approval was being written down can leave some of its walks without it.  @spec WORK-APPROVAL-036
+        return said.get(walk.name) == want and all(name in epic.all and event["approval"] in epic.all[name].signed for name in said)
 
     # @spec WORK-APPROVAL-032
     def accepted(self, name, walk):
@@ -275,7 +313,7 @@ class Approval:
             return set()
         found = [self.statement(name, n, "accept").get(walk.name) for n in numbers]
         return {(f["tip"], f["tree"]) for f in found if isinstance(f, dict) and set(f) == {"card", "commit", "tip", "tree", "held"}
-                and commit and (f["card"], f["commit"], f["held"]) == (card_hash(walk.card), commit, hold_of(walk))}
+                and commit and (f["card"], f["commit"], f["held"]) == (walk.sha256, commit, hold_of(walk))}
 
 
 def hold_of(walk):

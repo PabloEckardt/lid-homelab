@@ -1,5 +1,6 @@
 """The page's server, over its real socket."""
 import contextlib
+import datetime
 import http.client
 import json
 import os
@@ -14,7 +15,7 @@ from unittest import mock
 from lid_homelab import approval, desk, page
 from lid_homelab.record import card_hash
 from tests import test_runner
-from tests.test_record import card, post
+from tests.test_record import MODELS, card, old_card, old_post, post, question, repos
 
 HOST = "localhost:8765"
 JSON = {"Host": HOST, "Origin": f"http://{HOST}", "Content-Type": "application/json"}
@@ -25,7 +26,7 @@ class Base(test_runner.Base):
     owner = os.getuid()
 
     def begin(self):
-        self.desk = desk.Desk(self.state, self.repo, os.getuid(), 2 ** 31 - 7)
+        self.desk = desk.Desk(self.state, repos(self.repo), os.getuid(), 2 ** 31 - 7)
         self.record, self.runner = self.desk.record, self.desk.runner
         self.desk.listen(self.top / "desk.sock")
         self.path = self.top / "page.sock"
@@ -135,7 +136,8 @@ class Guards(Base):
         self.epic()
         for body in (b"", b"x", b"[]", b"\xff", b"[" * 100000, {}, {"epic": 1}, {"epic": "photos", "more": 1}):
             self.assertEqual(self.ask("POST", "/api/trash", body)[0], 400, body)
-        self.assertEqual(self.do("stop", epic="photos", walk="one", seen=True)[0], 400)
+        self.assertEqual(self.do("answer", epic="photos", walk="one", seen=True, text="x")[0], 400)
+        self.assertEqual(self.do("stop", epic="photos", walk="one", seen=1)[0], 400)
         for size in (str(page.MAX_BODY + 1), "-1", "x", "1" * 30):
             self.assertEqual(self.ask("POST", "/api/trash", None, {**JSON, "Content-Length": size})[0], 413, size)
         with mock.patch.object(page.Handler, "timeout", 0.3), socket.socket(socket.AF_UNIX) as s:
@@ -225,6 +227,12 @@ class Showing(Base):
         self.do("trash", epic="films")
         self.epic("mail", card("two", merge_into="gone"))
         self.assertEqual(waits()[0][:3], ("mail", "two", "cannot start"))
+        # @spec WORK-PAGE-070, WORK-RECORD-057
+        self.do("send-back", epic="mail", of=1, text="Later.")
+        self.record.post(json.dumps(post("drafts")).encode(), "agent")
+        self.do("send-back", epic="drafts", of=1, text="Twice a day.")
+        self.assertEqual([w for w in waits() if w[0] == "drafts"], [])
+        self.assertEqual([(e["state"], e["sent_back"], e["back"]) for e in self.view()["epics"] if e["name"] == "drafts"], [("working", "Twice a day.", ["one"])])
         (self.state / "record/epics/photos/post.json").write_text("{")
         self.assertIn(("photos", None, "damaged"), [w[:3] for w in waits()])
 
@@ -255,6 +263,98 @@ class Showing(Base):
             self.assertEqual(self.get("/api/changes" + query)[0], 409, query)
 
 
+class Drafts(Base):
+    def draft(self, *walks, **more):
+        self.record.post(json.dumps({**post("photos", walks=list(walks)), **more}).encode(), "agent")
+
+    def seen(self):
+        return self.view()["epics"][0]
+
+    # @spec WORK-PAGE-060, WORK-PAGE-061, WORK-PAGE-067
+    def test_a_revision_by_the_owner(self):
+        asks = question("How often?", "Daily", "Weekly")
+        self.draft(card(questions=[asks]), card("two"))
+        epic = self.seen()
+        self.assertEqual((epic["revision"], epic["settled"], epic["seen"], [w["seen"] for w in epic["walks"]], [w["fresh"] for w in epic["walks"]]), (1, False, None, [None, None], [False, False]))
+
+        def made(epic, **changes):
+            return {**{key: epic[key] for key in ("name", "request", "done", "lands")}, "walks": [w["posted"] or {**w["card"], **changes.get(w["name"], {})} for w in epic["walks"]]}
+        answered = made(epic, one={"questions": [{**asks, "answer": "Daily"}]})
+        self.assertEqual(self.do("revise", post=answered, of=1)[0], 200)
+        # An agent's revision comes in between, and the page is told what the owner has not seen
+        epic = self.seen()
+        self.desk.revise("agent", json.dumps({**made(epic, one={"scope": ["services/**"]}), "walks": [*made(epic, one={"scope": ["services/**"]})["walks"][:1], card("three")], "done": "It is done."}), 2)
+        status, got = self.do("revise", post=answered, of=2)
+        self.assertEqual((status, "revision 3" in got["refused"][0]), (409, True))
+        epic = self.seen()
+        self.assertEqual((epic["seen"]["done"], epic["seen"]["walks"]), (post()["done"], ["one", "two"]))
+        self.assertEqual([(w["name"], w["fresh"], w["seen"] and w["seen"]["scope"], w["card"]["questions"]) for w in epic["walks"]],
+                         [("one", False, card()["scope"], [{**asks, "answer": "Daily"}]), ("three", True, None, [])])
+        # @spec WORK-PAGE-074
+        self.assertIn("revision 3", self.do("send-back", epic="photos", of=2, text="No.")[1]["refused"][0])
+        self.assertEqual(self.do("send-back", epic="photos", of=3, text="No.")[0], 200)
+        epic = self.seen()
+        self.assertEqual((epic["seen"], [(w["fresh"], w["seen"]) for w in epic["walks"]]), (None, [(False, None), (False, None)]))
+
+    def test_a_card_of_the_first_release(self):
+        """It goes back as it was, or it would be another card."""
+        self.draft(card())
+        path = self.state / "record/epics/photos/post.json"
+        path.write_text(json.dumps(old_post("photos")))
+        walk, = self.seen()["walks"]
+        self.assertEqual((walk["posted"], walk["card"], walk["sha256"]), (old_card(), card(), card_hash(old_card())))
+
+    # @spec WORK-PAGE-063
+    def test_what_is_proposed(self):
+        self.desk.models = {**MODELS, "offered": ["opus"]}
+        self.desk.repos["lab"]["precise"] = ["films/**"]
+        self.draft(card(scope=["services/a"]), card("two", scope=["films/a"]), card("three", scope=["docs/x.md"]), card("four", scope=["etc/ssh/sshd_config"]))
+        self.assertEqual([w["review"] for w in self.seen()["walks"]], [{"kind": "standard", "path": None}, {"kind": "precise", "path": "films/a"}, {"kind": "light", "path": None},
+                                                                       {"kind": "security", "path": "etc/ssh/sshd_config"}])
+        self.assertEqual((self.view()["models"], self.view()["repos"]), ({**MODELS, "offered": ["opus"]}, ["lab"]))
+
+    # @spec WORK-PAGE-020, WORK-PAGE-021, WORK-PAGE-068
+    def test_an_addendum(self):
+        self.epic("photos", card(scope=["services/**"]))
+        self.started()
+        self.assertFalse(self.seen()["walks"][0]["amendable"])
+        ask = {"why": "It needs the network.", "changes": {"scope": ["services/**", "etc/ssh/**"]}}
+        self.runner.add("photos", "one", "proposed", by="agent", **ask)
+        epic = self.seen()
+        walk, old = epic["walks"][0], self.about()
+        self.assertEqual((epic["waiting"], walk["review"]["kind"], walk["proposal"]["card"]["scope"], walk["card"]["scope"]),
+                         ([{"walk": "one", "label": "addendum", "text": "It needs the network."}], "security", ask["changes"]["scope"], ["services/**"]))
+        self.do("note", epic="photos", walk="one", text="x")
+        self.assertEqual(self.do("decline", **old, text="No.")[0], 409)
+        self.assertEqual(self.do("decline", **self.about(), text="No.")[0], 200)
+        self.assertEqual((self.state_of(), self.last()["reason"], self.last()["by"]), ("running", "No.", "owner"))
+        self.runner.add("photos", "one", "failed", reason="It cannot be done.")
+        self.assertTrue(self.seen()["walks"][0]["amendable"])
+        self.assertEqual(self.do("propose", epic="photos", walk="one", why="Then with it.", changes={"merge_into": "x"})[0], 409)
+        self.assertEqual(self.do("propose", epic="photos", walk="one", **{**ask, "why": "Then with it."})[0], 200)
+        epic = self.seen()
+        walk = epic["walks"][0]
+        choice = {"card": walk["proposal"]["sha256"], "from": walk["sha256"], "asked": epic["asked"], "lands": epic["lands"], **{key: walk["agreed"][key] for key in ("mode", "preflight", "tool", "models", "way")},
+                  "review": "security", "verdict": (walk["risk"]["card"] or {"verdict": "none"})["verdict"]}
+        self.assertTrue(self.do("sign", epic="photos", walk="one", choice=choice, password="not the password")[1]["wrong_password"])
+        self.assertEqual(self.do("sign", epic="photos", walk="one", choice={**choice, "card": walk["sha256"]}, password=PASSWORD)[0], 409)
+        self.assertEqual(self.state_of(), "amending")
+        self.assertEqual(self.do("sign", epic="photos", walk="one", choice=choice, password=PASSWORD)[0], 200)
+        self.assertEqual((self.state_of(), self.seen()["walks"][0]["amendable"]), ("running", False))
+
+    # @spec WORK-PAGE-069, WORK-PAGE-073
+    def test_work_that_does_not_land(self):
+        self.epic("photos", card("one"), card("two", scope=["services/two"]), lands="together")
+        for kind, more in (("started", {"session": "s", "base": self.base}), ("handed-in", {"commit": self.base}), ("gathered", {"commit": self.base})):
+            self.runner.add("photos", "one", kind, **more)
+        self.assertEqual((self.seen()["waiting"], [w["gathered"] for w in self.seen()["walks"]]), ([], [True, False]))
+        with mock.patch.object(page, "LANDS_WITHIN", datetime.timedelta(seconds=-1)):
+            got, = self.seen()["waiting"]
+            self.assertEqual((got["walk"], got["label"], got["text"].endswith("It waits for: two.")), (None, "not landed", True))
+            self.do("trash", epic="photos")
+            self.assertEqual(self.seen()["waiting"], [])
+
+
 class Acting(Base):
     def kinds(self):
         return [(e["kind"], e["by"]) for e in self.record.epic("photos").events][1:]
@@ -262,14 +362,18 @@ class Acting(Base):
     # @spec WORK-PAGE-020, WORK-PAGE-022
     def test_approve(self):
         self.record.post(json.dumps(post("photos", walks=[card(scope=["services/**"])])).encode(), "agent")
-        walks = {"one": {"card": card_hash(self.record.epic("photos").walks["one"].card), "mode": "auto", "verdict": "none"}}
-        status, got = self.do("approve", epic="photos", walks=walks, password="not the password")
+        seen = self.view()["epics"][0]  # what the page itself has to go by
+        walks = {"one": {"card": seen["walks"][0]["sha256"], "asked": seen["asked"], "lands": seen["lands"], "mode": "auto", "verdict": "none", "preflight": "none",
+                         "review": seen["walks"][0]["review"]["kind"], "tool": "claude-code", "models": MODELS, "way": "merge"}}
+        status, got = self.do("approve", epic="photos", walks=walks, of=1, password="not the password")
         self.assertEqual((status, got["wrong_password"], self.kinds()), (409, True, []))
-        status, got = self.do("approve", epic="photos", walks={"one": {**walks["one"], "card": "0" * 64}}, password=PASSWORD)
+        status, got = self.do("approve", epic="photos", walks={"one": {**walks["one"], "card": "0" * 64}}, of=1, password=PASSWORD)
         self.assertEqual((status, "wrong_password" in got, self.kinds()), (409, False, []))
         with self.desk.changed:
             self.assertEqual(self.runner.jobs({}), [])
-        self.assertEqual(self.do("approve", epic="photos", walks=walks, password=PASSWORD)[0], 200)
+        status, got = self.do("approve", epic="photos", walks=walks, of=2, password=PASSWORD)
+        self.assertEqual((status, "revision 1" in got["refused"][0], self.kinds()), (409, True, []))
+        self.assertEqual(self.do("approve", epic="photos", walks=walks, of=1, password=PASSWORD)[0], 200)
         self.assertEqual(self.kinds(), [("approved", "owner")])
         with self.desk.changed:
             self.assertEqual([j["do"] for j in self.runner.jobs({})], ["start"])
@@ -279,8 +383,7 @@ class Acting(Base):
         self.run_walk(("asked", {"question": "Which?"}))
         old = self.about()
         self.do("note", epic="photos", walk="one", text="x")
-        for action, more in (("answer", {"text": "x"}), ("stop", {})):
-            self.assertEqual(self.do(action, **old, **more)[0], 409)
+        self.assertEqual(self.do("answer", **old, text="x")[0], 409)
         self.assertEqual(self.state_of(), "waiting")
         self.assertEqual(self.do("answer", **self.about(), text="hidden \u200b")[0], 409)
         self.assertEqual(self.do("answer", **self.about(), text="The second.")[0], 200)
@@ -288,7 +391,7 @@ class Acting(Base):
         self.hand({"services/.envrc": "x\n"})
         self.assertEqual(self.do("return", **self.about(), text="Leave it out.")[0], 200)
         self.assertEqual(self.state_of(), "running")
-        self.assertEqual(self.do("stop", **self.about())[0], 200)
+        self.assertEqual(self.do("stop", epic="photos", walk="one")[0], 200)
         self.assertEqual(self.state_of(), "stopped")
         for action, state in (("trash", "trashed"), ("restore", "needs-owner"), ("close", "closed")):
             self.assertEqual(self.do(action, epic="photos")[0], 200)

@@ -12,7 +12,7 @@ from unittest import mock
 from lid_homelab import approval
 from lid_homelab.approval import Approval, WrongPassword
 from lid_homelab.record import Record, Refused, card_hash
-from tests.test_record import card, post
+from tests.test_record import AGREED, MODELS, card, old_card, old_post, post, question
 
 PASSWORD = "correct horse \\ 'battery\" é"
 OTHER = "another password"
@@ -44,7 +44,8 @@ class Base(unittest.TestCase):
         self.record.post(json.dumps(post(walks=list(self.cards.values()))).encode(), "agent")
 
     def chosen(self, **modes):
-        return {walk: {"card": card_hash(self.cards[walk]), "mode": mode, "verdict": "none"} for walk, mode in modes.items()}
+        asked = card_hash({key: post()[key] for key in ("request", "done")})
+        return {walk: {**AGREED, "asked": asked, "card": card_hash(self.cards[walk]), "lands": "each", "mode": mode, "verdict": "none"} for walk, mode in modes.items()}
 
     def approve(self, password=PASSWORD, epic="photo-backup", **modes):
         return self.approval.approve(password, epic, self.chosen(**modes))
@@ -182,9 +183,9 @@ class Approving(Base):
         self.assertEqual(self.files(), [f"{name}.json", f"{name}.sig"])
         said = json.loads((self.root / f"record/epics/photo-backup/approvals/{name}.json").read_text())
         self.assertEqual({k: said[k] for k in ("format", "kind", "id", "epic", "walks")},
-                         {"format": 1, "kind": "approve", "id": name, "epic": "photo-backup", "walks": self.chosen(one="auto", two="manual")})
-        got = [(e["walk"], e["mode"], e["approval"], e["by"]) for e in self.record.epic("photo-backup").events[1:]]
-        self.assertEqual(got, [("one", "auto", name, "owner"), ("two", "manual", name, "owner")])
+                         {"format": 2, "kind": "approve", "id": name, "epic": "photo-backup", "walks": self.chosen(one="auto", two="manual")})
+        got = [{k: v for k, v in e.items() if k != "at"} for e in self.record.epic("photo-backup").events[1:]]
+        self.assertEqual(got, [{**AGREED, "kind": "approved", "by": "owner", "walk": walk, "mode": mode, "verdict": "none", "approval": name} for walk, mode in (("one", "auto"), ("two", "manual"))])
         self.assertEqual([self.approval.holds("photo-backup", w) for w in ("one", "two")], ["auto", "manual"])
 
     # @spec WORK-APPROVAL-007
@@ -196,8 +197,11 @@ class Approving(Base):
     # @spec WORK-APPROVAL-021, WORK-APPROVAL-022
     def test_all_or_none(self):
         good = self.chosen(one="auto")
-        other = {"card": card_hash({**self.cards["two"], "change": "x"}), "mode": "auto", "verdict": "none"}
-        for chosen in ({}, {**good, "three": good["one"]}, {**good, "two": {**self.chosen(two="auto")["two"], "mode": "fast"}},
+        other = {**good["one"], "card": card_hash({**self.cards["two"], "change": "x"})}
+        two = self.chosen(two="auto")["two"]
+        wrong = [{**good, "two": {**two, **more}} for more in ({"review": "deep"}, {"tool": "another"}, {"models": {**MODELS, "driver": "a b"}}, {"models": {"driver": "opus"}}, {"models": None},
+                                                               {"lands": "together"}, {"asked": "0" * 64}, {"preflight": "passed"}, {"way": "push"}, {"more": 1})] + [{**good, "two": {k: v for k, v in two.items() if k != key}} for key in two]
+        for chosen in (*wrong, {}, {**good, "three": good["one"]}, {**good, "two": {**self.chosen(two="auto")["two"], "mode": "fast"}},
                        {**good, "two": other}, {**good, "two": {"mode": "auto"}}, {"one": {**good["one"], "verdict": "auto"}}, {**good, "two": None}, None):
             with self.subTest(chosen), self.assertRaises(Refused):
                 self.approval.approve(PASSWORD, "photo-backup", chosen)
@@ -209,6 +213,97 @@ class Approving(Base):
             self.approve(one="auto", two="auto")
         self.assertEqual(self.events(), ["posted", "approved"])
         self.assertIsNone(self.approval.holds("photo-backup", "one"))
+
+    # @spec WORK-APPROVAL-025
+    def test_with_an_open_question(self):
+        self.cards["one"] = card(questions=[question("Which disk?"), question("How often?", answer="Daily.")])
+        self.record.revise(json.dumps(post(walks=list(self.cards.values()))).encode(), "owner", 1)
+        with self.assertRaises(Refused) as e:
+            self.approve(one="auto", two="auto")
+        self.assertIn("Which disk?", str(e.exception))
+        self.assertEqual(self.files(), [])
+        self.approve(two="auto")
+
+    # @spec WORK-APPROVAL-028
+    def test_what_was_asked_is_signed(self):
+        """An agent can write the request anew and leave every card as it is."""
+        shown = self.chosen(one="auto", two="auto")
+        self.record.revise(json.dumps(post(walks=list(self.cards.values()), done="Whatever.")).encode(), "agent", 1)
+        with self.assertRaises(Refused) as e:
+            self.approval.approve(PASSWORD, "photo-backup", shown)
+        self.assertIn("asked", str(e.exception))
+        asked = self.record.epic("photo-backup").asked
+        self.assertEqual(asked, card_hash({"request": post()["request"], "done": "Whatever."}))
+        self.approval.approve(PASSWORD, "photo-backup", {walk: {**choice, "asked": asked} for walk, choice in shown.items()})
+        file = self.root / "record/epics/photo-backup/revisions/2.json"
+        file.write_text(file.read_text().replace("Whatever.", "Something else."))
+        self.assertIsNone(self.approval.holds("photo-backup", "one"))
+
+    # @spec WORK-APPROVAL-030
+    def test_a_card_that_was_changed_and_changed_back(self):
+        self.approve(one="auto")
+        self.add("failed", reason="It stopped.")
+        for of, change in enumerate(("Something else.", self.cards["one"]["change"]), 1):
+            self.record.revise(json.dumps(post(walks=[{**self.cards["one"], "change": change}, self.cards["two"]])).encode(), "agent", of)
+        self.assertIsNone(self.approval.holds("photo-backup", "one"))
+
+    # @spec WORK-APPROVAL-029
+    def test_the_acceptance_of_a_landing_names_every_walk(self):
+        self.hold()
+        cards = {name: card_hash(c) for name, c in self.cards.items()}
+        number = self.approval.accept(PASSWORD, "photo-backup", "one", cards["one"], COMMIT, TIP, TREE, {"two": cards["two"]})
+        said = json.loads((self.root / f"record/epics/photo-backup/approvals/{number}.json").read_text())["walks"]
+        self.assertEqual({name: s.pop("card") for name, s in said.items()}, cards)
+        self.assertEqual(said["one"], said["two"])
+        self.assertEqual(self.approval.accepted("photo-backup", "one"), {(TIP, TREE)})
+
+    # @spec WORK-APPROVAL-026
+    def test_what_lands_together_is_approved_whole(self):
+        self.record.revise(json.dumps(post(walks=list(self.cards.values()), lands="together")).encode(), "owner", 1)
+
+        def approve(lands, **modes):
+            return self.approval.approve(PASSWORD, "photo-backup", {w: {**c, "lands": lands} for w, c in self.chosen(**modes).items()})
+        for lands, modes in (("each", {"one": "auto", "two": "auto"}), ("together", {"one": "auto"})):
+            with self.assertRaises(Refused) as e:
+                approve(lands, **modes)
+            self.assertIn("together", str(e.exception))
+        self.assertEqual(self.files(), [])
+        approve("together", one="auto", two="auto")
+        self.assertEqual(self.approval.holds("photo-backup", "one"), "auto")
+        self.add("stopped")
+        approve("together", one="auto")  # the other is not a draft any more
+
+    def propose(self, **changes):
+        self.add("proposed", why="It needs more.", changes=changes)
+        walk = self.record.epic("photo-backup").walks["one"]
+        return {**self.chosen(one="auto")["one"], "from": walk.sha256, "card": walk.proposal["sha256"]}
+
+    # @spec WORK-APPROVAL-027, WORK-APPROVAL-034
+    def test_an_addendum(self):
+        first = self.approve(one="auto")
+        self.add("started", session="s", base=COMMIT)
+        good = self.propose(validate="Look.")
+        before = (self.events(), self.files())
+        for more in ({"from": "0" * 64}, {"asked": "0" * 64}, {"card": good["from"]}, {"verdict": "auto"}, {"lands": "together"}, {"mode": "fast"}, {"more": 1}):
+            with self.subTest(more), self.assertRaises(Refused):
+                self.approval.amend(PASSWORD, "photo-backup", "one", {**good, **more})
+        with self.assertRaises(Refused):
+            self.approval.amend(PASSWORD, "photo-backup", "two", good)
+        with self.assertRaises(WrongPassword):
+            self.approval.amend(OTHER, "photo-backup", "one", good)
+        self.assertEqual((self.events(), self.files()), before)
+        name = self.approval.amend(PASSWORD, "photo-backup", "one", {**good, "mode": "manual"})
+        said = json.loads((self.root / f"record/epics/photo-backup/approvals/{name}.json").read_text())
+        self.assertEqual((said["format"], said["kind"], said["walks"]), (2, "amend", {"one": {**good, "mode": "manual"}}))
+        self.assertEqual((self.events()[-1], self.approval.holds("photo-backup", "one")), ("amended", "manual"))
+        events = self.root / "record/epics/photo-backup/events.jsonl"
+        kept = events.read_text()
+        for one, other in ((f'"approval": "{name}"', f'"approval": "{first}"'), ('"validate": "Look."', '"validate": "Do not look."'), ('"mode": "manual"', '"mode": "auto"')):
+            self.assertIn(one, kept)
+            events.write_text(kept.replace(one, other))
+            self.assertIsNone(self.approval.holds("photo-backup", "one"), one)
+        events.write_text(kept)
+        self.assertEqual(self.approval.holds("photo-backup", "one"), "manual")
 
     # @spec WORK-APPROVAL-023, WORK-APPROVAL-032
     def test_accept(self):
@@ -255,8 +350,24 @@ class Holding(Base):
         self.assertIsNone(self.approval.holds("photo-backup", "three"))
         self.assertIsNone(self.approval.holds("nothing", "one"))
         path = self.root / "record/epics/photo-backup/post.json"
-        path.write_text(path.read_text().replace("Add a timer.", "Remove a timer."))
+        good = path.read_text()
+        for was, now in (("Add a timer.", "Remove a timer."), ('"lands": "each"', '"lands": "together"'), (json.dumps(self.record.epic("photo-backup").post["request"]), '"Another thing."')):
+            path.write_text(good.replace(was, now))
+            self.assertNotEqual(path.read_text(), good)
+            self.assertIsNone(self.approval.holds("photo-backup", "one"), was)
+
+    # @spec WORK-APPROVAL-036
+    def test_half_an_approval(self):
+        """The machine went down while it was written: nothing starts on a part of what was signed."""
+        events = self.root / "record/epics/photo-backup/events.jsonl"
+        self.approve(one="auto", two="auto")
+        good = events.read_text()
+        self.assertEqual([self.approval.holds("photo-backup", w) for w in ("one", "two")], ["auto", "auto"])
+        events.write_text("".join(good.splitlines(keepends=True)[:-1]))
         self.assertIsNone(self.approval.holds("photo-backup", "one"))
+        self.add("failed", reason="Its approval does not hold.")
+        self.approve(one="auto", two="auto")
+        self.assertEqual(self.approval.holds("photo-backup", "one"), "auto")
 
     # @spec WORK-APPROVAL-030
     def test_a_fault_that_passes(self):
@@ -304,8 +415,8 @@ class Holding(Base):
             "altered": (good.replace(b'"auto"', b'"auto" '), good_sig), "no signature": (good, b""),
             "another key": (good, signed(good, key=foreign)), "another namespace": (good, signed(good, namespace="file")),
         }
-        for what, change in (("another epic", {"epic": "other"}), ("another kind", {"kind": "accept"}), ("another id", {"id": "0" * 32}),
-                             ("another format", {"format": 2}), ("another walk", {"walks": {"two": doc["walks"]["one"]}}),
+        for what, change in (("another epic", {"epic": "other"}), ("another kind", {"kind": "accept"}), ("an addendum", {"kind": "amend"}), ("another id", {"id": "0" * 32}),
+                             ("another format", {"format": 1}), ("a later format", {"format": 3}), ("another walk", {"walks": {"two": doc["walks"]["one"]}}),
                              ("one key more", {"more": 1}), ("no walks", {"walks": []})):
             text = json.dumps({**doc, **change}, sort_keys=True, separators=(",", ":")).encode()
             cases[what] = (text, signed(text))
@@ -326,8 +437,27 @@ class Holding(Base):
         self.record.post(json.dumps(post("other", walks=list(self.cards.values()))).encode(), "agent")
         name = self.approve(one="auto")
         shutil.copytree(self.folder(), self.folder("other"))
-        self.record.add("other", {"kind": "approved", "by": "owner", "walk": "one", "mode": "auto", "approval": name, "verdict": "none"})
+        self.record.add("other", {**AGREED, "kind": "approved", "by": "owner", "walk": "one", "approval": name, "verdict": "none"})
         self.assertIsNone(self.approval.holds("other", "one"))
+
+    # @spec WORK-APPROVAL-035
+    def test_a_statement_of_the_first_release(self):
+        """It holds for a card and an event of that release, and lends nothing to one of today's form."""
+        for name, cards, holds in (("old", [old_card()], "auto"), ("new", [card()], None)):
+            self.record.post(json.dumps(post(name)).encode(), "owner")
+            folder = self.root / "record/epics" / name
+            if holds:
+                (folder / "post.json").write_text(json.dumps(old_post(name)))
+            walk = self.record.epic(name).walks["one"]
+            number, said, _ = self.approval.sign_as(PASSWORD, name, "approve", 1, {"one": {"card": walk.sha256, "mode": "auto", "verdict": "none"}})
+            self.assertEqual(json.loads(said)["format"], 1)
+            event = {"kind": "approved", "by": "owner", "walk": "one", "mode": "auto", "verdict": "none", "approval": number}
+            self.record.add(name, event)
+            self.assertEqual(self.approval.holds(name, "one"), holds)
+            if not holds:
+                events = folder / "events.jsonl"
+                events.write_text("\n".join([events.read_text().splitlines()[0], json.dumps({**AGREED, **event, "at": "2026-12-23T10:00:00Z"})]) + "\n")
+                self.assertIsNone(self.approval.holds(name, "one"))
 
 
 if __name__ == "__main__":

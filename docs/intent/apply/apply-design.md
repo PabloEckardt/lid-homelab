@@ -15,7 +15,7 @@ An undo that somebody wrote is only as good as they made it. So the program does
 
 ## A change
 
-A walk that changes the machine ships a *change*: the folder `changes/<epic>/<walk>/` in the lab repo. A walk's own folder is always in its scope.
+A walk that changes the machine ships a *change*: the folder `changes/<epic>/<walk>/` in the repo that the walk is for. A walk's own folder is always in its scope. A change is for the main machine, whichever machine its walk's session runs on.
 
 | File | Holds |
 |---|---|
@@ -35,7 +35,7 @@ A change is checked when the work is handed in. Work whose change is not sound i
 
 **A safe place** is one that nobody but root can make lead elsewhere. Every folder on the way to a touched path has to be a real folder, belong to root and be closed to writing by others. Otherwise an account that owns one of them could put a link there while root writes through it, and have a file of root's replaced. A folder that belongs to a service or a person can itself be touched, as a whole, and nothing inside it can. The desk looks at this when work is handed in, so that the session can put it right, and the helper before it saves and again before it puts anything back.
 
-**The package** is the change as one JSON text with sorted keys: the epic, the walk, the merge commit, the three scripts, `touches`, and each file that is used, with its text and whether it is a program. It is made from the merge commit, so that nothing that comes later is in it. Its SHA-256 is what the owner signs.
+**The package** is the change as one JSON text with sorted keys: the epic, the walk, the repo, the machine it is for, the merge commit, the three scripts, `touches`, and each file that is used, with its text and whether it is a program. It is made from the merge commit, so that nothing that comes later is in it. Its SHA-256 is what the owner signs.
 
 ## On the page
 
@@ -47,7 +47,7 @@ The owner can set a change aside instead, which needs no password and can be tak
 
 Each apply is one change. Until the risk check is trusted, each needs the owner (`docs/high-level-design.md` § Calibrated before trusted).
 
-**Order.** A change is refused when a walk that was merged later touches one of the same paths and has been applied: this one would put older things in its place. Which was merged later is told by the lab repo's history, and by the time of the merge for two that went into different branches. In the same way, a change is not undone while one that was applied after it, and touches one of the same paths, is applied: what was saved before the first is older than what the second one built on.
+**Order.** A change is refused when a walk that was merged later touches one of the same paths and has been applied: this one would put older things in its place. Which was merged later is told by the repo's history, and by the time of the merge for two that went into different branches or repos. Of two that landed together, the one whose work was gathered later is the later one. What an applied change touches is read from its repo, and from the root helper where that repo is gone or away. In the same way, a change is not undone while one that was applied after it, and touches one of the same paths, is applied: what was saved before the first is older than what the second one built on.
 
 ## The root helper
 
@@ -57,7 +57,7 @@ Each apply is one change. Until the risk check is trusted, each needs the owner 
 
 - the signature verifies against the helper's own copy of the owner's public key;
 - the statement is an `apply` or an `undo`, for one walk, signed within the last ten minutes, and its id has not been used;
-- the package has the SHA-256 that was signed, and names the same epic and walk;
+- the package has the SHA-256 that was signed, and names the same epic and walk, and `main` as its machine;
 - nothing else is being carried out.
 
 The helper keeps its copy of the public key where only root can write, and never takes one from whoever asks it for something: a program running as the owner could then be first with a key of its own. The owner gives it the key with `sudo lid-homelab trust`, once after setting the password on the page, and again after setting a new one because the old one was lost. The command asks for the password on the page, and takes the key only when its file is encrypted in the way the page does it, that password opens it, and another one does not. A key's file can ask for a password and take any. So a key that such a program has put in the owner's folder is not taken either. Until then the page says what to run, and asks for no password.

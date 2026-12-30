@@ -11,6 +11,10 @@ Design: `desk-design.md`. Code: `lid_homelab/desk.py`. Tests: `tests/test_desk.p
 - [x] **WORK-DESK-007**: While an account has 32 connections open, the desk shall refuse a further one of that account and go on serving the other account.
 - [x] **WORK-DESK-008**: The desk shall carry out one change at a time, and a request that waits shall not hold up others.
 - [x] **WORK-DESK-009**: When a waiting request has nothing to be told for 60 seconds, or 15 for `next`, the desk shall answer that there is nothing yet.
+- [x] **WORK-DESK-019**: When a program follows an epic, the desk shall answer with the epic once the owner has caused an event of it after the number of events that the program names.
+- [x] **WORK-DESK-020**: When `lid-homelab draft` is run, it shall print the epic's post as it now is, its revision, the number of its last event, each walk's state and what the owner has said since an agent last revised it, or since the event that `--after` names; with `--wait`, once there is such an event of the owner's.
+- [x] **WORK-DESK-021**: When `lid-homelab revise` is run, it shall have the desk revise the epic that the file names from the revision that is given, and print the revision that resulted.
+- [x] **WORK-DESK-022**: When the epic is revised by a command, the desk shall record the revision as an agent's, also when the owner's account ran it.
 - [x] **WORK-DESK-010**: When something a waiting request waits for happens, the desk shall answer that request at once.
 - [x] **WORK-DESK-011**: When an epic is posted, the desk shall record as its poster the account that asked.
 - [x] **WORK-DESK-012**: If another process is writing the record, then the desk shall end at its start with the reason.

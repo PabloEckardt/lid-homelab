@@ -19,11 +19,13 @@ They are short on purpose. A long session loses the end of a long text, and an a
 
 Used when an owner asks for an epic to be posted. What it settles:
 
-- **Only when asked.** An agent may offer. It posts when the owner says so, once for each epic.
+- **Only when asked.** An agent may offer. It posts when the owner says so, once for each epic. It revises a draft when the owner has sent it back or asks for it.
+- **It stays with its draft.** After posting it waits for the owner's word on the page, revises, and stops when the epic is approved.
 - **The request is the owner's words**, copied and not improved. The page shows it as theirs.
 - **One checkable change to a walk**, small enough to be read at one sitting.
 - **The scope names every file the change must touch**, its design documents included, and nothing for good measure. Work outside it is returned, so the agent reads the repo before it writes the card.
-- **What is not settled is said to the owner**, not decided in a card.
+- **What is not settled is a question on the card**, with the answers to pick from and what follows from each, and not decided by the agent. The owner answers on the draft.
+- **A check that fails today** is named for each thing that only the change can bring about. A check that passes before the walk has begun does not show that it was done.
 - **A lab repo without a commit is not a lab yet.** The owner has to go through the interview first, in a terminal and as themselves. An agent that is not told so sends them to run it inside the session, where it cannot work.
 
 ## `walk`
@@ -37,7 +39,7 @@ Used by the session the hands start. It relies on LID's own skill for how a phas
 
 **In `manual` mode** the owner attends in the session itself, and LID's stops stay as they are.
 
-**It asks** when the answer is the owner's to give: the card can be read in two ways that lead to different work, the change needs something outside its scope, it would go against a design document, or it cannot be undone. It asks one question, with the choices and what follows from each. It does not ask what it can find out.
+**It asks** when the answer is the owner's to give: the card can be read in two ways that lead to different work, it would go against a design document, or it cannot be undone. Where the card says `narrow`, it takes the narrower of two readings instead and writes that down. **It proposes an addendum** when the change needs a file outside its scope or its checks are wrong, since an answer in words does not widen what the desk lets through. It asks one question, with the choices and what follows from each. It does not ask what it can find out.
 
 **It leaves no report file.** The message of its last commit says what was changed, how it was checked and with what result, and what was left. It is kept with the work for as long as the repo is.
 
@@ -49,9 +51,9 @@ Used by a walk's session when something has to happen on the machine. It says wh
 
 | Decision | Chosen | Alternatives Considered | Rationale |
 |---|---|---|---|
-| Length | Under 700 words each | Every case spelled out, with files to read at each stage | The desk enforces what must hold. What remains is judgement, which more words do not improve. |
+| Length | Under 700 words each, beside its examples | Every case spelled out, with files to read at each stage | The desk enforces what must hold. What remains is judgement, which more words do not improve. |
 | Reviews | Two, of the design and of the whole | One at each of LID's six stops | Most of what a review finds shows up in the design or in the finished diff. Each review costs the owner's tokens. |
-| Which models review | The session's own | One named on the card | Named models go out of date in a record that is kept for years. |
+| Which models review | Those the owner signed | The session's own | The owner pays for them. A record that is kept for years says what was used at the time. |
 | The walk's report | The last commit's message | A folder of files for each walk | Files would have to be in every card's scope, and pile up in the owner's repo. |
 
 ## Open Questions & Future Decisions

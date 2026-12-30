@@ -1,4 +1,4 @@
-"""Take a walk's work into the lab repo: judge it in quarantine, fetch it, merge it. Runs as the owner.
+"""Take a walk's work into the repo it is for: judge it in quarantine, fetch it, merge it. Runs as the owner.
 
 Nothing here checks out or runs what the work brings, and git's hooks are off throughout.
 Design: docs/intent/work/runner/runner-design.md, "Taking work back" and "Merging"
@@ -22,8 +22,11 @@ SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "t
         "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "submodule.recurse=false", "-c", "gc.auto=0",
         "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "merge.verifySignatures=false", "-c", "core.quotePath=false", "-c", "merge.directoryRenames=false",
         "-c", "core.bigFileThreshold=50m")
-OBEYED_PARTS = {".claude", ".vscode", ".idea", ".devcontainer", ".husky", ".githooks"}
-OBEYED_NAMES = {"claude.md", "claude.local.md", "agents.md", ".mcp.json", ".envrc", ".gitattributes", ".gitmodules", ".gitconfig"}
+# In small letters. Those of a build server run with the repo's secrets as soon as the owner pushes.
+OBEYED_PARTS = {".claude", ".vscode", ".idea", ".devcontainer", ".husky", ".githooks", ".github", ".gitlab", ".gitea", ".forgejo", ".circleci", ".woodpecker"}
+OBEYED_NAMES = {"claude.md", "claude.local.md", "agents.md", ".mcp.json", ".envrc", ".gitattributes", ".gitmodules", ".gitconfig", ".lfsconfig", ".gitlab-ci.yml",
+                ".woodpecker.yml", ".pre-commit-config.yaml", "lefthook.yml", ".lefthook.yml", "jenkinsfile"}
+ROOT = 0
 LINK, SUBMODULE, NOTHING = "120000", "160000", "000000"
 MOST_COMMITS = 1000
 LARGE = 200 * 1024 * 1024
@@ -96,11 +99,28 @@ class Verdict:
         self.returned, self.held, self.tip, self.tree, self.blocked = returned, held, tip, tree, blocked
 
 
-class Lab:
-    """The lab repo. With `objects`, git writes to that folder and only reads the repo, and sees both."""
+def gathering(epic):
+    """The ref with the joined work of an epic whose walks land together."""
+    return f"refs/lid-homelab/epic/{epic}"
 
-    def __init__(self, repo, objects=None):
-        self.repo, self.env, self.said = Path(repo), {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, ""
+
+def full(name):
+    """The whole name of a ref: a branch is given by its own."""
+    return name if name.startswith("refs/") else f"refs/heads/{name}"
+
+
+def called(name):
+    return "the work that is gathered" if name.startswith("refs/") else name
+
+
+class Lab:
+    """The lab repo, or another one that walks are for. With `objects`, git writes to that folder and only reads the repo, and sees both.
+
+    Where something goes into is the name of a branch, or an epic's gathering ref."""
+
+    def __init__(self, repo, objects=None, others=None):
+        """others: {account: (its number, its groups)} of those that must not be able to write to the repo."""
+        self.repo, self.others, self.env, self.said = Path(repo), others, {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, ""
         if objects:
             real = self.text("rev-parse", "--path-format=absolute", "--git-path", "objects")
             self.env |= {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": quoted(real)}
@@ -156,10 +176,23 @@ class Lab:
     def is_there(self):
         return (self.repo / ".git").exists() or (self.repo / "HEAD").exists()
 
+    # @spec WORK-RUNNER-012
+    def problem(self):
+        """Why this repo is not to be used, or None. git runs what a repo's settings name, and it would run as the owner."""
+        if not self.others or not self.is_there():
+            return None
+        try:
+            if why := open_to([str(self.repo)], self.others) or open_to([folder for folder, _ in self.worktrees()], self.others):
+                return why
+            places = sorted({self.text("rev-parse", "--path-format=absolute", what) for what in ("--git-dir", "--git-common-dir")})
+            return open_to(places, self.others) or open_to([entry.path for place in places for entry in os.scandir(place)], self.others, above=False)
+        except (OSError, NotTaken) as e:
+            return f"who can write to the repo {self.repo} cannot be told: {e}"
+
     def tip(self, branch):
-        code, out = self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}", ok=(0, 1, 128))
+        code, out = self.git("rev-parse", "--verify", "--quiet", f"{full(branch)}^{{commit}}", ok=(0, 1, 128))
         if code:
-            raise NotTaken(f"the lab repo {self.repo} has no branch {branch}" if self.repo.is_dir() else f"there is no lab repo at {self.repo}")
+            raise NotTaken(f"the repo {self.repo} has no branch {branch}" if self.repo.is_dir() else f"there is no repo at {self.repo}")
         return out.decode().strip()
 
     # @spec WORK-RUNNER-004
@@ -167,23 +200,33 @@ class Lab:
         """NotTaken when a walk into this branch could not start."""
         self.tip(branch)
         if self.git("symbolic-ref", "-q", f"refs/heads/{branch}", ok=(0, 1, 128))[0] == 0:
-            raise NotTaken(f"{branch} is only another name for a branch in the lab repo {self.repo}; give that branch's own name")
+            raise NotTaken(f"{branch} is only another name for a branch in the repo {self.repo}; give that branch's own name")
         if self.text("rev-parse", "--is-shallow-repository") == "true":
-            raise NotTaken(f"the lab repo {self.repo} is a shallow clone; run git fetch --unshallow in it")
+            raise NotTaken(f"the repo {self.repo} is a shallow clone; run git fetch --unshallow in it")
 
     def has(self, branch, commit):
         """Whether this commit is on the branch."""
         return is_commit(commit) and self.git("merge-base", "--is-ancestor", commit, self.tip(branch), ok=(0, 1, 128))[0] == 0
 
     # @spec WORK-RUNNER-003
-    def give(self, branch, file):
-        """Write a bundle of this branch alone into an open file. Returns the commit it stands at there."""
-        self.tip(branch)
-        self.git("bundle", "create", "-q", "-", f"refs/heads/{branch}", out=file, limit=600)
+    def give(self, into, file):
+        """Write a bundle of these branches or gathering refs alone into an open file. Returns the commit that each stands at there."""
+        for name in into:
+            self.tip(name)
+        self.git("bundle", "create", "-q", "-", *map(full, into), out=file, limit=600)
         file.seek(0)
-        head = next(line for line in iter(file.readline, b"") if not line.startswith((b"#", b"@", b"-")))
+        heads = {}
+        while (line := file.readline()) != b"\n":
+            if not line.startswith((b"#", b"@", b"-")):
+                commit, name = line.decode().split()
+                heads[name] = commit
         file.seek(0, 2)
-        return head.split()[0].decode()
+        return [heads[full(name)] for name in into]
+
+    # @spec WORK-RUNNER-071, WORK-RUNNER-078
+    def follow(self, epic, where):
+        """Have an epic's gathering ref stand where a branch does, or at a commit."""
+        self.git("update-ref", "-m", f"lid-homelab: as {where}", gathering(epic), where if is_commit(where) else self.tip(where))
 
     # ---- Work that comes back ----
 
@@ -224,30 +267,36 @@ class Lab:
 
     # @spec WORK-RUNNER-042, WORK-RUNNER-043, WORK-RUNNER-044, WORK-RUNNER-045, WORK-RUNNER-046, WORK-RUNNER-047, WORK-RUNNER-048, WORK-RUNNER-049
     # @spec WORK-RUNNER-052, WORK-RUNNER-053
-    def judge(self, commit, base, scope, into, mode):
-        """What becomes of the work. Both what its commits did and what the merge would do to the branch are held to the card."""
+    # @spec WORK-RUNNER-075, WORK-RUNNER-076
+    def judge(self, commit, base, scope, into, mode, gathered=None):
+        """What becomes of the work. Both what its commits did and what the merge would do to the branch are held to the card.
+        gathered: for work that lands an epic, the commit with all that is gathered. All of that is judged then, and none needs to be added."""
         tip, returned, held, blocked = self.tip(into), [], [], []
-        if self.git("merge-base", "--is-ancestor", base, commit, ok=(0, 1))[0]:
-            return Verdict(["the work does not descend from the commit the walk started from"], held)
-        own = self.text("rev-list", f"--max-count={MOST_COMMITS + 1}", commit, f"^{base}", f"^{tip}").split()
-        if not own:
-            return Verdict([f"there is no commit beyond where the walk started that is not on {into} already"], held)
+        if self.git("merge-base", "--is-ancestor", gathered or base, commit, ok=(0, 1))[0]:
+            return Verdict(["it lacks some of the work that is gathered; refresh, and merge what that brings" if gathered else
+                            "the work does not descend from the commit the walk started from"], held)
+        own = self.text("rev-list", f"--max-count={MOST_COMMITS + 1}", commit, f"^{gathered or base}", f"^{tip}").split()
+        if not own and not gathered:
+            return Verdict([f"there is no commit beyond where the walk started that is not in {called(into)} already"], held)
         if len(own) > MOST_COMMITS:
             return Verdict([f"it has more than {MOST_COMMITS} commits; join them into fewer"], held)
+        if gathered:
+            own = self.text("rev-list", commit, f"^{tip}").split()
         code, tree, conflicts = self.try_merge(tip, commit)
         changes = self.commits_change(own) | (set() if code else self.differ(tip, tree))
         outside = {path for path, _, _ in changes if not in_scope(path, scope)}
         if outside:
             returned.append(f"these files are outside the card's scope: {names(outside)}")
         if code:
-            returned.append(f"it does not merge into {into} as it is now; these files conflict: {names(conflicts)}")
+            returned.append(f"it does not merge into {called(into)} as it is now; these files conflict: {names(conflicts)}")
         if mode == "manual":
             held.append("you guide this walk, so its work waits for your review")
         obeyed = {path for path, _, _ in changes if is_obeyed(path)}
         if obeyed:
             held.append(f"it changes files that other programs run or follow by themselves: {names(obeyed)}")
         sizes = self.sizes({blob for _, kind, blob in changes if kind not in (SUBMODULE, NOTHING)})
-        leading = {path for path, kind, blob in changes if kind == SUBMODULE or kind == LINK and (sizes[blob] > 4096 or self.leads_out(path, blob))}
+        targets = self.targets({blob for _, kind, blob in changes if kind == LINK and sizes[blob] <= 4096})
+        leading = {path for path, kind, blob in changes if kind == SUBMODULE or kind == LINK and (blob not in targets or leads_out(path, targets[blob]))}
         if leading:
             held.append(f"it adds submodules, or links that lead out of the repo or into its .git: {names(leading)}")
         written = sum(sizes.get(blob, 0) for _, _, blob in changes)  # one object may stand under many names
@@ -280,15 +329,14 @@ class Lab:
         out = self.git("cat-file", "--batch-check=%(objectname) %(objectsize)", data="".join(b + "\n" for b in blobs).encode())[1].decode()
         return {name: int(size) for name, size in (line.split() for line in out.splitlines())}
 
-    def leads_out(self, path, blob):
-        """A link's folder is a real one, so its leading `..` mean what they say. One after a name may be behind another link."""
-        target = self.git("cat-file", "blob", blob)[1].decode(errors="surrogateescape")
-        parts = [p for p in target.split("/") if p not in ("", ".")]
-        while parts and parts[0] == "..":
-            parts.pop(0)
-        where = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-        return (target.startswith("/") or ".." in parts or where in ("..", ".") or where.startswith("../")
-                or where.split("/")[0].lower() == ".git")
+    def targets(self, blobs):
+        """{object: where the link that it is leads}, of small objects, read in one go."""
+        out, found = self.git("cat-file", "--batch", data="".join(b + "\n" for b in blobs).encode())[1] if blobs else b"", {}
+        while out:
+            head, _, out = out.partition(b"\n")
+            name, _, size = head.decode().split()
+            found[name], out = out[:int(size)].decode(errors="surrogateescape"), out[int(size) + 1:]
+        return found
 
     def try_merge(self, tip, commit):
         """(0, tree, []) or (1, None, the files that conflict)."""
@@ -296,21 +344,22 @@ class Lab:
         tree, *files = out.decode(errors="surrogateescape").split("\0")
         return (1, None, [f for f in files if f]) if code else (0, tree, [])
 
-    def checked_out(self, branch):
-        """The folder this branch is checked out in, the repo's own or another worktree of it, or None."""
+    def worktrees(self):
+        """[(folder, the full name of the branch that is checked out there, or None)] of the repo's own checkout and its other worktrees, where they are there."""
         _, out = self.git("worktree", "list", "--porcelain", "-z")
-        for part in out.decode(errors="surrogateescape").split("\0\0"):
-            fields = dict(line.partition(" ")[::2] for line in part.split("\0") if line)
-            if fields.get("branch") == f"refs/heads/{branch}" and "bare" not in fields and os.path.isdir(fields["worktree"]):
-                return fields["worktree"]
-        return None
+        found = [dict(line.partition(" ")[::2] for line in part.split("\0") if line) for part in out.decode(errors="surrogateescape").split("\0\0")]
+        return [(fields["worktree"], fields.get("branch")) for fields in found if fields and "bare" not in fields and os.path.isdir(fields["worktree"])]
+
+    def checked_out(self, branch):
+        """The folder this branch is checked out in, or None."""
+        return next((folder for folder, there in self.worktrees() if there == full(branch)), None)
 
     def is_rebased(self, branch):
         """Whether a rebase of this branch is under way, in any worktree. The branch then is checked out nowhere."""
         common = Path(self.text("rev-parse", "--path-format=absolute", "--git-common-dir"))
         for file in (*common.glob("rebase-*/head-name"), *common.glob("worktrees/*/rebase-*/head-name")):
             with contextlib.suppress(OSError):
-                if file.read_text(errors="replace").strip() == f"refs/heads/{branch}":
+                if file.read_text(errors="replace").strip() == full(branch):
                     return True
         return False
 
@@ -356,7 +405,7 @@ class Lab:
             code, _ = self.git("merge", "-q", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", made, ok=(0, 1, 2, 128),
                                at=where, limit=CHECKOUT_LIMIT)
         else:
-            code, _ = self.git("update-ref", "-m", "lid-homelab: merge", f"refs/heads/{into}", made, verdict.tip, ok=(0, 1, 128))
+            code, _ = self.git("update-ref", "-m", "lid-homelab: merge", full(into), made, verdict.tip, ok=(0, 1, 128))
         said = self.said
         if code or self.tip(into) != made:
             raise Moved(said)
@@ -365,11 +414,59 @@ class Lab:
     # @spec WORK-RUNNER-063
     def merged(self, commit, into, base, signed):
         """The commit by which the desk merged this work into the branch, or None. Its message ends in `signed`."""
-        for line in self.text("rev-list", "--first-parent", "--merges", "--parents", f"refs/heads/{into}", f"^{base}").splitlines():
+        for line in self.text("rev-list", "--first-parent", "--merges", "--parents", full(into), f"^{base}").splitlines():
             made, _, *others = line.split()
             if commit in others and self.text("log", "-1", "--format=%B", made).endswith(signed.strip()):
                 return made
         return None
+
+
+def leads_out(path, target):
+    """Whether a link at this path leads out of the repo or into its .git. Its folder is a real one, so its leading `..` mean what they say. One after a name
+    may be behind another link."""
+    parts = [p for p in target.split("/") if p not in ("", ".")]
+    while parts and parts[0] == "..":
+        parts.pop(0)
+    where = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    return (target.startswith("/") or ".." in parts or where in ("..", ".") or where.startswith("../")
+            or where.split("/")[0].lower() == ".git")
+
+
+def way_to(place):
+    """All that decides what is at this place, itself the last: the folders above it, the links on the way, and the folders above what they lead to."""
+    found, left, at = ["/"], os.path.abspath(place).split("/")[1:], "/"
+    for _ in range(1000):
+        if not left:
+            return found
+        part, left = left[0], left[1:]
+        path = os.path.normpath(os.path.join(at, part))
+        if os.path.islink(path):
+            found.append(path)
+            target = os.readlink(path)
+            left, at = [p for p in target.split("/") if p not in ("", ".")] + left, "/" if target.startswith("/") else at
+        else:
+            at = path
+            found.append(path)
+    raise OSError(f"{place} has too many links on the way")
+
+
+def open_to(places, others, above=True):
+    """Why somebody else than this account and root could change these places, or, with above, put something else there; or None."""
+    trusted, seen = (ROOT, os.getuid()), {}
+    for place in places:
+        real = os.path.realpath(place)
+        for path in way_to(place) if above else [real]:
+            info = seen[path] = seen.get(path) or os.lstat(path)
+            if info.st_uid not in trusted:
+                return f"{path} belongs to another account than yours and root's, which could make git run its programs as you"
+            if stat.S_ISLNK(info.st_mode):
+                continue  # who can put another in its place is told by the folder it is in
+            who = [name for name, (_, groups) in others.items() if info.st_mode & 0o002 or info.st_mode & 0o020 and info.st_gid in groups]
+            if not who and info.st_mode & 0o020 and "system.posix_acl_access" in os.listxattr(path):
+                who = ["an account on its access list"]
+            if who and not (path != real and info.st_mode & stat.S_ISVTX):  # in a folder like /tmp others cannot replace what is ours
+                return f"{who[0]} can write to {path}, and could make git run its programs as you"
+    return None
 
 
 def quoted(path):

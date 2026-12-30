@@ -4,6 +4,7 @@
 export const STATES = {
   posted: ["needs your approval", "yours"], approved: ["approved", "run"], running: ["running", "run"], waiting: ["has a question", "yours"],
   checking: ["being checked", "run"], held: ["ready for your review", "yours"], merged: ["done", "good"], failed: ["failed", "bad"], stopped: ["stopped", "bad"],
+  amending: ["asks to change its plan", "yours"], gathered: ["waits for the others", "good"],
   "needs-owner": ["needs you", "yours"], working: ["under way", "run"], closed: ["closed", "good"], trashed: ["in the trash", ""], damaged: ["damaged", "bad"],
 };
 /** How a merged walk's change stands on the machine. */
@@ -13,7 +14,7 @@ export const MACHINE = {
 };
 /** The same words for what waits as for how it stands. */
 export const LABELS = {
-  approve: STATES.posted[0], question: STATES.waiting[0], look: STATES.held[0], failed: STATES.failed[0], stopped: STATES.stopped[0],
+  approve: STATES.posted[0], question: STATES.waiting[0], addendum: STATES.amending[0], "not landed": "not in your repo yet", look: STATES.held[0], failed: STATES.failed[0], stopped: STATES.stopped[0],
   "to-apply": MACHINE["to-apply"][0], "rolled-back": MACHINE["rolled-back"][0], broken: MACHINE.broken[0],
   drive: "you guide it", quiet: "may be stuck", "cannot start": "cannot start", close: "ready to close", damaged: "damaged",
 };
@@ -21,19 +22,24 @@ export const LABELS = {
 export const TIPS = {
   epic: ["What is an epic?", "One thing you asked for. It is made of one or more walks."],
   walk: ["What is a walk?", "One change, made by one agent in one session."],
-  plan: ["What is the plan?", "What the agent says it will do. It cannot be edited after it is posted."],
+  plan: ["What is the plan?", "What the agent says it will do. You can change it until you approve it, and an agent cannot change it after that."],
   scope: ["Which files are these?", "Work outside these files is sent back to the agent. /** means everything in that folder."],
-  branch: ["What is this branch?", "The version of your lab repo that the work is added to. Usually main."],
+  branch: ["What is this branch?", "The version of the repo that the work is added to. Usually main."],
   repo: ["What is the lab repo?", "The git folder that holds the designs, scripts and files of your lab."],
-  after: ["What does it wait for?", "This walk begins once the work of these is in your lab repo."],
+  after: ["What does it wait for?", "This walk begins once the work of these is done."],
+  review: ["What are these kinds of review?", "How hard other agents look for mistakes. It is proposed from the files that the walk may change."],
+  models: ["What are these models?", "Which AI does which part. A stronger one costs more of your plan."],
+  lands: ["What does this mean?", "Whether each walk's work is added as soon as it is done, or all of it at once when the last is done."],
   risk: ["What is the risk check?", "Fixed rules and an AI model look for danger. They can miss things, so read it yourself too."],
   password: ["Which password is this?", "The one you set on this page, not your login. You type it each time, and it is never stored."],
   session: ["What is its session?", "The terminal the agent works in. You can open it to watch or to type."],
   touches: ["What happens to these files?", "Copies of these are saved before anything runs, so that they can be put back."],
 };
 const DID = {
+  "sent-back": "sent the draft back", proposed: "asked to change its plan", declined: "declined the change to its plan", gathered: "put the work with that of the other walks",
+  landing: "had this walk put the work of all walks together",
   posted: "posted the request", started: "started", asked: "asked", answered: "answered", "handed-in": "handed in its work", returned: "sent the work back",
-  held: "kept the work for your review", merged: "added the work to your lab repo", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
+  held: "kept the work for your review", merged: "added the work to its repo", failed: "gave up", stopped: "stopped the walk", noted: "noted", closed: "closed the epic",
   applying: "applied the change to the machine", "not-applied": "could not begin to apply the change", applied: "ran the scripts, and the result passed its test", "rolled-back": "ran the scripts, which failed, and undid them",
   undoing: "asked to undo the change", "not-undone": "could not begin to undo the change", undone: "undid the change", broken: "ran the scripts, which failed, and could not undo all of it", "set-aside": "set the change aside",
   trashed: "moved the epic to the trash", restored: "took the epic out of the trash",
@@ -42,11 +48,14 @@ const DID = {
 const MACHINE_FILL = { "to-apply": "to-apply", applying: "running", applied: "applied", "rolled-back": "failed", undoing: "running", undone: "stopped", broken: "failed", "set-aside": "stopped" };
 
 /** Who drives a walk, as it was last approved: "auto", "manual" or null. */
-export const mode = walk => walk.events.findLast(e => e.kind === "approved")?.mode ?? null;
+export const mode = walk => walk.events.findLast(e => ["approved", "amended"].includes(e.kind))?.mode ?? null;
+
+/** The repo that a walk is for, in the owner's words. */
+export const home = walk => !walk.card.repo || walk.card.repo === "lab" ? "your lab repo" : `your repo ${walk.card.repo}`;
 
 /** How a walk stands: the colour of its state, its words, and whether the owner drives it. */
-export function look(walk) {
-  return { fill: walk.machine ? MACHINE_FILL[walk.machine] : walk.state, words: walk.machine ? MACHINE[walk.machine][0] : STATES[walk.state][0], his: mode(walk) === "manual" };
+export function look(walk, epic) {
+  return { fill: walk.machine ? MACHINE_FILL[walk.machine] : walk.state, words: epic.back?.includes(walk.name) ? "sent back" : walk.machine ? MACHINE[walk.machine][0] : STATES[walk.state][0], his: mode(walk) === "manual" };
 }
 
 /** The walks in the steps in which they can run: each stands one step after the last that it waits on. */
@@ -67,17 +76,17 @@ export function graph(walks) {
 }
 
 /** How many walks stand how, in words that need no plural. */
-export function counts(walks) {
+export function counts(epic) {
   const n = new Map();
-  for (const w of walks) n.set(look(w).words, (n.get(look(w).words) || 0) + 1);
-  const order = [...Object.values(STATES), ...Object.values(MACHINE)].map(([words]) => words);
+  for (const w of epic.walks) n.set(look(w, epic).words, (n.get(look(w, epic).words) || 0) + 1);
+  const order = ["sent back", ...[...Object.values(STATES), ...Object.values(MACHINE)].map(([words]) => words)];
   return [...n].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([words, count]) => `${words}: ${count}`).join(" \u00b7 ");
 }
 
 const NEXT = {
-  posted: ["Your turn: read the plan, then approve it."], waiting: ["Your turn: answer its question."], checking: ["Nothing to do. Its work is being checked.", true],
+  posted: ["Your turn: read the plan, then approve it."], amending: ["Your turn: it asks to change its plan. Sign the change, or decline it."],
+  gathered: ["Nothing to do. Its work is done, and waits for the epic's other walks.", true], waiting: ["Your turn: answer its question."], checking: ["Nothing to do. Its work is being checked.", true],
   held: ["Your turn: look at what it changes, then accept it or ask for changes."], failed: ["Your turn: it failed. Approve it again, or leave it."], stopped: ["Your turn: it was stopped. Approve it again, or leave it."],
-  merged: ["Nothing to do. Its work is in your lab repo.", true],
   "to-apply": ["Your turn: read its scripts, then apply them to the machine or set them aside."], applying: ["Nothing to do. It is being applied to the machine.", true], applied: ["Nothing to do. It is live on the machine.", true],
   "rolled-back": ["Your turn: it failed on the machine and was undone. Look at what its scripts said."], undoing: ["Nothing to do. It is being undone.", true], undone: ["Nothing to do. It was undone, and can be applied again.", true],
   broken: ["Your turn: put the machine right by hand, then say that you have."], "set-aside": ["Nothing to do. It was set aside, and can be applied later.", true],
@@ -85,9 +94,11 @@ const NEXT = {
 /** What the owner has to do next about a walk: {words, calm}. calm: nothing. Nothing an agent wrote is in it. */
 export function next(epic, walk) {
   if (epic.over) return { words: `Nothing to do. Its epic is ${epic.over === "closed" ? "closed" : "in the trash"}.`, calm: true };
+  if (epic.back?.includes(walk.name)) return { words: "Nothing to do. You sent it back, and an agent has to change the plan. You can approve it all the same.", calm: true };
   if (walk.quiet) return { words: "Your turn: look at its session. It has not moved for a while, and may be waiting for an answer there.", calm: false };
   if (walk.state === "approved") return { words: walk.kept ? `Not started yet: ${walk.kept}` : "Nothing to do. It starts by itself.", calm: !epic.waiting.some(w => w.walk === walk.name && w.label === "cannot start") };
-  if (walk.state === "running") return mode(walk) === "manual" ? { words: "Your turn: you guide this one. Open its session and work with the agent there.", calm: false } : { words: "Nothing to do. An agent is at work on it.", calm: true };
+  if (walk.state === "running") return mode(walk) === "manual" ? { words: "Your turn: you guide this one. Open its session and work with the agent there.", calm: false } : { words: walk.lands ? "Nothing to do. It puts the work of all walks together, and looks at the whole." : "Nothing to do. An agent is at work on it.", calm: true };
+  if (walk.state === "merged" && !walk.machine) return { words: `Nothing to do. Its work is in ${home(walk)}.`, calm: true };
   const [words, calm = false] = NEXT[walk.machine || walk.state];
   return { words, calm };
 }
@@ -118,9 +129,9 @@ export function inOrder(walks) {
 }
 
 export const canApprove = walk => ["posted", "failed", "stopped"].includes(walk.state);
-export const hasSession = walk => ["running", "waiting", "checking"].includes(walk.state);
-export const canStop = walk => ["approved", "running", "waiting", "checking", "held"].includes(walk.state);
-export const isBusy = epic => epic.walks.some(w => ["running", "waiting", "checking", "held"].includes(w.state) || ["applying", "undoing"].includes(w.machine));
+export const hasSession = walk => ["running", "waiting", "checking"].includes(walk.state === "amending" ? walk.before : walk.state);
+export const canStop = walk => ["approved", "running", "waiting", "checking", "held", "amending"].includes(walk.state);
+export const isBusy = epic => epic.walks.some(w => hasSession(w) || w.state === "held" || ["applying", "undoing"].includes(w.machine));
 export const isDone = epic => epic.walks.every(w => w.state === "merged" && !["to-apply", "applying", "undoing", "rolled-back", "broken"].includes(w.machine));
 
 /** What becomes of a walk unless the owner chooses otherwise: what the verdict on its card proposes, and `manual` without one. */
@@ -138,12 +149,122 @@ export function risk(walk, about) {
 /** Whether an event is beside a walk's course, and changes nothing about it. */
 export const isBeside = event => ["noted", "judged"].includes(event.kind);
 
+// ---- What a card says ----
+
+const whole = card => ({ checks: [], try: null, questions: [], waits_on: [], scope: [], repo: "lab", machine: "main", unclear: "ask", ...card });
+
+/** A card as the owner reads it, part by part: [{key, words, text, mono, tip}]. What says nothing is left out. A question and its choices are one line
+ *  each and begin with no blank, so nothing in them can look like an answer. */
+// @spec WORK-PAGE-076
+export function parts(card) {
+  const c = whole(card);
+  return [
+    ["change", "What will change", c.change], ["why", "Why", c.why], ["validate", "How to tell it worked", c.validate],
+    ["checks", "What has to pass", c.checks.map(x => `${x.run}\n  ${x.now === "passes" ? "passes now, and has to go on passing" : "fails now, and has to pass"}`).join("\n"), true],
+    ["try", "How it is tried", c.try && `${c.try.run}\n  on: ${c.try.on}`, true],
+    ["scope", "Files it may change", c.scope.join("\n"), true, "scope"], ["merge_into", "Added to branch", c.merge_into, true, "branch"], ["waits_on", "Starts after", c.waits_on.join(", "), false, "after"],
+    ["repo", "In the repo", c.repo === "lab" ? "" : c.repo, true], ["machine", "On the machine", c.machine === "main" ? "" : c.machine, true],
+    ["unclear", "If something is unclear", c.unclear === "ask" ? "It stops and asks you." : "It takes the narrower meaning, goes on, and tells you at the end."],
+    ["questions", "What it asks you", c.questions.map(q => [q.ask, ...q.choices.map(choice => `  \u2013 ${choice}`), q.answer === null ? "  Not answered yet." : `  Your answer: ${q.answer}`].join("\n")).join("\n")],
+  ].filter(p => p[2]).map(([key, words, text, mono = false, tip = null]) => ({ key, words, text, mono, tip }));
+}
+
+/** The parts of two cards that differ: [{key, words, mono, was, now, lines}]. lines: for a list of files, [["add" | "del" | "", line]]. */
+export function differs(was, now) {
+  const [one, other] = [was, now].map(card => new Map(parts(card).map(p => [p.key, p])));
+  const order = parts({ ...was, ...now, checks: [{}], try: {}, questions: [{ choices: [] }], waits_on: ["x"], repo: "x", machine: "x" }).map(p => p.key);
+  return order.filter(key => JSON.stringify(whole(was)[key]) !== JSON.stringify(whole(now)[key])).map(key => {
+    const { words, mono } = other.get(key) ?? one.get(key);
+    const lines = key !== "scope" ? null : [...new Set([...was.scope, ...now.scope])].sort().map(path => [was.scope.includes(path) ? now.scope.includes(path) ? "" : "del" : "add", path]);
+    return { key, words, mono, was: one.get(key)?.text ?? "", now: other.get(key)?.text ?? "", lines };
+  });
+}
+
+export const openQuestions = walk => (walk.card.questions || []).filter(q => q.answer === null);
+
+/** What a box of a draft says of what the owner is about to decide on, line by line. */
+export function brief(walk) {
+  const got = walk.risk.card, { repo, machine } = walk.card, open = openQuestions(walk).length;
+  return [
+    got ? got.verdict === "auto" ? "The agent works alone: low risk" : `You guide it: ${(got.reasons[0] || "").split("\n")[0]}` : risk(walk, "card")[0],
+    `${walk.review.kind} review${open ? ` \u00b7 ${count(open, "open question")}` : ""}`,
+    [repo && repo !== "lab" ? `repo ${repo}` : "", machine && machine !== "main" ? `machine ${machine}` : ""].filter(Boolean).join(" \u00b7 "),
+  ].filter(Boolean);
+}
+
+// ---- Changing a draft ----
+
+/** The whole post, made from the one that the page shows. cards: what changes on which card; without: the walk that is taken out. */
+export function revised(epic, { lands = epic.lands, cards = {}, without = null } = {}) {
+  return { name: epic.name, request: epic.request, done: epic.done, lands, walks: epic.walks.filter(w => w.name !== without).map(w => cards[w.name] ? { ...w.card, ...cards[w.name] } : w.posted ?? w.card) };
+}
+
+/** A card as the text of plain fields. */
+export function fieldsOf(card) {
+  return { change: card.change, why: card.why, validate: card.validate, scope: card.scope.join("\n"), checks: card.checks.map(c => `${c.now} ${c.run}`).join("\n"), tryRun: card.try?.run ?? "", tryOn: card.try?.on ?? "",
+    merge_into: card.merge_into, waits_on: card.waits_on.join(", "), repo: card.repo, unclear: card.unclear, ...Object.fromEntries(card.questions.filter(q => q.answer !== null).map(q => [`answer ${q.ask}`, q.answer])) };
+}
+
+/** What the fields change on the card, by its keys, or a word to the owner on what is wrong with them. */
+export function corrected(card, fields) {
+  const now = {}, lines = text => text.split("\n").map(line => line.trim()).filter(Boolean);
+  for (const key of ["change", "why", "validate", "unclear"]) now[key] = fields[key];
+  for (const key of ["merge_into", "repo"]) now[key] = fields[key].trim();
+  now.scope = lines(fields.scope);
+  now.waits_on = fields.waits_on.split(/[\s,]+/).filter(Boolean);
+  now.checks = [];
+  for (const line of lines(fields.checks)) {
+    const [, how, run] = line.match(/^(passes|fails)[:\s]\s*(.+)$/) || [];
+    if (!run) return `Begin each check with passes or fails, for how it ends today: ${line}`;
+    now.checks.push({ run, now: how });
+  }
+  const [run, on] = [fields.tryRun.trim(), fields.tryOn.trim()];
+  if (run && !on) return "Say what the try works on, and why that is safe.";
+  now.try = run ? { run, on } : null;
+  now.questions = card.questions.map(q => q.answer === null ? q : { ...q, answer: fields[`answer ${q.ask}`] });
+  return Object.fromEntries(Object.entries(now).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(card[key])));
+}
+
+/** What answers change on a card, or null when there is none among them. given: {question: answer}. */
+export function answered(card, given) {
+  if (!card.questions.some(q => q.answer === null && given[q.ask]?.trim())) return null;
+  return { questions: card.questions.map(q => q.answer === null && given[q.ask]?.trim() ? { ...q, answer: given[q.ask].trim() } : q) };
+}
+
+// ---- What an approval is about ----
+
+export const REVIEWS = {
+  light: ["Light", "The agent checks its own work, and another agent looks at the result."],
+  standard: ["Standard", "Other agents look at the design, at the tests and at the code, and one looks at the result afresh."],
+  precise: ["Precise", "Other agents look at every step. For saved data and for what other things rely on."],
+  security: ["Security", "As standard, and one more agent looks for ways to misuse it."],
+};
+const STRICT = ["security", "precise", "standard", "light"];
+export const ROLES = { driver: "Does the work", reviewer: "Reviews on the way", worker: "Builds for it", final: "Reviews the result" };
+
+/** What is chosen beforehand for an addendum: the stricter of what was approved and what the new card would get. */
+export function stricter(walk) {
+  const { mode, review } = walk.agreed;
+  return { mode: mode === "manual" || proposed(walk) === "manual" ? "manual" : "auto", review: STRICT.find(kind => kind === review || kind === walk.review.kind) };
+}
+
+/** What is signed for a walk. */
+export function choice(epic, walk, { mode, review, models }) {
+  return { card: (walk.proposal ?? walk).sha256, asked: epic.asked, lands: epic.lands, mode, verdict: verdict(walk), preflight: "none", review, tool: "claude-code", models, way: "merge", ...(walk.proposal ? { from: walk.sha256 } : {}) };
+}
+
 /** Which card has been read: another card under the same name is another card. */
 export const cardKey = (epic, walk) => `${epic.name}/${walk.name}/${walk.sha256}`;
+
+/** What the owner agrees to with every walk of an epic, as it stands in this version. */
+export const epicKey = epic => `${epic.name}//${epic.revision}`;
 
 /** Why these walks cannot be approved yet, or "". */
 export function approveProblem(epic, chosen, read) {
   if (!chosen.length) return "Choose at least one walk.";
+  const open = chosen.filter(w => openQuestions(w).length).map(w => w.name);
+  if (open.length) return `Answer the open questions first: ${open.join(", ")}`;
+  if (!read.has(epicKey(epic))) return "Read what you asked for first, and what has changed there.";
   const unread = chosen.filter(w => !read.has(cardKey(epic, w))).map(w => w.name);
   return unread.length ? `Read the whole plan first: ${unread.join(", ")}` : "";
 }
@@ -191,9 +312,10 @@ export function count(n, one, more) {
 /** What an event says, as [who did what, what was said]. */
 export function told(event, owner) {
   const who = { owner, agent: "The agent", desk: "lid-homelab" }[event.by];
-  const said = event.question ?? event.answer ?? event.reason ?? event.text ?? (event.reasons ? event.reasons.join("\n") : "");
+  const said = event.question ?? event.answer ?? event.reason ?? event.why ?? event.text ?? (event.reasons ? event.reasons.join("\n") : "");
   if (event.kind === "judged") return [`Risk check read the ${{ card: "plan", work: "work", change: "scripts" }[event.about]}: ${event.verdict === "auto" ? "low risk" : "look closely"}`, said];
-  if (event.kind === "approved") return [`${who} approved: ${event.mode === "auto" ? "agent works alone" : "you guide it"}${event.verdict === event.mode ? "" : event.verdict === "none" ? ", before the risk check was done" : ", against the advice of the risk check"}`, said];
+  if (event.kind === "revised") return [`${who} changed the draft, which is now version ${event.revision}`, said];
+  if (["approved", "amended"].includes(event.kind)) return [`${who} ${event.kind === "approved" ? "approved" : "signed the change to its plan"}: ${event.mode === "auto" ? "agent works alone" : "you guide it"}${event.review ? `, ${event.review} review` : ""}${event.verdict === event.mode ? "" : event.verdict === "none" ? ", before the risk check was done" : ", against the advice of the risk check"}`, said];
   return [`${who} ${DID[event.kind] ?? event.kind}`, said];
 }
 

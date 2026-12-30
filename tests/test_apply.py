@@ -14,10 +14,10 @@ from lid_homelab import apply, page, root
 from lid_homelab.apply import Applier, change_of
 from lid_homelab.approval import WrongPassword
 from lid_homelab.desk import Desk
-from lid_homelab.merge import Lab
+from lid_homelab.merge import Lab, NotTaken
 from lid_homelab.record import Refused
 from tests import test_runner
-from tests.test_record import card
+from tests.test_record import card, repos
 from tests.test_runner import PASSWORD
 
 HERE = "changes/photos/one"
@@ -108,6 +108,7 @@ class Changes(Base):
         got = self.look()
         self.assertEqual(got["files"], {"services/run": {"text": "#!/bin/sh\n", "program": False}, "services/deep/x/y": {"text": "é\t1\n", "program": False}})
         self.assertEqual((got["do"], got["check"], got["touches"], got["commit"]), ("cp services/a x\n", "true\n", [str(self.etc / "old")], self.last()["commit"]))
+        self.assertEqual((got["repo"], got["machine"]), ("lab", "main"))  # @spec APPLY-016
         package = {k: got[k] for k in root.PACKAGE}
         self.assertEqual(got["package"], hashlib.sha256(json.dumps(package, sort_keys=True).encode()).hexdigest())
 
@@ -268,6 +269,65 @@ class Applying(Base):
         self.settled()
         self.assertEqual(self.on(), "applied")
 
+    # @spec APPLY-014
+    def test_walks_that_landed_together(self):
+        """One merge brought both. The one whose work was gathered later is the later one."""
+        self.epic("both", card("a", scope=["services/a"]), card("b", scope=["services/b"]), lands="together")
+        with open(self.top / "b", "w+b") as f:
+            got = self.runner.take("both", "a", f)
+        self.runner.started("both", "a", "s", got["base"])
+        self.git(self.work, "branch", "-m", "walk/a")
+        self.commit(self.work, self.change("echo a > /dev/null", at="changes/both/a"))
+        for walk in ("a", "b", "b"):  # and once more, to land it
+            self.git(self.work, "bundle", "create", "-q", self.top / "in", f"walk/{walk}")
+            self.runner.hand_in("both", walk, self.top / "in")
+            if walk == "a":
+                self.git(self.work, "fetch", "-q", self.repo, "refs/lid-homelab/epic/both")
+                self.git(self.work, "switch", "-q", "-c", "walk/b", "FETCH_HEAD")
+                self.runner.started("both", "b", "s", self.git(self.work, "rev-parse", "HEAD"))
+                self.commit(self.work, self.change("echo b > /dev/null", at="changes/both/b"))
+            else:
+                self.git(self.work, "pull", "-q", "--no-rebase", self.repo, "refs/lid-homelab/epic/both")
+        one, two = (self.look(walk, "both") for walk in "ab")
+        self.assertEqual((one["commit"], one["later"], two["later"]), (two["commit"], None, None))
+        self.apply("b", "both")
+        self.settled()
+        self.assertEqual(self.look("a", "both")["later"], "both/b")
+        self.applier.undo(PASSWORD, "both", "b", [])
+        self.settled()
+        for walk in "ab":
+            self.apply(walk, "both")
+            self.settled()
+        self.assertEqual([self.on(walk, "both") for walk in "ab"], ["applied", "applied"])
+
+    # @spec APPLY-014
+    def test_a_repo_that_is_gone(self):
+        self.merged(self.change())
+        self.runner.labs["shop"] = Lab(self.top / "shop")
+        self.git(self.top, "clone", "-q", "lab", "shop")
+        self.record.repos = ("lab", "shop")
+        self.epic("other", card("two", repo="shop"))
+        commit = self.commit(self.top / "shop", self.change(at="changes/other/two"))
+        for kind, more in (("started", {"session": "s", "base": commit}), ("handed-in", {"commit": commit}), ("merged", {"commit": commit, "change": True})):
+            self.runner.add("other", "two", kind, **more)
+        self.apply("two", "other")
+        self.settled()
+        self.assertEqual(self.look()["later"], "other/two")
+        (self.top / "shop").rename(self.top / "away")
+        self.assertEqual(self.look()["later"], "other/two")  # the root helper knows what it has touched
+        del self.runner.labs["shop"]
+        self.assertEqual(self.look()["later"], "other/two")
+        shown, real = self.look(), self.applier.ask
+        with mock.patch.object(self.applier, "ask", lambda verb, **more: {k: v for k, v in real(verb, **more).items() if k != "touches"}):  # it has lost its folder
+            for act in (self.look, lambda: self.applier.apply(PASSWORD, "photos", "one", shown["package"])):
+                with self.assertRaisesRegex(Refused, "other/two .* nobody can tell"):
+                    act()
+        self.stop_helper()
+        got = self.look()
+        self.assertEqual((got["later"], "cannot be reached" in got["problem"]), (None, True))
+        with self.assertRaisesRegex(Refused, "cannot be reached"):
+            self.applier.apply(PASSWORD, "photos", "one", got["package"])
+
     # @spec APPLY-041
     def test_changed_since(self):
         self.merged(self.change(f"echo x > '{self.etc}/old'"))
@@ -376,7 +436,7 @@ class Watching(Base):
     def test_the_desk_writes_the_end_down(self):
         self.merged(self.change("echo 'a\u00a0b'; sleep 0.2", **{}))
         self.record.close()
-        desk = Desk(self.state, self.repo, os.getuid(), 2 ** 31 - 7)
+        desk = Desk(self.state, repos(self.repo), os.getuid(), 2 ** 31 - 7)
         self.addCleanup(desk.record.close)
         desk.applier.socket = str(self.top / "root.sock")
         desk.ending = False

@@ -2,6 +2,7 @@
 import argparse
 import json
 import sys
+import time
 
 from . import config, desk, hands, install, interview, page, reader, root, why, wire
 from .record import Refused
@@ -18,7 +19,7 @@ def config_command(args):
     if args.verb == "check":
         print("ok")
         return 0
-    for key, value in got.values.items():
+    for key, value in [*got.values.items(), *((f"repos.{name}.{key}", value) for name, repo in got.repos.items() for key, value in repo.items() if key != "path" or name != config.LAB)]:
         origin = "set in the file" if key in got.given else "default"
         print(f"{key} = {json.dumps(value, ensure_ascii=False)}  ({origin})")
     return 0
@@ -65,6 +66,10 @@ def work_command(act):
 
 def walk(cfg, args):
     session = hands.Session(cfg["paths.work"])
+    if args.verb == "amend":
+        if len(args.text) != 1:
+            raise hands.Trouble("name the file that holds the addendum: lid-homelab walk amend <file>")
+        return session.amend(args.text[0])
     if args.verb in ("ask", "fail"):
         if not args.text:
             raise hands.Trouble(f"say what: lid-homelab walk {args.verb} <text>")
@@ -74,12 +79,39 @@ def walk(cfg, args):
     return getattr(session, args.verb.replace("-", "_"))()
 
 
-def post(cfg, args):
+def text_in(file):
     try:
-        text = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+        return sys.stdin.read() if file == "-" else open(file, encoding="utf-8").read()
     except (OSError, ValueError) as e:
-        raise hands.Trouble(f"{args.file} cannot be read: {e}") from None
-    return f"{wire.ask('post', post=text)['epic']} is posted. It is a draft: nothing starts until the owner approves it on the page."
+        raise hands.Trouble(f"{file} cannot be read: {e}") from None
+
+
+def post(cfg, args):
+    epic = wire.ask("post", post=text_in(args.file))["epic"]
+    return (f"{epic} is posted. It is a draft: nothing starts until the owner approves it on the page.\n"
+            f"To wait for what they say of it: lid-homelab draft {epic} --wait")
+
+
+# @spec WORK-DESK-021
+def revise(cfg, args):
+    return f"This is revision {wire.ask('revise', post=text_in(args.file), of=args.of)['revision']}. The owner sees what it changes."
+
+
+# @spec WORK-DESK-020
+def draft(cfg, args):
+    epic = wire.ask("show", epic=args.epic)["epics"][0]
+
+    def since(epic):
+        """The number of the event after which the owner's words are new: the one that is named, or when an agent last posted or revised the epic."""
+        return args.after or max((n for n, e in enumerate(epic["events"], 1) if e["by"] == "agent" and e["kind"] in ("posted", "revised")), default=1)
+    while args.wait and not any(e["by"] == "owner" for e in epic["events"][since(epic):]):
+        try:
+            epic = wire.ask("follow", epic=args.epic, after=since(epic))["epic"] or wire.ask("show", epic=args.epic)["epics"][0]
+        except wire.Broken:
+            time.sleep(hands.AGAIN)
+    said = [{key: value for key, value in e.items() if key in ("at", "kind", "walk", "text", "revision", "mode", "answer", "reason")} for e in epic["events"][since(epic):] if e["by"] == "owner"]
+    return json.dumps({"revision": epic["revision"], "event": len(epic["events"]), "state": epic["state"], "walks": {w["name"]: w["state"] for w in epic["walks"]}, "the_owner": said, "post": epic["post"]},
+                      indent=1, ensure_ascii=False)
 
 
 def main(argv=None):
@@ -102,8 +134,22 @@ def main(argv=None):
     asks = commands.add_parser("post", help="post an epic, a draft for the owner to approve")
     asks.add_argument("file", help="the post, as JSON; - reads it from standard input")
     asks.set_defaults(run=work_command(post))
+    drafts = commands.add_parser("draft", help="print an epic's post as it is now, and what the owner has said of it")
+    drafts.add_argument("epic")
+    drafts.add_argument("--wait", action="store_true", help="wait until the owner has done something with it since an agent last revised it")
+    drafts.add_argument("--after", type=int, metavar="EVENT", help="count what the owner has done since this event, as draft printed it, and not since the last revision")
+    drafts.set_defaults(run=work_command(draft))
+    again = commands.add_parser("revise", help="give an epic a new version of its post")
+    again.add_argument("file", help="the whole post, as JSON; - reads it from standard input")
+    again.add_argument("--of", type=int, required=True, help="the revision that it was made from, as draft prints it")
+    again.set_defaults(run=work_command(revise))
+    more = commands.add_parser("amend", help="propose an addendum to the card of a walk that has failed")
+    more.add_argument("epic")
+    more.add_argument("walk")
+    more.add_argument("file", help='JSON with "why" and "changes"')
+    more.set_defaults(run=work_command(lambda cfg, args: hands.amend(args.epic, args.walk, args.file)))
     says = commands.add_parser("walk", help="what an agent's session says about its walk; run in the walk's folder")
-    says.add_argument("verb", choices=("card", "ask", "hand-in", "wait", "refresh", "fail"))
+    says.add_argument("verb", choices=("card", "ask", "amend", "hand-in", "wait", "refresh", "fail"))
     says.add_argument("text", nargs="*")
     says.set_defaults(run=work_command(walk))
     look = commands.add_parser("attach", help="look at an agent's session, and type in it")

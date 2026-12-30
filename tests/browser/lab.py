@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from lid_homelab import approval, desk, page, root  # noqa: E402
+from tests.test_record import AGREED, MODELS, repos  # noqa: E402
 
 PORT = 8765
 TOP = Path(tempfile.mkdtemp())
@@ -68,7 +69,7 @@ def lead():
 
 class Lab:
     def begin(self):
-        self.desk = desk.Desk(STATE, LAB, os.getuid(), 2 ** 31 - 7)
+        self.desk = desk.Desk(STATE, repos(LAB), os.getuid(), 2 ** 31 - 7, models={**MODELS, "offered": ["opus", "sonnet", "haiku"]})
         self.desk.start = "cd /srv/lab && sudo -u agent -H /usr/bin/claude"
         self.desk.listen(TOP / "desk.sock")
         page.serve(self.desk, TOP / "page.sock", os.getuid(), PORT, "Alex")
@@ -83,6 +84,18 @@ class Lab:
     def post(self, post):
         self.desk.post("agent", json.dumps(post))
 
+    def revise(self, post, of):
+        self.desk.revise("agent", json.dumps(post), of)
+
+    def approve(self, epic, walk, password):
+        found = self.desk.record.epic(epic)
+        got = self.desk.approval.verdict_on(epic, found.walks[walk])
+        self.desk.approve(epic, {walk: {**AGREED, "card": found.walks[walk].sha256, "asked": found.asked, "lands": found.lands, "verdict": got["verdict"] if got else "none"}}, found.revision, password)
+
+    def approved(self, epic, walk):
+        said = self.desk.record.epic(epic).walks[walk].agreed
+        return {"mode": said["mode"], "review": said["review"], "worker": said["models"]["worker"]}
+
     def start(self, epic, walk):
         base = git(LAB, "rev-parse", "main")
         with self.desk.change():
@@ -91,6 +104,9 @@ class Lab:
     def event(self, epic, walk, kind, **more):
         with self.desk.change():
             self.desk.runner.add(epic, walk, kind, by="agent", **more)
+
+    def trash(self, epic):
+        self.desk.owner("trashed", epic)
 
     def quiet(self, epic, walk):
         with self.desk.change():
@@ -168,7 +184,7 @@ for line in sys.stdin:
     verb, *args = json.loads(line)
     more = args.pop() if args and isinstance(args[-1], dict) and verb == "event" else {}
     try:
-        getattr(lab, verb)(*args, **more)
-        print("done", flush=True)
+        got = getattr(lab, verb)(*args, **more)
+        print("done" if got is None else f"done {json.dumps(got)}", flush=True)
     except Exception as e:
         print(f"{type(e).__name__}: {e}".replace("\n", " "), flush=True)

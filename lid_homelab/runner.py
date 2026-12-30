@@ -9,8 +9,9 @@ import sys
 
 from .apply import change_of, folder_of, problems_of
 from .approval import handed_in
-from .merge import Lab, Moved, NotTaken, overlaps
-from .record import BESIDE, Refused
+from .merge import Lab, Moved, NotTaken, full, gathering, overlaps
+from .record import BESIDE, LAB, Refused
+from .review import strictest
 from .risk import Risk
 
 AT_ONCE = 3
@@ -18,18 +19,66 @@ STILL = 60      # seconds a screen stands still before its session is taken to b
 QUIET = 600     # and before the owner is told
 BUSY = ("running", "waiting", "checking")
 TRIES = 3
+HAND_INS = 50   # of a walk since it was started, or its card was last changed; one that needs more goes round in a circle
 
 
 class Runner:
     """Every method but hand_in, take and look is called with the desk's lock held."""
 
-    def __init__(self, record, approval, lab, own=()):
-        self.record, self.approval, self.lab, self.risk = record, approval, lab, Risk(record, lab, own)
+    def __init__(self, record, approval, labs, own=()):
+        """labs: {name: Lab} of the repos that cards may name."""
+        self.record, self.approval, self.labs, self.risk = record, approval, labs, Risk(record, labs, own)
         approval.verdict_on = lambda epic, walk: self.risk.now(epic, walk, "card")
         self.told = {}       # (epic, walk): how many of its events the session knew when it was last answered
         self.waiting = {}    # (epic, walk): how many commands wait on the desk now
         self.blocked = {}    # (epic, walk): what the owner has to put right before it can start
         self.quiet = set()   # walks whose session has shown nothing new for a while
+
+    @property
+    def lab(self):
+        """The lab repo."""
+        return self.labs[LAB]
+
+    # @spec WORK-RUNNER-010, WORK-RUNNER-012
+    def lab_of(self, walk):
+        """The repo that a walk is for. NotTaken when it is not to be used."""
+        lab = self.labs.get(walk.card["repo"])
+        why = f"the config has no repo {walk.card['repo']}" if lab is None else lab.problem()
+        if why:
+            raise NotTaken(why)
+        return lab
+
+    # ---- Walks that land together ----
+
+    @staticmethod
+    def gathers(epic, walk):
+        """Whether finished work of this walk goes to what its epic has gathered, and not to its branch."""
+        return epic.lands == "together" and not walk.lands
+
+    @staticmethod
+    def landing(epic, walk):
+        """The walks whose work a walk brings to its branch: itself, and for the one that lands its epic all others whose work is gathered."""
+        order = {e["walk"]: n for n, e in enumerate(epic.events) if e["kind"] == "gathered"}
+        others = [w for w in epic.walks.values() if w.gathered and w is not walk] if walk.lands else []
+        return [walk, *sorted(others, key=lambda w: order[w.name])]
+
+    # @spec WORK-RUNNER-071, WORK-RUNNER-074
+    @staticmethod
+    def refs(epic, walk):
+        """What a walk is given: first what it starts from, last what its work goes into."""
+        into = walk.card["merge_into"]
+        if epic.lands != "together":
+            return [into]
+        return [gathering(epic.name), *([into] if walk.lands else [])]
+
+    # @spec WORK-RUNNER-073
+    def land(self, name):
+        """Have the walk that was gathered last land its epic, once nothing else is waited for."""
+        epic = self.record.sound(name)
+        left = [w for w in epic.walks.values() if w.state != "merged" and (w.signed or w.gathered)]
+        if epic.lands == "together" and not epic.over and left and all(w.state == "gathered" for w in left):
+            last = next(e["walk"] for e in reversed(epic.events) if e["kind"] == "gathered" and epic.walks.get(e["walk"]) in left)
+            self.add(name, last, "landing")
 
     def walk(self, epic, name):
         found = self.record.sound(epic)
@@ -46,7 +95,9 @@ class Runner:
     def offers(self):
         """([(epic, walk)] that may start now, {(epic, walk): why it cannot}). Fails walks whose approval does not hold."""
         epics = [e for e in self.record.epics() if not e.damaged and not e.over]
-        busy = [w.card["scope"] for e in epics for w in e.walks.values() if w.state in BUSY]
+        under_way = [(e, w) for e in epics for w in e.walks.values() if w.state in BUSY or w.state == "amending" and w.before == "running"]
+        busy = [(w.card["repo"], w.card["scope"]) for _, w in under_way]
+        taken = {e.name for e, _ in under_way if e.lands == "together"} | {e.name for e in epics if e.lands == "together" and any(w.state == "held" for w in e.walks.values())}
         offered, kept, self.blocked = [], {}, {}
         for epic in epics:
             for walk in epic.walks.values():
@@ -57,48 +108,73 @@ class Runner:
                     self.add(*key, "failed", reason="Its approval does not hold: the card, the approval or the key is not the one that was signed.")
                     continue
                 try:
-                    self.lab.check_ready(walk.card["merge_into"])
+                    if walk.card["machine"] not in self.record.machines:
+                        raise NotTaken(f"the config has no machine {walk.card['machine']}")
+                    self.lab_of(walk).check_ready(walk.card["merge_into"])
                 except NotTaken as e:
                     kept[key] = self.blocked[key] = str(e)
                     continue
-                if len(busy) >= AT_ONCE:
+                if epic.name in taken:  # @spec WORK-RUNNER-070
+                    kept[key] = "the walks of this epic land together, and go one after another"
+                elif walk.lands and (left := [w.name for w in epic.walks.values() if w is not walk and w.signed and w.state not in ("gathered", "merged")]):  # @spec WORK-RUNNER-079
+                    kept[key] = f"it lands its epic, once these are done: {', '.join(left)}"
+                elif len(busy) >= AT_ONCE:
                     kept[key] = f"{AT_ONCE} walks are under way"
-                elif any(overlaps(walk.card["scope"], scope) for scope in busy):
+                elif any(repo == walk.card["repo"] and overlaps(walk.card["scope"], scope) for repo, scope in busy):
                     kept[key] = "a walk under way changes the same files"
                 else:
                     offered.append(key)
-                    busy.append(walk.card["scope"])
+                    busy.append((walk.card["repo"], walk.card["scope"]))
+                    taken |= {epic.name} if epic.lands == "together" else set()
         return offered, kept
+
+    # @spec WORK-RUNNER-034, WORK-REVIEW-004
+    def told_of(self, epic, name):
+        """What a session is told of its walk, as it is now."""
+        found, walk = self.walk(epic, name)
+        if not walk.agreed:
+            raise Refused(f"{name} is {walk.state}, and nobody has approved it")
+        # What the owner was shown when they approved it, and not what a later rule of theirs has made of it.
+        before = walk.events[:walk.events.index(walk.agreed)]
+        judged = next((e for e in reversed(before) if e["kind"] == "judged" and e["about"] == "card" and e["verdict"] == walk.agreed["verdict"]), None)
+        whole = self.landing(found, walk)
+        return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": walk.agreed["mode"],
+                "risk": judged and {"verdict": judged["verdict"], "reasons": judged["reasons"]},
+                "review": strictest(w.agreed.get("review", "standard") for w in whole), "models": walk.agreed.get("models"),
+                "lands": found.lands, "landing": walk.lands, "with": [w.card for w in whole[1:]]}
 
     # @spec WORK-RUNNER-003
     def take(self, epic, name, file, change=contextlib.nullcontext):
-        """Write the walk's branch to file, which is done without the desk's lock. Returns what a session is told of its walk."""
+        """Write what the walk starts from or merges with to file, which is done without the desk's lock. Returns what its session is told, and what
+        is in the file."""
         with change():
             found, walk = self.walk(epic, name)
             if walk.state != "running" and not (found.ready(name) and self.approval.holds(epic, name)):
                 raise Refused(f"{name} is {walk.state}, and may not be taken")
-        base = Lab(self.lab.repo).give(walk.card["merge_into"], file)
-        mode = walk.last("approved")["mode"]
-        # What the owner was shown when they approved it, and not what a later rule of theirs has made of it.
-        before = walk.events[:walk.events.index(walk.last("approved"))]
-        judged = next((e for e in reversed(before) if e["kind"] == "judged" and e["about"] == "card" and e["verdict"] == walk.last("approved")["verdict"]), None)
-        return {"card": walk.card, "request": found.post["request"], "done": found.post["done"], "mode": mode, "base": base,
-                "risk": judged and {"verdict": judged["verdict"], "reasons": judged["reasons"]}}
+            told, lab = self.told_of(epic, name), self.lab_of(walk)
+            refs = self.refs(found, walk)
+            # Work that is being checked may be there already, where a stop came before that was written down.
+            if found.lands == "together" and not any(w.state == "checking" for w in found.walks.values()):  # @spec WORK-RUNNER-078
+                last = next((e["commit"] for e in reversed(found.events) if e["kind"] == "gathered" and e["walk"] in found.walks and found.walks[e["walk"]].gathered == e["commit"]), None)
+                lab.follow(epic, last or walk.card["merge_into"])
+        commits = Lab(lab.repo).give(refs, file)
+        return {**told, "base": commits[0], "refs": [{"ref": full(ref), "as": "epic/gathered" if ref == gathering(epic) else f"desk/{ref}"} for ref in refs]}
 
     # @spec WORK-RUNNER-006
     def started(self, epic, name, session, base):
         found, walk = self.walk(epic, name)
         if (epic, name) not in self.offers()[0]:
             raise Refused(f"{name} may not start now")
-        if not self.lab.has(walk.card["merge_into"], base):
-            raise Refused(f"{str(base)[:64]} is not on {walk.card['merge_into']}")
+        lab = self.lab_of(walk)
+        if not lab.has(self.refs(found, walk)[0], base):
+            raise Refused(f"{str(base)[:64]} is not in what {name} was given to start from")
         self.add(epic, name, "started", by="agent", session=session, base=base)
 
     # ---- What the hands do next ----
 
     # @spec WORK-RUNNER-022, WORK-RUNNER-024, WORK-RUNNER-027, WORK-RUNNER-028, WORK-RUNNER-029
-    def jobs(self, sessions):
-        """What to do, given {(epic, walk): seconds its screen has stood still} for the live sessions."""
+    def jobs(self, sessions, models=None):
+        """What to do, given {(epic, walk): seconds its screen has stood still} for the live sessions, and {(epic, walk): the model it was opened with}."""
         self.take_up()
         jobs, offered = [], self.offers()[0]
         walks = {(e.name, w.name): w for e in self.record.epics() if not e.damaged for w in e.walks.values()}
@@ -108,60 +184,93 @@ class Runner:
             state = walks[key].state if key in walks else None
             if key[0] in damaged:
                 continue  # what cannot be read is left as it is
-            if state in (None, "posted", "approved", "stopped") or state in ("merged", "failed") and still >= STILL:
+            if state in (None, "posted", "approved", "stopped") or state in ("merged", "gathered", "failed") and still >= STILL:
                 jobs.append({"do": "end", "epic": key[0], "walk": key[1]})
         for key, walk in walks.items():
             if walk.state != "running":
                 continue
-            news = self.news(walk)
-            untold = news is not None and self.told.get(key, 0) < len(walk.events)
-            if key not in sessions or untold and sessions[key] >= STILL and not self.waiting.get(key):
-                session = [e for e in walk.events if e["kind"] == "started"][-1]["session"]
-                jobs.append({"do": "resume", "epic": key[0], "walk": key[1], "session": session, "news": news is not None})
+            news, model = self.news(walk), (walk.agreed.get("models") or {}).get("driver")
+            untold = news is not None and self.told.get(key, 0) < self.count(walk)
+            other = key in (models or {}) and models[key] != model  # @spec WORK-RUNNER-080
+            if key not in sessions or other or untold and sessions[key] >= STILL and not self.waiting.get(key):
+                jobs.append({"do": "resume", "epic": key[0], "walk": key[1], "session": walk.last("started")["session"], "news": news is not None,
+                             "model": model, "mode": walk.agreed["mode"]})
         return jobs + [{"do": "start", "epic": e, "walk": w} for e, w in offered if (e, w) not in sessions]
 
-    # @spec WORK-RUNNER-020, WORK-RUNNER-021
+    @staticmethod
+    def count(walk):
+        """How many events a walk has, up to the last that its session is told of."""
+        return max((n for n, e in enumerate(walk.events, 1) if e["kind"] not in BESIDE), default=0)
+
+    # @spec WORK-RUNNER-020, WORK-RUNNER-021, WORK-RUNNER-033
     @staticmethod
     def news(walk):
         """What a waiting session is to be told, or None while there is nothing."""
         last = next((e for e in reversed(walk.events) if e["kind"] not in BESIDE), None)
-        if last is None or last["kind"] in ("approved", "started", "asked", "handed-in"):
+        if last is None or last["kind"] in ("approved", "started", "asked", "proposed", "handed-in"):
             return None
-        said = {"answered": last.get("answer"), "returned": last.get("reason"), "failed": last.get("reason"),
-                "held": "\n".join(last.get("reasons", [])), "merged": last.get("commit"), "stopped": ""}
-        return {"what": last["kind"], "said": said[last["kind"]]}
+        said = {"answered": last.get("answer"), "returned": last.get("reason"), "failed": last.get("reason"), "declined": last.get("reason"),
+                "held": "\n".join(last.get("reasons", [])), "merged": last.get("commit"), "amended": last.get("mode")}
+        return {"what": last["kind"], "said": said.get(last["kind"], "")}
 
     # ---- What becomes of work ----
 
     def running(self, epic, name):
-        walk = self.walk(epic, name)[1]
+        found, walk = self.walk(epic, name)
         if walk.state != "running":
             raise Refused(f"{name} is {walk.state}; work is handed in while a walk is running")
-        return walk
+        return found, walk
 
-    def terms(self, walk):
-        """What the walk's work is judged by."""
-        started, approved = ([e for e in walk.events if e["kind"] == kind][-1] for kind in ("started", "approved"))
-        return {"base": started["base"], "scope": walk.card["scope"], "into": walk.card["merge_into"], "mode": approved["mode"]}, approved
+    # @spec WORK-RUNNER-034, WORK-RUNNER-037, WORK-RUNNER-075
+    def terms(self, lab, epic, walk):
+        """(what the walk's work is judged by, the names of the walks whose changes it brings, why it is held whatever is in it)"""
+        refs, whole = self.refs(epic, walk), self.landing(epic, walk)
+        reasons = [f"the approval of {w.name} does not hold any more: the card, the approval or the key is not the one that was signed" for w in whole
+                   if not self.approval.holds(epic.name, w.name)]
+        if walk.lands and (left := self.left_behind(epic, walk, whole)):
+            reasons.append(f"you approved it together with {', '.join(left)}, and the work of {'that is' if len(left) == 1 else 'those is'} not in it")
+        scope = [path for w in whole for path in (*w.card["scope"], f"{folder_of(epic.name, w.name)}/**")]
+        return ({"base": walk.last("started")["base"], "scope": scope, "into": refs[-1], "mode": "manual" if any(w.agreed["mode"] == "manual" for w in whole) else "auto",
+                 "gathered": lab.tip(refs[0]) if walk.lands else None}, [w.name for w in whole], reasons)
+
+    @staticmethod
+    def left_behind(epic, walk, whole):
+        """The walks that the owner signed after the landing before this one began and before this one did, and whose work this one does not bring. What was
+        signed before that and was missing then, the owner has accepted already."""
+        def began(events, name):
+            return max((n for n, e in enumerate(events) if e["kind"] in ("landing", "started", "amended") and e["walk"] == name), default=0)
+        last = max((n for n, e in enumerate(epic.events) if e["kind"] == "merged"), default=0)  # by the walk that landed it, which is written down last
+        since = began(epic.events[:last], epic.events[last]["walk"]) if last else 0
+        approved = {e["walk"] for e in epic.events[since:began(epic.events, walk.name)] if e["kind"] in ("approved", "amended")}
+        return [w.name for w in epic.all.values() if w.name in approved and w not in whole and w.state != "merged"]
 
     # @spec APPLY-001, APPLY-002
-    def judge(self, lab, epic, walk, commit):
-        """The lab's verdict, with the walk's own change held to its form."""
-        terms = self.terms(walk)[0]
-        verdict = lab.judge(commit, **{**terms, "scope": [*terms["scope"], f"{folder_of(epic, walk.name)}/**"]})
-        if verdict.tree:
-            verdict.returned += problems_of(lab, verdict.tree, epic, walk.name)
+    @staticmethod
+    def judge(lab, epic, terms, commit):
+        """The lab's verdict, with the change of every walk whose work this is held to its form."""
+        by, names, reasons = terms
+        verdict = lab.judge(commit, **by)
+        verdict.held = reasons + verdict.held
+        for name in names if verdict.tree else ():
+            verdict.returned += problems_of(lab, verdict.tree, epic, name)
         return verdict
 
-    # @spec WORK-RUNNER-040, WORK-RUNNER-041, WORK-RUNNER-051
+    # @spec WORK-RUNNER-040, WORK-RUNNER-041, WORK-RUNNER-051, WORK-RUNNER-058
     def hand_in(self, epic, name, bundle, change=contextlib.nullcontext):
-        """Judge a bundle, and merge, return or hold its work. Only the parts under change(), the desk's lock, need the record to stand still."""
+        """Judge a bundle, and merge, return, gather or hold its work. Only the parts under change(), the desk's lock, need the record to stand still."""
         with change():
-            walk = self.running(epic, name)
-        with self.lab.quarantine(bundle, name) as (seen, commit):
-            verdict = self.judge(seen, epic, walk, commit)
+            found, walk = self.running(epic, name)
+            since = max(n for n, e in enumerate(walk.events) if e["kind"] in ("started", "amended"))
+            if sum(e["kind"] == "handed-in" for e in walk.events[since:]) >= HAND_INS:
+                why = f"It has handed in work {HAND_INS} times since it was started, and none was taken."
+                self.add(epic, name, "failed", reason=why)
+                raise Refused(why)
+            lab = self.lab_of(walk)
+            terms = self.terms(lab, found, walk)
+        with lab.quarantine(bundle, name) as (seen, commit):
+            verdict = self.judge(seen, epic, terms, commit)
         with change():
-            if len(self.running(epic, name).events) != len(walk.events):
+            if len(self.running(epic, name)[1].events) != len(walk.events):
                 raise Refused(f"something else happened to {name} meanwhile; hand it in again")
             self.add(epic, name, "handed-in", by="agent", commit=commit)
             if verdict.returned:  # and nothing of it has reached the repo
@@ -169,109 +278,165 @@ class Runner:
                 return
             self.settle(epic, name, bundle)
 
+    # @spec WORK-RUNNER-054, WORK-RUNNER-057
+    def give_back(self, epic, name, reasons):
+        """Work that cannot go on: the owner is to look at it, or, where it was only to be gathered, its session is."""
+        if self.gathers(*self.walk(epic, name)):
+            self.add(epic, name, "returned", reason="\n".join([*reasons, "Look whether that is so, and hand it in again."]))
+        else:
+            self.add(epic, name, "held", reasons=reasons)
+
     # @spec WORK-RUNNER-054
     def settle(self, epic, name, bundle=None):
-        """Bring a walk that is checking to an end: merged, returned or held. Work that cannot be checked is held."""
+        """Bring a walk that is checking to an end: merged, gathered, returned or held."""
         try:
             if bundle:
-                self.lab.take(bundle, epic, name)
+                self.lab_of(self.walk(epic, name)[1]).take(bundle, epic, name)
             self.conclude(epic, name)
         except (Refused, OSError):  # the record itself: it is taken up again later
             raise
         except Exception as e:
             why = str(e) if isinstance(e, NotTaken) else type(e).__name__
-            self.add(epic, name, "held", reasons=[f"it could not be checked: {why}"])
+            self.give_back(epic, name, [f"it could not be checked: {why}"])
 
-    # @spec WORK-RUNNER-049, WORK-RUNNER-060, WORK-RUNNER-062, WORK-RUNNER-063, WORK-RUNNER-064
+    # @spec WORK-RUNNER-049, WORK-RUNNER-060, WORK-RUNNER-062, WORK-RUNNER-063, WORK-RUNNER-064, WORK-RUNNER-072
     def conclude(self, epic, name):
-        """Merge, return or hold the work of a walk that is checking, or held and accepted; or leave it, while its risk is read. Safe to do again
-        after a stop."""
+        """Merge, gather, return or hold the work of a walk that is checking, or held and accepted; or leave it, while its risk is read. Safe to do
+        again after a stop."""
         found, walk = self.walk(epic, name)
-        commit, (terms, approved) = handed_in(walk), self.terms(walk)
-        signed = f"Epic: {epic}\nWalk: {name}\nApproval: {approved['approval']}\n"
+        lab, commit = self.lab_of(walk), handed_in(walk)
+        terms, gathers = self.terms(lab, found, walk), self.gathers(found, walk)
+        into, base, signed = terms[0]["into"], terms[0]["base"], f"Epic: {epic}\nWalk: {name}\nApproval: {walk.agreed['approval']}\n"
         accepted, reasons, said = self.approval.accepted(epic, name), [], ""
         for _ in range(TRIES):
-            made = self.lab.merged(commit, terms["into"], terms["base"], signed)
+            made = lab.merged(commit, into, base, signed)
             if made is None:
-                verdict = self.judge(self.lab, epic, walk, commit)
+                verdict = self.judge(lab, epic, terms, commit)
                 if verdict.returned:
                     self.add(epic, name, "returned", reason="\n".join(verdict.returned))
                     return
-                if (verdict.tip, verdict.tree) in accepted:
+                if gathers:
+                    reasons = []
+                elif (verdict.tip, verdict.tree) in accepted:
                     reasons = verdict.blocked
                 elif walk.state == "held":  # the branch has moved since the owner signed, and what it would do now they have not seen
                     raise Refused("the branch has moved since you accepted this, so the merge would be another one; look at it again")
                 else:  # @spec RISK-002, RISK-003
-                    risky = self.risk.work(found, walk, *self.lab.diff(verdict.tip, verdict.tree)[:2], held=bool(verdict.held))
+                    risky = self.risk.work(lab, found, self.landing(found, walk), *lab.diff(verdict.tip, verdict.tree)[:2], held=bool(verdict.held))
                     if risky is None:
                         return
                     reasons = [*verdict.held, *risky]
                 if reasons:
                     break
                 try:
-                    made = self.lab.merge(commit, terms["into"], verdict, f"Merge {epic}/{name}\n\n{walk.card['change']}\n\n{signed}")
+                    made = lab.merge(commit, into, verdict, self.message(found, walk) + signed)
                 except Moved as e:
                     said = str(e)
                     continue
-            # @spec APPLY-004
-            has = change_of(self.lab, made, epic, name)[0] is not None
-            self.add(epic, name, "merged", commit=made, **({"change": True} if has else {}))
+            if gathers:
+                self.add(epic, name, "gathered", commit=made)
+                self.land(epic)
+            else:
+                self.write_merged(lab, found, walk, made)
             return
-        reasons = [*(reasons or [f"{terms['into']} or your checkout of it could not be moved to the merge"]), *([f"git says: {said}"] if said else [])]
+        reasons = [*(reasons or [f"{into} or your checkout of it could not be moved to the merge"]), *([f"git says: {said}"] if said else [])]
         if walk.state == "checking":
-            self.add(epic, name, "held", reasons=reasons)
+            self.give_back(epic, name, reasons)
         else:
             raise Refused("it could not be merged yet", *reasons)
 
-    # @spec WORK-RUNNER-063
+    def message(self, epic, walk):
+        """What the merge says it brings, for git's log."""
+        whole = self.landing(epic, walk)
+        if len(whole) == 1:
+            return f"Merge {epic.name}/{walk.name}\n\n{walk.card['change']}\n\n"
+        return f"Land {epic.name}\n\n" + "".join(f"{w.name}: {w.card['change']}\n\n" for w in [*whole[1:], walk])
+
+    # @spec APPLY-004, WORK-RUNNER-077
+    def write_merged(self, lab, epic, walk, commit):
+        """The walk that landed them is written down last, so that a stop on the way leaves it to be found."""
+        # Work can have been gathered after the merge, when a stop came between the two.
+        others = [w for w in self.landing(epic, walk)[1:] if lab.git("merge-base", "--is-ancestor", w.gathered, commit, ok=(0, 1))[0] == 0]
+        for w in [*others, walk]:
+            has = change_of(lab, commit, epic.name, w.name)[0] is not None
+            self.add(epic.name, w.name, "merged", commit=commit, **({"change": True} if has else {}))
+
+    # @spec WORK-RUNNER-063, WORK-RUNNER-077
     def take_up(self):
         """Finish the checks that a stop cut short, and those whose risk has been read or has been waited for long enough. With the desk's lock held no
         other walk is ever found checking."""
         for epic in self.record.epics():
-            for walk in epic.walks.values():
-                if epic.damaged or epic.over or walk.state != "checking" or self.risk.waits(epic.name, walk.name):
+            if epic.damaged or epic.over:
+                continue
+            for walk in list(epic.walks.values()):
+                if walk.state == "held" and self.approval.accepted(epic.name, walk.name):
+                    with contextlib.suppress(NotTaken):
+                        self.finish(epic, walk)
+                if walk.state != "checking" or self.risk.waits(epic.name, walk.name):
                     continue
                 try:
-                    if self.lab.git("cat-file", "-e", f"{handed_in(walk)}^{{commit}}", ok=(0, 1, 128))[0]:
+                    try:
+                        lost = self.lab_of(walk).git("cat-file", "-e", f"{handed_in(walk)}^{{commit}}", ok=(0, 1, 128))[0]
+                    except NotTaken as e:
+                        self.give_back(epic.name, walk.name, [f"it could not be checked: {e}"])
+                        continue
+                    if lost:
                         self.add(epic.name, walk.name, "returned", reason="The desk was stopped before it had the work. Hand it in again.")
                     else:
                         self.settle(epic.name, walk.name)
-                except Refused as e:  # one walk that cannot go on does not keep the others from it  @spec WORK-RUNNER-065
+                except Refused as e:  # one walk that cannot go on does not keep the others from it  @spec WORK-RUNNER-057
                     print(f"{epic.name}/{walk.name} cannot be settled: {e}", file=sys.stderr)
                     with contextlib.suppress(Refused):
-                        self.add(epic.name, walk.name, "held", reasons=["It could not be settled, and the desk's log says why."])
+                        self.give_back(epic.name, walk.name, ["It could not be settled, and the desk's log says why."])
+            self.land(epic.name)
         self.risk.sweep()
+
+    def finish(self, epic, walk):
+        """Write down the merge of accepted work that was made just before a stop. One that was not made is the owner's to ask for again."""
+        lab = self.lab_of(walk)
+        signed = f"Epic: {epic.name}\nWalk: {walk.name}\nApproval: {walk.agreed['approval']}\n"
+        if made := lab.merged(handed_in(walk), walk.card["merge_into"], walk.last("started")["base"], signed):
+            self.write_merged(lab, epic, walk, made)
 
     # @spec WORK-RUNNER-064
     def accept(self, password, epic, name, card, commit, tip, tree):
         """Accept what the owner was shown, and merge it. It is refused when the merge would now be another one."""
-        walk = self.walk(epic, name)[1]
+        found, walk = self.walk(epic, name)
         if walk.state == "held" and commit == handed_in(walk):
-            verdict = self.judge(self.lab, epic, walk, commit)
+            lab = self.lab_of(walk)
+            verdict = self.judge(lab, epic, self.terms(lab, found, walk), commit)
             if not verdict.returned and (verdict.tip, verdict.tree) != (tip, tree):
                 raise Refused("the branch has moved since your page showed this, so the merge would be another one; look at it again")
             if verdict.blocked:
                 raise Refused("it cannot be merged yet", *verdict.blocked)
-        self.approval.accept(password, epic, name, card, commit, tip, tree)
+        self.approval.accept(password, epic, name, card, commit, tip, tree, {w.name: w.sha256 for w in self.landing(found, walk)[1:]})
         self.conclude(epic, name)
 
     # @spec WORK-PAGE-011
     def look(self, epic, name, change=contextlib.nullcontext):
-        """What the owner is shown of handed-in work: what the merge does to the branch, or did. Done without the desk's lock."""
+        """What the owner is shown of handed-in work: what the merge does to the branch, or did, or, for a walk whose epic another one lands, what it
+        brought to what is gathered. Done without the desk's lock."""
         with change():
-            walk = self.walk(epic, name)[1]
-            commit, merged = handed_in(walk), next((e["commit"] for e in walk.events if e["kind"] == "merged"), None)
+            found, walk = self.walk(epic, name)
+            commit = handed_in(walk)
             if commit is None:
                 raise Refused(f"{name} has handed in nothing yet")
-        lab = Lab(self.lab.repo)
-        if merged:
-            one, other, held = f"{merged}^1", merged, []
+            lab, merged, gathered = Lab(self.lab_of(walk).repo), walk.last("merged"), walk.last("gathered")
+            # While it lands its epic, what it gathered is shown until it has handed in the whole.
+            alone = not walk.lands or walk.events.index(gathered) > walk.events.index(walk.last("handed-in"))
+            made = gathered if gathered and (walk.gathered and alone or merged and not walk.last("landing")) else merged
+            whole = self.landing(found, walk)
+            if not made and not walk.agreed:
+                raise Refused(f"the card of {name} has changed since it handed in work, so that work counts no more")
+            terms = None if made else self.terms(lab, found, walk)
+        if made:
+            one, other, held = f"{made['commit']}^1", made["commit"], []
         else:
-            verdict = self.judge(lab, epic, walk, commit)
+            verdict = self.judge(lab, epic, terms, commit)
             if verdict.tree is None:
                 raise Refused("as the branch is now, this cannot be merged", *verdict.returned)
             one, other, held = verdict.tip, verdict.tree, [*(f"it would be returned: {why}" for why in verdict.returned), *verdict.held]
         text, cut, files = lab.diff(one, other)
-        held += [] if merged else self.risk.standing(lab, walk, text, cut)
+        held += [] if made else self.risk.standing(lab, whole, text, cut)
         return {"commit": commit, "tip": one, "tree": other, "reasons": held, "text": text, "cut": cut, "files": files,
                 "command": f"git -C {shlex.quote(str(lab.repo))} diff {one} {other}"}

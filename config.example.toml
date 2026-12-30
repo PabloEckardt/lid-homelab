@@ -19,5 +19,19 @@ lab = "/srv/lid-homelab/lab"      # your lab repo
 work = "/srv/lid-homelab/work"    # where agents work
 state = "/var/lib/lid-homelab"    # the record, approvals and verdicts
 
+[models]                 # what the page proposes for each walk; you choose when you approve
+driver = "opus"          # carries the walk out
+reviewer = "opus"        # reads its design and its tests
+worker = "sonnet"        # builds
+final = "opus"           # reads the whole change at the end
+offered = ["opus", "sonnet", "haiku"]  # what else you can pick
+
+# Another repo of yours that agents may work in. Cards call it by this name; your lab repo is always "lab".
+[repos.shop]
+path = "/home/alex/src/shop"
+security = ["auth/**"]       # paths that ask for a security review
+precise = ["db/**", "api/schema.json"]  # paths that others rely on, which ask for a review of every step
+light = ["notes/**"]         # paths that a light review does for
+
 [page]
 port = 8765          # on the computer you sit at, for ssh to the page

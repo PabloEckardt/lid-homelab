@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
         """What the hands do: a clone of the desk's bundle, on the walk's branch."""
         bundle = self.top / "out"
         with open(bundle, "w+b") as f:
-            base = self.lab.give("main", f)
+            base, = self.lab.give(["main"], f)
         self.git(self.top, "clone", "-q", "-b", "main", "out", "work")
         self.git(self.work, "switch", "-q", "-c", f"walk/{walk}")
         return base
@@ -95,10 +95,10 @@ class Taking(Base):
         self.git(self.repo, "branch", "private")
         self.git(self.repo, "tag", "v1")
         with open(self.top / "out2", "w+b") as f:
-            base = self.lab.give("main", f)
+            base, = self.lab.give(["main"], f)
         self.assertEqual(self.git(self.repo, "bundle", "list-heads", self.top / "out2"), f"{base} refs/heads/main")
         with self.assertRaises(NotTaken), open(self.top / "out3", "w+b") as f:
-            self.lab.give("gone", f)
+            self.lab.give(["gone"], f)
 
     # @spec WORK-RUNNER-040, WORK-RUNNER-050
     def test_only_the_branch_is_taken(self):
@@ -212,7 +212,7 @@ class Judging(Base):
         """A file that only a merge commit of the walk's holds is judged too; what the branch already had is not."""
         self.commit(self.repo, {"README": "newer\n"})
         with open(self.top / "out2", "w+b") as f:
-            self.lab.give("main", f)
+            self.lab.give(["main"], f)
         self.commit(self.work, {"services/b": "x\n"})
         self.git(self.work, "fetch", "-q", self.top / "out2", "main")
         self.git(self.work, "merge", "-q", "--no-commit", "FETCH_HEAD")
@@ -227,7 +227,7 @@ class Judging(Base):
     def test_a_merge_that_undoes_the_owners_change(self):
         self.commit(self.repo, {"README": "newer\n"})
         with open(self.top / "out2", "w+b") as f:
-            self.lab.give("main", f)
+            self.lab.give(["main"], f)
         self.commit(self.work, {"services/b": "x\n"})
         self.git(self.work, "fetch", "-q", self.top / "out2", "main")
         self.git(self.work, "merge", "-q", "-s", "ours", "-m", "merge", "FETCH_HEAD")
@@ -281,7 +281,7 @@ class Attacks(Base):
 
     def give(self, name="out2"):
         with open(self.top / name, "w+b") as f:
-            self.lab.give("main", f)
+            self.lab.give(["main"], f)
         self.git(self.work, "fetch", "-q", self.top / name, "+main:refs/remotes/desk/main")
 
     # @spec WORK-RUNNER-052
@@ -355,7 +355,7 @@ class Attacks(Base):
         (self.work / "services/huge").unlink()
         self.git(self.work, "update-index", "--add", "--cacheinfo", f"120000,{blob},services/link")
         self.git(self.work, "commit", "-qm", "huge")
-        with mock.patch.object(Lab, "leads_out", side_effect=AssertionError("it was read")):
+        with mock.patch.object(Lab, "targets", side_effect=lambda blobs: {} if blob not in blobs else self.fail("it was read")):
             got = self.judge(self.hand_in())
         self.assertIn("services/link", " ".join(got.held))
         self.assertIn("300 MiB", " ".join(got.held))

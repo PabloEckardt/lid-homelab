@@ -10,8 +10,8 @@ import tomllib
 import unicodedata
 
 from . import root, wire
-from .merge import LINK, SUBMODULE, Lab, names, plain
-from .record import Refused, text_problem
+from .merge import LINK, SUBMODULE, NotTaken, names, plain
+from .record import MAIN, Refused, text_problem
 
 SCRIPTS = ("do", "check", "undo")
 MOST_TEXT, MOST_FILES, MOST_TOUCHED = 256 * 1024, 200, 200
@@ -138,6 +138,7 @@ def problems_of(lab, tree, epic, walk):
     return problems
 
 
+# @spec APPLY-016
 def package_of(lab, epic, walk):
     """The package's text, from the walk's merge commit."""
     commit = next((e["commit"] for e in walk.events if e["kind"] == "merged" and e.get("change")), None)
@@ -146,7 +147,7 @@ def package_of(lab, epic, walk):
     change, problems = change_of(lab, commit, epic, walk.name)
     if problems or not change:
         raise Refused("the change cannot be read as it was merged", *problems)
-    return json.dumps({"format": 1, "epic": epic, "walk": walk.name, "commit": commit, **change}, sort_keys=True)
+    return json.dumps({"format": 2, "epic": epic, "walk": walk.name, "repo": walk.card["repo"], "machine": MAIN, "commit": commit, **change}, sort_keys=True)
 
 
 class Applier:
@@ -169,20 +170,33 @@ class Applier:
     # @spec APPLY-014
     def later(self, lab, epic, name, package):
         """Which walk that was merged later is applied and touches the same paths, or None."""
-        mine = json.loads(package)
-
-        def merged(epic, walk):
-            return next(e["at"] for e in self.record.epic(epic).walks[walk].events if e["kind"] == "merged")
+        mine, found = json.loads(package), self.record.epic(epic)
+        at, order = found.walks[name].last("merged")["at"], {e["walk"]: n for n, e in enumerate(found.events) if e["kind"] == "gathered"}
 
         def before(one, other):
-            return lab.git("merge-base", "--is-ancestor", one, other, ok=(0, 1))[0] == 0
+            return lab.git("merge-base", "--is-ancestor", one, other, ok=(0, 1, 128))[0] == 0
+
+        def touched(other, walk):
+            try:
+                return json.loads(package_of(self.runner.lab_of(walk), other.name, walk))["touches"]
+            except (NotTaken, Refused):  # its repo is gone or away, and the helper knows it still
+                known = self.ask("state", id=self.last(walk, "applying"))
+                if "touches" not in known:
+                    raise Refused(f"{other.name}/{walk.name} was merged later and is applied. Its repo cannot be read and the root helper does not know what it touched, so nobody can tell whether "
+                                  "it changed the same files. Bring its repo back first")
+                return known["touches"]
+
+        def is_later(walk):
+            merge = walk.last("merged")
+            if walk.card["repo"] == mine["repo"]:
+                if merge["commit"] == mine["commit"]:  # they landed together
+                    return order[walk.name] > order[name]
+                if before(mine["commit"], merge["commit"]) or before(merge["commit"], mine["commit"]):
+                    return before(mine["commit"], merge["commit"])
+            return merge["at"] >= at
         for other in self.record.epics():
             for walk in other.walks.values() if not other.damaged else ():
-                if walk.machine != "applied" or (other.name, walk.name) == (epic, name):
-                    continue
-                theirs = json.loads(package_of(lab, other.name, walk))
-                if both(mine["touches"], theirs["touches"]) and (before(mine["commit"], theirs["commit"]) or not before(theirs["commit"], mine["commit"])
-                                                                 and merged(other.name, walk.name) >= merged(epic, name)):
+                if walk.machine == "applied" and (other.name, walk.name) != (epic, name) and is_later(walk) and both(mine["touches"], touched(other, walk)):
                     return f"{other.name}/{walk.name}"
         return None
 
@@ -191,13 +205,17 @@ class Applier:
         """What the owner is shown of a change. Done without the desk's lock."""
         with change():
             walk = self.runner.walk(epic, name)[1]
-            later_lab = Lab(self.runner.lab.repo)
-            package = package_of(later_lab, epic, walk)
-            later = self.later(later_lab, epic, name, package) if walk.machine in NEEDS else None
+            lab = self.runner.lab_of(walk)
+            package = package_of(lab, epic, walk)
+            later, problem = None, None
+            try:
+                later = self.later(lab, epic, name, package) if walk.machine in NEEDS else None
+            except wire.Broken as e:
+                problem = str(e)
             applied = self.last(walk, "applying") if walk.machine == "applied" else None
-        got = {**json.loads(package), "package": hashlib.sha256(package.encode()).hexdigest(), "later": later, "changed": [], "above": None, "problem": None}
+        got = {**json.loads(package), "package": hashlib.sha256(package.encode()).hexdigest(), "later": later, "changed": [], "above": None, "problem": problem}
         try:
-            got["problem"] = self.ask("knows", key=self.approval.public_key())["problem"] if self.approval.has_key() else "No password is set yet."
+            got["problem"] = problem or (self.ask("knows", key=self.approval.public_key())["problem"] if self.approval.has_key() else "No password is set yet.")
             if applied:
                 stands = self.ask("state", id=applied)
                 got |= {"changed": stands.get("changed", []), "above": stands.get("above")}
@@ -233,7 +251,7 @@ class Applier:
         """package: the SHA-256 of what the owner was shown."""
         walk = self.runner.walk(epic, name)[1]
         self.may(epic, name, "applying", package=package)
-        lab = self.runner.lab
+        lab = self.runner.lab_of(walk)
         text = package_of(lab, epic, walk)
         if hashlib.sha256(text.encode()).hexdigest() != package:
             raise Refused("this is not the change your page showed; look at it again")

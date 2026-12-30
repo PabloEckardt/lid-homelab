@@ -10,11 +10,19 @@ Linked-Intent Development (LID) answers the first half: every change goes from d
 
 ## Approach
 
-lid-homelab is a package that sets up one Linux machine as a homelab run this way, and gives its owner a repo of their own that describes the lab. The owner says what they want. An agent designs and builds it under LID. The package decides how much of the owner's attention each change needs, carries the change out on the machine only when it is allowed to, and records why.
+lid-homelab is a package that sets up a homelab run this way on one Linux machine, its *main machine*, and gives its owner a repo of their own that describes the lab. The owner says what they want. An agent designs and builds it under LID. The package decides how much of the owner's attention each change needs, carries the change out on the machine only when it is allowed to, and records why.
+
+The owner's other repos, and other machines that lend their processors to agents, can join. What decides stays on the main machine.
 
 ### The unit of work is a walk
 
 A *walk* is one change taken through LID, from design to code, by one agent session. An *epic* is something the owner asked for, in their words, with the walks that deliver it. Nothing runs that does not belong to an epic the owner approved, or to a policy they signed (*Approval*, below).
+
+**A draft is talked over until it is signed.** An epic is posted as a draft. The owner sees it as a picture: its walks, what each waits on, how risky each is, how it will be reviewed and what is still open. They answer questions, change it or send it back in place, and it becomes binding only by their signature. What was signed never changes by itself.
+
+**A walk that needs more than its card allows asks for it.** It proposes an *addendum*: exactly what would differ, and why. The owner signs that difference, and the walk goes on with its work kept. One is signed for each card. A walk that fails again gets a new card, and the rest of its epic is left alone.
+
+**Walks can land together.** Work normally reaches the owner's branch walk by walk. Where walks build on the same files, their epic can be made to *land together*: the walks share one tree, one after another, and what they made is reviewed, tried and added as a whole.
 
 ### Risk decides who drives
 
@@ -23,6 +31,10 @@ Every walk gets a *verdict*: `auto`, where an agent carries it through, or `manu
 A verdict is reached three times, each on firmer evidence: on the walk's card when it is posted, on the actual diff before it merges, and on the exact commands before they are applied. A walk whose risk rises on the way stops and waits for the owner.
 
 Fixed rules come first. A walk is `manual` when it deletes data, or touches storage, the network or remote access, secrets or logins, root's rights, public exposure, backups, firmware or power, or money; when it has no tested undo; or when it changes the rules themselves. A model then reads what the rules passed, under an account of its own that can do nothing else, and it can only raise the risk. When it is unsure, fails or cannot be reached, the verdict is `manual`.
+
+### Care follows what is at stake
+
+How closely a walk is reviewed is a matter of its own, beside who drives it. There are four kinds of review, from a light one for documents to one that attacks the change as an enemy would. Rules on the paths a walk may change propose the kind, because guesses made beforehand turned out to be poor, and the owner signs it with the walk. The models that build and review are chosen and signed in the same way.
 
 ### Applying is a step of its own
 
@@ -54,6 +66,7 @@ Agents work under their own account, with no root access and no way to write wha
 - **Not a dashboard or a monitoring suite.**
 - **Not a replacement for LID.** It pins a released version and does not fork it.
 - **Not for several owners.** A lab has one person who approves.
+- **Not a cluster.** Another machine runs agents' sessions and nothing else. It holds no record, decides nothing, and is not changed by an apply.
 
 ## Tenets
 
@@ -70,7 +83,7 @@ Listed in priority order: when two conflict, the higher one wins.
 graph TD
   O[Owner] -- request, approval --> P[Page]
   P --> R[(Record)]
-  A[Agent session, own account] -- posts, reports --> R
+  A[Agent session, own account, on any machine] -- posts, reports --> R
   R --> K{Risk}
   K -- auto, approved --> RUN[Runner]
   K -- manual --> O
@@ -81,10 +94,11 @@ graph TD
   W[why] -. reads .-> R
 ```
 
-### Two repos
+### The repos
 
 - **This one**, the package: the programs, their design, and the skills the agents load. It is public and holds nothing about any real lab.
 - **The owner's lab repo**, made by the first-run interview: a LID project whose design tree describes the owner's machine, services, rules and open questions. It is private to them. Updating the package never edits it.
+- **Other repos of the owner's,** where they have some that agents are to work in. The config names each, and a walk's card names the one it is for. A repo that has its own way of building and landing changes keeps it.
 
 ### Design tree
 
@@ -96,10 +110,11 @@ graph TD
 | Work | `docs/intent/work/`: the record of epics and walks, approval, the runner that starts sessions, and the owner's page, which shows epics, walks, approvals and what waits for the owner in any browser over ssh. A sub-HLD that roots `WORK`. | Built |
 | Onboarding | `docs/intent/onboarding/`: the first-run interview, which asks the owner about their lab, and the lab repo it writes. Owns `ONBOARD`. | Built |
 | Apply | `docs/intent/apply/`: the change that a walk ships for the machine, reading and signing it on the page, and the root helper that carries it out and takes it back. Owns `APPLY`. | Built |
+| Machines | `docs/intent/machines/`: other machines that run agents' sessions for the main one. Owns `MACHINES`. | To be designed |
 | Risk | `docs/intent/risk/`: the rules, the model's reading, the verdicts on a card, on work and on a change, and how good they are on labelled cases. Owns `RISK`. What a good score opens is still to be designed. | Built |
 | Why | `docs/intent/why/`: the command that tells the trail from a service, a file or a port back to the request behind it. Owns `WHY`. | Built |
 
-They are built in that order.
+They are built in that order, but for Machines, which comes last.
 
 ### Accounts
 
@@ -128,11 +143,11 @@ No program names a user, a path or a port of its own. Each reads them from the c
 
 The owner's repo is generated once and is theirs. A template repo that owners fork is simpler to publish, but each update of the package would then arrive as a merge into documents the owner has rewritten.
 
-### Only what one owner needs to change one machine is bundled
+### Only what one owner needs to change their lab is bundled
 
-A part belongs in the package when an owner with a single machine needs it to ask for a change, approve it, have it run, undo it, or find out why it is there. That gives the page for epics, walks and approvals; the record and the runner behind it; the skills the agents load; the apply step; the risk check; and `why`. LID and Claude Code are installed at released versions and not copied in.
+A part belongs in the package when an owner needs it to ask for a change, approve it, have it run, undo it, or find out why it is there. That gives the page for epics, walks and approvals; the record and the runner behind it; the skills the agents load; the apply step; the risk check; and `why`. LID and Claude Code are installed at released versions and not copied in.
 
-Services an owner may want, such as file sync, a git server or home automation, are what labs are built of and stay out. So does a merge queue: it earns its keep where many checkouts land changes on one branch at once, and here a walk merges its own branch after its review. Serving models locally stays out too, because it depends on the owner's hardware.
+Services an owner may want, such as file sync, a git server or home automation, are what labs are built of and stay out. So does a merge queue: it earns its keep where many checkouts land changes on one branch at once, and here the desk lands one walk or one epic at a time. Serving models locally stays out too, because it depends on the owner's hardware.
 
 ### Approval is per epic, with an optional policy
 
@@ -142,9 +157,21 @@ The owner approves an epic once and its `auto` walks run. An owner may also sign
 
 Until the risk check has been measured against labelled walks, a held-out set of dangerous ones among them, and has missed none of the dangerous ones, every apply is `manual` and no policy can be signed. The share of safe walks it wrongly calls risky is published with each release.
 
-### Claude Code first, on one machine
+### What is signed says everything that was decided
 
-The first release supports one agent tool on one Linux VM. Each agent tool differs in how it starts, how it is trusted and how it is stopped, and each has to be tested. Several machines and other agent tools come after the first release is proven.
+A signature covers the exact card, who drives it, the verdict the owner was shown, the kind of review, the agent tool, the models and how the work lands. So the record can later tell what the owner agreed to without guessing at defaults of that day. This binds Record and Approval. A form of statement, once used, can always be read: old records are read as they are and never converted, since a converted card is not the one that was signed.
+
+### One machine decides, others may work
+
+The record, the page, the approvals and the risk check are on the main machine alone. Another machine runs sessions, reached over an ssh key that can do nothing but ask the main machine for work and hand it in. A lab whose machines each hold a part of the record would need them to agree, and an owner would have several places to look and to guard.
+
+### One agent tool at a time
+
+Claude Code is the tool that is supported. Each agent tool differs in how it starts, how it is trusted and how it is stopped, and each has to be tested. An approval names its tool, so that another can be added without a new form.
+
+### Approved on the page and nowhere else
+
+The owner approves by reading the draft on the page and typing their password there. A grant typed to an agent in conversation was considered, because it is quicker. It leaves no record of what was agreed, and an agent could claim one.
 
 ### Design follows building order
 
@@ -156,7 +183,8 @@ A node is designed when it is about to be built, and the tree above names the re
 - **Falsification signals.** The package is not working if any of these hold:
   - a change on the fixed list was applied without the owner's decision on it;
   - an owner cannot find out why something is on their machine;
-  - owners sign a policy and stop reading verdicts because too many safe walks are called risky.
+  - owners sign a policy and stop reading verdicts because too many safe walks are called risky;
+  - epics are trashed and posted anew because a draft could not be put right in place.
 
 ## References
 

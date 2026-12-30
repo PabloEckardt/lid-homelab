@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import signal
 import socket
 import struct
@@ -61,11 +62,12 @@ class Base(unittest.TestCase):
         trusted.start()
         self.addCleanup(trusted.stop)
         root.put_key(self.state, " ".join((self.keys / "key.pub").read_text().split()[:2]))
-        self.count = 0
+        # Ids of this test's own: where the control group can be written, a script's group is named after its run, and all tests here share one.
+        self.first = self.count = secrets.randbits(100) << 16
         self.helper = root.Helper(self.state, os.getuid())
 
     def package(self, do="", check="true", undo="", touches=("old", "new"), files=None, **more):
-        return json.dumps({"format": 1, "epic": "films", "walk": "one", "commit": "a" * 40, "do": do, "check": check, "undo": undo,
+        return json.dumps({"format": 2, "epic": "films", "walk": "one", "repo": "lab", "machine": "main", "commit": "a" * 40, "do": do, "check": check, "undo": undo,
                            "touches": [str(self.etc / t) for t in touches], "files": files or {}, **more}, sort_keys=True)
 
     def statement(self, package=None, key="key", at=None, **more):
@@ -107,7 +109,7 @@ class Applying(Base):
         do = f"cp services/new '{self.etc}/new'\n./services/program > '{self.etc}/old'\ncat\numask; env; pwd\nps -o tty= -p $$ 2>/dev/null || true\necho done"
         with mock.patch.dict(os.environ, {"SECRET": "of the helper's"}):
             number, got = self.apply(do, f"test -s '{self.etc}/new'", files={"services/new": {"text": "a\r\n\tb", "program": False}, "services/program": {"text": "#!/bin/sh\necho ran\n", "program": True}})
-        self.assertEqual(got, {"state": "applied", "reason": None, "changed": [], "above": None}, self.output(number))
+        self.assertEqual(got, {"state": "applied", "reason": None, "changed": [], "above": None, "touches": [str(self.etc / "old"), str(self.etc / "new")]}, self.output(number))
         self.assertEqual(self.files(), {"new": "a\n\tb", "old": "ran\n"})
         self.assertEqual((self.etc / "new").read_bytes(), b"a\r\n\tb")
         said = self.output(number)
@@ -252,7 +254,7 @@ class Applying(Base):
                 self.assertIn("" if "umount" in undo else f"mounted at {self.etc}/{name}", got["reason"])
                 subprocess.run(["umount", self.etc / name], capture_output=True)
             number, got = self.apply(f"mkdir -p '{self.etc}/{name}'; mount --bind '{disk}' '{self.etc}/{name}'", touches=(name,))
-            self.assertEqual(got, {"state": "applied", "reason": None, "changed": [str(self.etc / name)], "above": None})
+            self.assertEqual(got, {"state": "applied", "reason": None, "changed": [str(self.etc / name)], "above": None, "touches": [str(self.etc / name)]})
             self.helper.begin(*self.statement(kind="undo", walks={"one": {"apply": number, "changed": [str(self.etc / name)]}}), "")
             self.assertEqual(self.ended(f"{self.count:032x}")["state"], "broken")
             self.assertEqual((disk / "photo").read_text(), "the only copy")
@@ -601,6 +603,11 @@ class Believing(Base):
                           ({"epic": "other"}, "another walk"), ({"kind": "undo", "walks": {"one": {"apply": "0" * 32, "changed": []}}}, "not applied"),
                           ({"at": datetime.now(timezone.utc) - timedelta(minutes=11)}, "ten minutes"), ({"at": datetime.now(timezone.utc) + timedelta(minutes=11)}, "ten minutes")):
             self.refused(why, *self.statement(good, **more), good)
+        for more in ({"machine": "attic"}, {"walk": "two"}, {"format": 1}, {"repo": 1}, {"more": 1}):  # each signed for this walk
+            bad = self.package(**more)
+            self.refused("another walk or machine", *self.statement(bad), bad)
+        bad = json.dumps({key: value for key, value in json.loads(good).items() if key != "machine"}, sort_keys=True)
+        self.refused("another walk or machine", *self.statement(bad), bad)
         for files, touches in (({"../out": {"text": "x", "program": False}}, ("old",)), ({}, ("../../x/../y",))):
             bad = self.package(files=files, touches=touches)
             self.refused("plain path", *self.statement(bad), bad)
@@ -619,7 +626,7 @@ class Believing(Base):
         self.helper.begin(*first, package)
         with self.assertRaisesRegex(Refused, "films/one; wait"):
             self.begin(package)
-        self.ended(f"{1:032x}")
+        self.ended(f"{self.first + 1:032x}")
         with self.assertRaisesRegex(Refused, "has been used"):
             self.helper.begin(*first, package)
         with self.assertRaisesRegex(Refused, "sudo lid-homelab trust"):
@@ -684,8 +691,8 @@ class Believing(Base):
     def test_what_is_given_up(self):
         package = self.package("touch " + str(self.etc / "ran"))
         statement = self.statement(package)
-        self.assertEqual(self.helper.void(f"{1:032x}")["state"], "not-begun")
-        self.assertEqual(os.listdir(self.state / f"{1:032x}"), ["state.json"])
+        self.assertEqual(self.helper.void(f"{self.first + 1:032x}")["state"], "not-begun")
+        self.assertEqual(os.listdir(self.state / f"{self.first + 1:032x}"), ["state.json"])
         with self.assertRaisesRegex(Refused, "has been used"):
             self.helper.begin(*statement, package)
         number, _ = self.apply()
@@ -743,9 +750,9 @@ class Process(Base):
         self.assertEqual((self.etc / "old").read_text(), "after\n")
         start()
         for _ in range(200):
-            got = wire.ask("state", id=f"{1:032x}", path=path)
+            got = wire.ask("state", id=f"{self.first + 1:032x}", path=path)
             if got["state"] in root.OVER:
                 break
             time.sleep(0.05)
-        self.assertEqual((got["state"], (self.etc / "old").read_text()), ("rolled-back", "before\n"))
+        self.assertEqual((got["state"], (self.etc / "old").read_text()), ("rolled-back", "before\n"), got)
         self.assertIn("was stopped", got["reason"])

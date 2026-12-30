@@ -14,7 +14,8 @@ from lid_homelab.desk import Desk
 from lid_homelab.hands import Hands, Session, Trouble
 from lid_homelab.record import card_hash
 from tests import test_runner
-from tests.test_record import card, post
+from tests.test_record import MODELS, card, repos
+from tests.test_runner import PASSWORD
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY = ("photos", "one")
@@ -40,7 +41,7 @@ time.sleep(120)
 class Base(test_runner.Base):
     def begin(self):
         """The runner's tests open the record themselves; here the desk does."""
-        self.desk = Desk(self.state, self.repo, 2 ** 31 - 7, os.getuid())
+        self.desk = Desk(self.state, repos(self.repo), 2 ** 31 - 7, os.getuid())
         self.record, self.runner = self.desk.record, self.desk.runner
         self.path = str(self.top / "desk.sock")
         self.desk.listen(self.path)
@@ -117,8 +118,8 @@ class Starting(Base):
         call = self.calls(1)[0]
         session = self.last()["session"]
         self.assertEqual((self.state_of(), self.last()["base"], call["cwd"]), ("running", self.base, str(self.folder)))
-        self.assertEqual(call["args"][:4], ["--permission-mode", "auto", "--session-id", session])
-        self.assertIn("walk one of epic photos, in auto mode", call["args"][4])
+        self.assertEqual(call["args"][:6], ["--permission-mode", "auto", "--model", "opus", "--session-id", session])  # @spec WORK-RUNNER-011
+        self.assertIn("walk one of epic photos, in auto mode", call["args"][6])
         self.assertEqual(self.git(self.folder, "branch", "--show-current"), "walk/one")
         self.assertEqual(self.git(self.folder, "status", "--short"), "")
         self.assertEqual(self.git(self.folder, "rev-parse", "desk/main"), self.base)
@@ -131,7 +132,7 @@ class Starting(Base):
 
     def test_a_manual_walk(self):
         self.go(one="manual")
-        self.assertIn("The owner drives", self.calls(1)[0]["args"][4])
+        self.assertIn("The owner drives", self.calls(1)[0]["args"][-1])
 
     # @spec WORK-RUNNER-005
     def test_an_earlier_folder(self):
@@ -149,7 +150,7 @@ class Starting(Base):
             self.hands.turn()
             self.gone()
         self.assertTrue((self.folder.parent / "one.1/left").exists())
-        self.assertEqual(sorted(p.name for p in self.folder.parent.iterdir()), ["one", "one.1", "one.1.json", "one.2", "one.2.json", "one.json"])
+        self.assertEqual(sorted(p.name for p in self.folder.parent.iterdir()), ["one", "one.1", "one.1.json", "one.2", "one.2.json", "one.json", "one.model"])
 
     # @spec WORK-RUNNER-007
     def test_sessions_that_do_not_begin(self):
@@ -233,8 +234,8 @@ class Keeping(Base):
             self.gone()
             self.hands.turn()
             call = self.calls(n)[-1]
-            self.assertEqual((call["args"][2:4], call["cwd"]), (["--resume", session], str(self.folder)))
-            self.assertIn("cut off", call["args"][4])
+            self.assertEqual((call["args"][2:6], call["cwd"]), (["--model", "opus", "--resume", session], str(self.folder)))
+            self.assertIn("cut off", call["args"][-1])
         self.hands.tmux("kill-server")
         self.gone()
         self.hands.turn()
@@ -251,8 +252,8 @@ class Keeping(Base):
         self.hands = self.new_hands()
         self.hands.turn()
         args = self.calls(1)[0]["args"]
-        self.assertEqual(args[2:4], ["--session-id", self.last()["session"]])
-        self.assertIn("walk one of epic photos", args[4])
+        self.assertEqual(args[4:6], ["--session-id", self.last()["session"]])
+        self.assertIn("walk one of epic photos", args[-1])
 
     # @spec WORK-RUNNER-024
     def test_a_stop_by_the_owner(self):
@@ -270,7 +271,7 @@ class Keeping(Base):
         self.owner("answered", answer="The second.")
         with mock.patch.object(self.hands, "live", return_value={KEY: 61}):
             self.hands.turn()
-        self.assertIn("lid-homelab walk wait", self.calls(2)[1]["args"][4])
+        self.assertIn("lid-homelab walk wait", self.calls(2)[1]["args"][-1])
         self.assertEqual(list(self.hands.live()), [KEY])
         self.assertIn("The second.", self.session().wait())
 
@@ -350,6 +351,65 @@ class Speaking(Base):
         self.assertEqual((self.repo / "services/a").read_text(), "1\ntheirs\n3\n")
         self.assertEqual([p.name for p in self.folder.parent.iterdir() if p.suffix == ".bundle"], [])
 
+    # @spec WORK-RUNNER-033, WORK-RUNNER-034, WORK-RUNNER-011
+    def test_an_addendum(self):
+        file = self.top / "addendum.json"
+        for bad in ("{", "[]", '{"why": "x"}', '{"why": "x", "changes": []}'):
+            file.write_text(bad)
+            with self.assertRaises(Trouble):
+                self.session().amend(file)
+        for sign, says in ((False, "Leave the docs."), (True, "signed")):
+            file.write_text(json.dumps({"why": "It needs the docs.", "changes": {"scope": ["services/**", "docs/**"]}}))
+            got, t = self.later(lambda: self.session().amend(file))
+            self.until("amending")
+            if sign:
+                self.desk.sign_addendum("photos", "one", self.chosen("photos", "one", models={**MODELS, "driver": "haiku"}, **{"from": self.record.epic("photos").walks["one"].sha256}), PASSWORD)
+            else:
+                self.owner("declined", reason="Leave the docs.")
+            t.join(5)
+            self.assertIn(says, got[0])
+            self.assertEqual("docs/**" in json.loads(self.session().card())["card"]["scope"], sign)
+        self.begun()
+        self.hands.tmux("kill-server")
+        self.gone()
+        self.hands.turn()
+        self.assertEqual(self.calls(2)[-1]["args"][2:4], ["--model", "haiku"])
+
+    # @spec WORK-RUNNER-035, WORK-RUNNER-036
+    def test_an_addendum_to_a_walk_that_failed(self):
+        self.begun()
+        self.commit(self.folder, {"docs/a.md": "x\n"})
+        self.assertIn("docs/a.md", self.session().hand_in())
+        self.session().fail("The docs are not in its scope.")
+        self.hands.tmux("kill-server")
+        self.gone()
+        file = self.top / "addendum.json"
+        file.write_text(json.dumps({"why": "It needs the docs.", "changes": {"scope": ["services/**", "docs/**"]}}))
+        self.assertIn("waits for the owner", hands.amend("photos", "one", file, self.path))
+        self.hands.turn()
+        self.desk.sign_addendum("photos", "one", self.chosen("photos", "one", **{"from": self.record.epic("photos").walks["one"].sha256}), PASSWORD)
+        self.hands.turn()
+        self.assertIn("lid-homelab walk wait", self.calls(2)[-1]["args"][-1])
+        said = self.session().wait()
+        self.assertIn("signed", said)
+        self.assertIn("in auto mode from here on. Go on with it", said)
+        self.assertIn("merged as", self.session().hand_in())
+
+    # @spec WORK-RUNNER-080
+    def test_an_addendum_with_another_model_and_mode(self):
+        """A session under way goes on under what was signed, and not under what it was started with."""
+        self.begun()
+        self.session().ask("amend", why="It needs the docs.", changes={"scope": ["services/**", "docs/**"]})
+        sha256 = self.record.epic("photos").walks["one"].sha256
+        self.desk.sign_addendum("photos", "one", self.chosen("photos", "one", mode="manual", models={**MODELS, "driver": "haiku"}, **{"from": sha256}), PASSWORD)
+        self.hands.turn()
+        args = self.calls(2)[-1]["args"]
+        self.assertEqual((args[2:4], "lid-homelab walk wait" in args[-1]), (["--model", "haiku"], True))
+        said = self.session().wait()
+        self.assertIn("in manual mode from here on. The owner drives this walk", said)
+        self.hands.turn()
+        self.calls(2)
+
     # @spec WORK-RUNNER-021
     def test_held_and_failed(self):
         self.commit(self.folder, {"services/.envrc": "x\n"})
@@ -364,6 +424,50 @@ class Speaking(Base):
         for cwd in (self.top, self.hands_work, self.hands_work / "photos", self.hands_work / "photos/one.1"):
             with self.assertRaises(Trouble):
                 self.session(cwd)
+
+
+class Landing(Base):
+    # @spec WORK-RUNNER-021, WORK-RUNNER-030, WORK-RUNNER-031, WORK-RUNNER-071, WORK-RUNNER-074
+    def test_two_walks_that_land_together(self):
+        self.epic("photos", card(scope=["services/b"]), card("two", scope=["services/c"], waits_on=["one"]), lands="together")
+        one, two = (lambda n=name: self.session(self.hands_work / "photos" / n) for name in ("one", "two"))
+        self.hands.turn()
+        self.calls(1)
+        self.assertEqual(self.git(self.folder, "log", "-1", "--format=%H", "epic/gathered"), self.base)
+        self.assertIn("epic/gathered is the work of the epic so far", one().refresh())
+        self.commit(self.folder, {"services/b": "b\n"})
+        self.assertIn("nothing more to do", one().hand_in())
+        self.hands.turn()
+        self.calls(2)
+        folder = self.hands_work / "photos/two"
+        self.assertEqual((folder / "services/b").read_text(), "b\n")
+        self.commit(folder, {"services/c": "c\n"})
+        self.assertIn("falls to you to land it", two().hand_in())
+        told = json.loads(two().card())
+        self.assertEqual((told["landing"], [c["name"] for c in told["with"]]), (True, ["one"]))
+        two().fail("It stood still.")  # and is approved again, to start from what is gathered
+        self.approve("photos", two="auto")
+        with mock.patch.object(self.hands, "live", return_value={}):
+            self.hands.tmux("kill-server")
+            self.hands.turn()
+        self.assertIn("it falls to this one to land it", self.calls(3)[-1]["args"][-1])
+        self.assertEqual((folder / "services/c").read_text(), "c\n")
+        self.assertEqual(len(two().refresh().splitlines()), 2)
+        self.assertIn("merged as", two().hand_in())  # with nothing of its own to add
+        self.assertEqual({w.state for w in self.record.epic("photos").walks.values()}, {"merged"})
+        self.assertEqual((self.repo / "services/c").read_text(), "c\n")
+
+    # @spec WORK-RUNNER-030
+    def test_one_walk_in_a_lab_with_one_commit(self):
+        self.assertEqual(self.git(self.repo, "rev-list", "--count", "main"), "1")
+        self.epic("photos", card(scope=["services/b"]), lands="together")
+        self.hands.turn()
+        self.calls(1)
+        self.commit(self.folder, {"services/b": "b\n"})
+        self.assertIn("falls to you to land it", self.session().hand_in())
+        self.session().refresh()
+        self.git(self.folder, "merge", "-q", "epic/gathered")
+        self.assertIn("merged as", self.session().hand_in())
 
 
 class Attaching(unittest.TestCase):

@@ -5,7 +5,8 @@ import { test } from "node:test";
 import * as V from "../lid_homelab/page_files/view.js";
 
 const walk = (name, state = "posted", waits_on = []) => ({ name, state, sha256: name.repeat(3), card: { waits_on }, events: [] });
-const epic = (name, over, waiting, at) => ({ name, over, waiting, walks: [], events: at ? [{ at }] : [] });
+const whole = more => ({ name: "one", waits_on: [], change: "Add a timer.", why: "It is forgotten.", validate: "It runs.", scope: ["services/**"], merge_into: "main", repo: "lab", machine: "main", checks: [], try: null, unclear: "ask", questions: [], ...more });
+const epic = (name, over, waiting, at) => ({ name, over, waiting, revision: 1, back: [], walks: [], events: at ? [{ at }] : [] });
 
 // @spec WORK-PAGE-030
 test("epics that wait for the owner come first, the latest at the top", () => {
@@ -20,6 +21,10 @@ test("walks stand in the order they run", () => {
 // @spec WORK-PAGE-024
 test("a card that was not read blocks the approval, and so does another card by its name", () => {
   const e = epic("photos", null, []), one = walk("one"), two = walk("two"), read = new Set([V.cardKey(e, one)]);
+  assert.match(V.approveProblem(e, [one], read), /what you asked for/);
+  read.add(V.epicKey({ ...e, revision: 2 }));
+  assert.match(V.approveProblem(e, [one], read), /what you asked for/);
+  read.add(V.epicKey(e));
   assert.equal(V.approveProblem(e, [one], read), "");
   assert.match(V.approveProblem(e, [one, two], read), /two/);
   assert.match(V.approveProblem(e, [], read), /at least one/);
@@ -31,6 +36,12 @@ test("what can be done in each state", () => {
   assert.deepEqual(can(V.canApprove), ["posted", "failed", "stopped"]);
   assert.deepEqual(can(V.canStop), ["approved", "running", "waiting", "checking", "held"]);
   assert.deepEqual(can(V.hasSession), ["running", "waiting", "checking"]);
+  // One that asks for another card has a session where it was running, and the epic can be closed where it had failed
+  for (const [before, live] of [["running", true], ["failed", false]]) {
+    const w = { ...walk("a", "amending"), before };
+    assert.deepEqual([V.hasSession(w), V.isBusy({ walks: [w] })], [live, live]);
+  }
+  assert.ok(V.isBusy({ walks: [walk("a", "held")] }));
 });
 
 const driven = (w, mode) => ({ ...w, events: [{ kind: "approved", mode }] });
@@ -48,14 +59,99 @@ test("walks in steps, and what each waits on", () => {
 // @spec WORK-PAGE-043, WORK-PAGE-046
 test("every state has a colour and words", () => {
   for (const state of ["posted", "approved", "running", "waiting", "checking", "held", "merged", "failed", "stopped"]) {
-    const { fill, words } = V.look(walk("a", state));
+    const { fill, words } = V.look(walk("a", state), epic("photos"));
     assert.ok(fill && words, state);
   }
-  for (const machine of Object.keys(V.MACHINE)) assert.equal(V.look({ ...walk("a", "merged"), machine }).words, V.MACHINE[machine][0]);
-  assert.equal(V.look(driven(walk("a", "running"), "manual")).his, true);
-  assert.equal(V.look(driven(walk("a", "running"), "auto")).his, false);
-  assert.equal(V.look(walk("a")).his, false);
-  assert.equal(V.counts([walk("a", "merged"), walk("b"), walk("c", "merged")]), "needs your approval: 1 · done: 2");
+  for (const machine of Object.keys(V.MACHINE)) assert.equal(V.look({ ...walk("a", "merged"), machine }, epic("photos")).words, V.MACHINE[machine][0]);
+  assert.equal(V.look(driven(walk("a", "running"), "manual"), epic("photos")).his, true);
+  assert.equal(V.look(driven(walk("a", "running"), "auto"), epic("photos")).his, false);
+  assert.equal(V.look(walk("a"), epic("photos")).his, false);
+  const some = { ...epic("photos"), walks: [walk("a", "merged"), walk("b"), walk("c", "merged")] };
+  assert.equal(V.counts(some), "needs your approval: 1 · done: 2");
+  assert.equal(V.counts({ ...some, back: ["b"] }), "sent back: 1 · done: 2");
+});
+
+// @spec WORK-PAGE-062
+test("an open question blocks the approval", () => {
+  const e = epic("photos", null, []), asks = answer => ({ ask: "Which disk?", choices: [], answer });
+  const one = { ...walk("one"), card: whole({ questions: [asks(null)] }) }, two = { ...walk("two"), card: whole({ name: "two", questions: [asks("The second.")] }) }, read = new Set([V.epicKey(e), ...[one, two].map(w => V.cardKey(e, w))]);
+  assert.equal(V.approveProblem(e, [two], read), "");
+  assert.match(V.approveProblem(e, [one, two], read), /questions.*: one$/);
+});
+
+test("a card says all that is signed with it, and nothing that says nothing", () => {
+  const says = more => Object.fromEntries(V.parts(whole(more)).map(p => [p.key, p.text]));
+  assert.deepEqual(Object.keys(says()), ["change", "why", "validate", "scope", "merge_into", "unclear"]);
+  const all = says({ waits_on: ["b", "c"], repo: "shop", machine: "attic", unclear: "narrow", try: { run: "backup --dry", on: "a copy" }, checks: [{ run: "tests/run", now: "passes" }, { run: "test -e x", now: "fails" }],
+    questions: [{ ask: "Which disk?", choices: ["sda", "sdb"], answer: null }, { ask: "When?", choices: [], answer: "At night." }] });
+  assert.equal(all.checks, "tests/run\n  passes now, and has to go on passing\ntest -e x\n  fails now, and has to pass");
+  assert.equal(all.try, "backup --dry\n  on: a copy");
+  assert.equal(all.questions, "Which disk?\n  \u2013 sda\n  \u2013 sdb\n  Not answered yet.\nWhen?\n  Your answer: At night.");
+  assert.deepEqual([all.waits_on, all.repo, all.machine], ["b, c", "shop", "attic"]);
+  assert.notEqual(all.unclear, says().unclear);
+  // Whatever differs between two cards is told apart by some part of them
+  for (const [key, value] of Object.entries({ change: "x", why: "x", validate: "x", scope: ["x"], merge_into: "x", waits_on: ["x"], repo: "x", machine: "x", unclear: "narrow", try: { run: "x", on: "y" }, checks: [{ run: "x", now: "fails" }], questions: [{ ask: "x", choices: [], answer: null }] }))
+    assert.deepEqual(V.differs(whole(), whole({ [key]: value })).map(d => d.key), [key]);
+  // @spec WORK-PAGE-076
+  const asks = choices => whole({ questions: [{ ask: "Which?", choices, answer: null }] });
+  assert.equal(V.differs(asks(["a, or b"]), asks(["a", "or b"])).length, 1);
+});
+
+// @spec WORK-PAGE-067, WORK-PAGE-068
+test("what differs between two cards", () => {
+  assert.deepEqual(V.differs(whole(), whole()), []);
+  const [change, scope, repo] = V.differs(whole(), whole({ change: "Add two.", scope: ["docs/**", "services/**", "x"], repo: "shop" }));
+  assert.deepEqual([change.words, change.was, change.now, change.lines], ["What will change", "Add a timer.", "Add two.", null]);
+  assert.deepEqual(scope.lines, [["add", "docs/**"], ["", "services/**"], ["add", "x"]]);
+  assert.deepEqual([repo.was, repo.now], ["", "shop"]);
+  assert.deepEqual(V.differs(whole({ scope: ["a", "b"] }), whole({ scope: ["b", "c"] }))[0].lines, [["del", "a"], ["", "b"], ["add", "c"]]);
+});
+
+// @spec WORK-PAGE-060
+test("a revision is the whole post", () => {
+  const one = { ...walk("one"), card: whole(), posted: null }, old = { ...walk("old"), card: whole({ name: "old" }), posted: { name: "old" } };
+  const e = { ...epic("photos", null, []), request: "r", done: "d", lands: "each", walks: [one, old] };
+  const post = { name: "photos", request: "r", done: "d", lands: "each", walks: [whole(), { name: "old" }] };
+  assert.deepEqual(V.revised(e), post);
+  assert.deepEqual(V.revised(e, { lands: "together" }), { ...post, lands: "together" });
+  assert.deepEqual(V.revised(e, { cards: { old: { why: "x" } } }).walks, [whole(), whole({ name: "old", why: "x" })]);
+  assert.deepEqual(V.revised(e, { without: "one" }).walks, [{ name: "old" }]);
+});
+
+// @spec WORK-PAGE-060
+test("a card is corrected in plain fields", () => {
+  const card = whole({ waits_on: ["b"], checks: [{ run: "tests/run  -v", now: "passes" }], try: { run: "x", on: "y" }, questions: [{ ask: "When?", choices: [], answer: "Now." }, { ask: "Which?", choices: [], answer: null }] });
+  const as = V.fieldsOf(card);
+  assert.deepEqual(V.corrected(card, as), {});
+  assert.deepEqual(V.corrected(card, { ...as, scope: " a/** \n\n b\n", waits_on: "", why: "x" }), { scope: ["a/**", "b"], waits_on: [], why: "x" });
+  assert.deepEqual(V.corrected(card, { ...as, checks: "fails  test -e x\npasses: a: b" }), { checks: [{ run: "test -e x", now: "fails" }, { run: "a: b", now: "passes" }] });
+  assert.match(V.corrected(card, { ...as, checks: "test -e x" }), /passes or fails.*test -e x/);
+  assert.deepEqual(V.corrected(card, { ...as, tryRun: "", tryOn: "" }), { try: null });
+  assert.match(V.corrected(card, { ...as, tryOn: " " }), /safe/);
+  assert.deepEqual(V.corrected(card, { ...as, "answer When?": "Later." }).questions.map(q => q.answer), ["Later.", null]);
+  assert.deepEqual(V.answered(card, { "Which?": "The second.", "When?": "" }).questions.map(q => q.answer), ["Now.", "The second."]);
+  assert.equal(V.answered(card, { "Which?": " " }), null);
+});
+
+// @spec WORK-PAGE-071, WORK-PAGE-063
+test("what is chosen beforehand for an addendum is the stricter", () => {
+  const at = (mode, review, verdict, proposed) => V.stricter({ agreed: { mode, review }, risk: { card: verdict && { verdict, reasons: [] } }, review: { kind: proposed } });
+  assert.deepEqual(at("auto", "standard", "auto", "light"), { mode: "auto", review: "standard" });
+  assert.deepEqual(at("auto", "light", "manual", "security"), { mode: "manual", review: "security" });
+  assert.deepEqual(at("manual", "precise", "auto", "standard"), { mode: "manual", review: "precise" });
+  assert.deepEqual(at("auto", undefined, null, "standard"), { mode: "manual", review: "standard" });
+  const w = { name: "one", sha256: "a", risk: { card: null } }, e = { asked: "q", lands: "each" }, chosen = { mode: "auto", review: "light", models: { driver: "m" } };
+  assert.deepEqual(V.choice(e, w, chosen), { card: "a", asked: "q", lands: "each", mode: "auto", verdict: "none", preflight: "none", review: "light", tool: "claude-code", models: { driver: "m" }, way: "merge" });
+  assert.deepEqual([V.choice(e, { ...w, proposal: { sha256: "b" } }, chosen)].map(c => [c.card, c.from]), [["b", "a"]]);
+});
+
+// @spec WORK-PAGE-065
+test("a box of a draft says what the owner is about to decide on", () => {
+  const w = more => ({ ...walk("one"), card: whole(more), risk: { card: { verdict: "manual", reasons: ["It restarts the network.\nReally.", "b"] }, waits: null }, review: { kind: "security", path: "etc/x" } });
+  assert.deepEqual(V.brief(w()), ["You guide it: It restarts the network.", "security review"]);
+  assert.deepEqual(V.brief(w({ repo: "shop", machine: "attic", questions: [{ ask: "a", answer: null }, { ask: "b", answer: "x" }] })).slice(1), ["security review \u00b7 1 open question", "repo shop \u00b7 machine attic"]);
+  assert.equal(V.brief({ ...w(), risk: { card: { verdict: "auto", reasons: ["r"] }, waits: null } })[0], "The agent works alone: low risk");
+  assert.equal(V.brief({ ...w(), risk: { card: null, waits: "" } })[0], "Risk check: under way");
 });
 
 // @spec WORK-PAGE-044
@@ -64,6 +160,7 @@ test("what comes next", () => {
   for (const [w, says, calm] of [[walk("a"), /approve/, false], [walk("a", "waiting"), /answer/, false], [walk("a", "held"), /accept it or ask/, false], [walk("a", "failed"), /Approve it again/, false],
     [driven(walk("a", "running"), "manual"), /you guide this one/, false], [driven(walk("a", "running"), "auto"), /Nothing to do/, true], [{ ...driven(walk("a", "running"), "auto"), quiet: true }, /look at its session/, false],
     [walk("a", "checking"), /Nothing to do/, true], [{ ...walk("a", "approved"), kept: "it waits" }, /Not started yet: it waits/, true], [walk("a", "approved"), /starts by itself/, true],
+    [walk("a", "amending"), /asks to change its plan/, false], [walk("a", "gathered"), /waits for the epic's other walks/, true], [{ ...driven(walk("a", "running"), "auto"), lands: true }, /puts the work of all walks together/, true],
     [walk("a", "merged"), /Nothing to do/, true], [{ ...walk("a", "merged"), machine: "to-apply" }, /apply/, false], [{ ...walk("a", "merged"), machine: "applied" }, /Nothing to do/, true],
     [{ ...walk("a", "merged"), machine: "broken" }, /by hand/, false], [{ ...walk("a", "merged"), machine: "rolled-back" }, /was undone/, false]]) {
     const got = next(w);
@@ -71,12 +168,19 @@ test("what comes next", () => {
     assert.equal(got.calm, calm, got.words);
   }
   assert.equal(next({ ...walk("a", "approved"), kept: "no repo" }, epic("photos", null, [{ walk: "a", label: "cannot start" }])).calm, false);
+  assert.match(next({ ...walk("a", "merged"), card: { repo: "shop", waits_on: [] } }).words, /in your repo shop/);
+  assert.match(next(walk("a", "failed"), { ...e, sent_back: "No." }).words, /Approve it again/);  // it failed after that
+  assert.deepEqual(next(walk("a"), { ...e, sent_back: "No.", back: ["a"] }), { words: "Nothing to do. You sent it back, and an agent has to change the plan. You can approve it all the same.", calm: true });
   for (const over of ["closed", "trashed"]) assert.equal(next(walk("a"), epic("photos", over, [])).calm, true);
 });
 
 test("events in words", () => {
   assert.deepEqual(V.told({ kind: "asked", by: "agent", question: "Which?" }, "Alex"), ["The agent asked", "Which?"]);
   assert.deepEqual(V.told({ kind: "approved", by: "owner", mode: "manual", verdict: "manual" }, "Alex"), ["Alex approved: you guide it", ""]);
+  assert.deepEqual(V.told({ kind: "proposed", by: "agent", why: "It needs more." }, "Alex"), ["The agent asked to change its plan", "It needs more."]);
+  assert.deepEqual(V.told({ kind: "revised", by: "agent", revision: 3 }, "Alex"), ["The agent changed the draft, which is now version 3", ""]);
+  assert.equal(V.told({ kind: "approved", by: "owner", mode: "auto", verdict: "auto", review: "light" }, "Alex")[0], "Alex approved: agent works alone, light review");
+  assert.equal(V.told({ kind: "amended", by: "owner", mode: "manual", verdict: "manual", review: "security" }, "Alex")[0], "Alex signed the change to its plan: you guide it, security review");
   assert.deepEqual(V.told({ kind: "held", by: "desk", reasons: ["a", "b"] }, "Alex"), ["lid-homelab kept the work for your review", "a\nb"]);
 });
 
@@ -159,7 +263,7 @@ test("a choice against the risk check is said", () => {
 
 // @spec WORK-PAGE-050
 test("explanations are short, and each is used", () => {
-  const app = readFileSync(new URL("../lid_homelab/page_files/app.js", import.meta.url), "utf8");
+  const app = ["app.js", "view.js"].map(name => readFileSync(new URL(`../lid_homelab/page_files/${name}`, import.meta.url), "utf8")).join("");
   for (const [name, [asks, says]] of Object.entries(V.TIPS)) {
     assert.match(asks, /\?$/, name);
     assert.ok(says.length <= 130, `${name}: ${says.length}`);
@@ -171,5 +275,6 @@ test("explanations are short, and each is used", () => {
 test("one word for one state", () => {
   assert.equal(V.LABELS.approve, V.STATES.posted[0]);
   assert.equal(V.LABELS.look, V.STATES.held[0]);
+  assert.equal(V.LABELS.addendum, V.STATES.amending[0]);
   for (const state of ["to-apply", "rolled-back", "broken"]) assert.equal(V.LABELS[state], V.MACHINE[state][0]);
 });

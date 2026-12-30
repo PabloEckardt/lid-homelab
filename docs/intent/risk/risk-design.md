@@ -17,8 +17,8 @@ A verdict that cannot be reached is `manual`. No failure here lets anything thro
 
 | Stage | What is judged | When | What a `manual` does |
 |---|---|---|---|
-| Card | The walk's card, with its epic's request | It is posted | The page proposes that the owner drives the walk |
-| Work | What the merge would change on the branch | An `auto` walk's work is about to be merged | The work is held for the owner |
+| Card | The walk's card, with its epic's request | It is posted or revised, or an addendum to it is proposed | The page proposes that the owner drives the walk |
+| Work | What the merge would change on the branch | An `auto` walk's work is about to be merged. In an epic that lands together this is the whole of what lands | The work is held for the owner |
 | Change | The exact scripts, and all they use | The walk is merged | The page says so above the scripts |
 
 An owner can approve a walk as `auto` against the verdict. The statement they sign and the `approved` event both name the verdict that was in front of them: `auto`, `manual`, or `none` when there was none yet.
@@ -55,11 +55,11 @@ The rules look at lines and do not run or parse a script. A command put together
 
 What the rules pass, the model reads. It is asked about a card for each epic that is posted, all of the epic's cards that are left in one question; about work only when nothing else holds it; and about a change. What is held or `manual` already costs no reading.
 
-**The text** is made of parts, each between marks with a number that whoever wrote the part could not know, so that nothing in one can pass for another. It has the owner's own rules, the lab repo's `AGENTS.md` on the branch the walk goes into; then the request and the cards; then, for work, the changes as `git diff` gives them, and for a change its scripts, paths and files. A text of more than 400 KiB is not read, and the verdict is `manual`.
+**The text** is made of parts, each between marks with a number that whoever wrote the part could not know, so that nothing in one can pass for another. It has the owner's own rules, which are the `AGENTS.md` of the lab repo on the branch the walk goes into, or on the branch that is checked out there for a walk in another repo; then the request and the cards, without those keys whose value is the usual one (Record, *Storage*); for a walk in another repo, that repo's own `AGENTS.md` on the walk's branch, named as what that repo asks of agents, which may ask for more care and never for less, since it may be somebody else's text; then, for work, the changes as `git diff` gives them, and for a change its scripts, paths and files. A text of more than 400 KiB is not read, and the verdict is `manual`.
 
 **The answer** is, for each walk asked about, `low` or `high` and one or two sentences that say why. The model is told to say `high` when it cannot tell. `low` gives `auto`, everything else `manual`. An answer that leaves a walk out, names another, or is not in this form is no answer.
 
-**A reading belongs to exact content.** It is kept under the SHA-256 of what was judged with the owner's rules. When the branch moves while the work waits and the merge would still make the same changes in the same places, the reading holds. Otherwise the work is read again. A card is read again too when the owner has changed their rules, and has no verdict until then.
+**A reading belongs to exact content.** It is kept under the SHA-256 of what was judged with the owner's rules. When the branch moves while the work waits and the merge would still make the same changes in the same places, the reading holds. Otherwise the work is read again. A card is read again too when the owner has changed their rules or another card of its epic has changed, since it was judged beside the others, and has no verdict until then.
 
 ### The reader
 
@@ -80,7 +80,7 @@ The reader hands back what the model answered. The desk checks the form, and tak
 |---|---|
 | Claude Code fails for a reason that may pass: no login, no network, a usage limit, a wrong name of the model | It says why. The page shows it with the walk. It is tried again after 10 seconds, then 40, then 160, then every five minutes |
 | The model was asked three times, and gave no answer in the form or none in time, or Claude Code refused the text as too long or against its usage policy | The verdict is `manual`, with that as its reason |
-| The lab repo is not there, such as on a disk that is not mounted | Nothing is read, since nobody knows the owner's rules, and no verdict is shown |
+| The lab repo or a walk's own repo is not there, such as on a disk that is not mounted | Nothing is read about that repo's walks, since nobody knows the owner's rules, and no verdict is shown |
 | Work that has waited 10 minutes for a reading | It is held for the owner, with the reason |
 
 A card or a change without a verdict counts as `manual` on the page, which says that it has not been read yet.

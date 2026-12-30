@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -50,7 +51,7 @@ class Contents(unittest.TestCase):
         self.assertEqual(set(got), set(table))
         for key, default in table.items():
             if default is not None:
-                self.assertEqual(str(got[key]), default, key)
+                self.assertEqual(json.dumps(got[key]) if isinstance(got[key], list) else str(got[key]), default, key)
         self.assertEqual((got["owner.name"], got["owner.account"]), ("Alex", "alex"))
 
     # @spec CONFIG-001
@@ -115,6 +116,48 @@ class Contents(unittest.TestCase):
             self.assertEqual(problems(MINIMAL + f'[reader]\nmodel = "{good}"\n'), [])
         for bad in ('""', '"-p"', '"a b"', '"a\\n"', "5", '"' + "a" * 101 + '"'):
             self.assertTrue(any("reader.model" in p for p in problems(MINIMAL + f"[reader]\nmodel = {bad}\n")), bad)
+
+    # @spec CONFIG-044
+    def test_the_models_of_a_walk(self):
+        got = config.parse((MINIMAL + '[models]\ndriver = "sonnet"\noffered = ["claude-x[1m]"]\n').encode())
+        self.assertEqual((got["models.driver"], got["models.final"], got["models.offered"]), ("sonnet", "opus", ["claude-x[1m]"]))
+        for key in ("driver", "reviewer", "worker", "final"):
+            self.assertTrue(any(f"models.{key}" in p for p in problems(MINIMAL + f'[models]\n{key} = "-p"\n')), key)
+        for bad in ('"opus"', '["a b"]', "[1]", '["opus", ""]'):
+            self.assertTrue(any("models.offered" in p for p in problems(MINIMAL + f"[models]\noffered = {bad}\n")), bad)
+        self.assertEqual(problems(MINIMAL + "[models]\noffered = []\n"), [])
+
+    # @spec CONFIG-040
+    def test_repos(self):
+        self.assertEqual(config.parse(MINIMAL.encode()).repos, {"lab": {"path": "/srv/lid-homelab/lab", "security": [], "precise": [], "light": []}})
+        got = config.parse((MINIMAL + '[paths]\nlab = "/data/lab"\n[repos.lab]\nsecurity = ["services/proxy/**"]\n'
+                            '[repos.web-shop]\npath = "/home/alex/src/shop"\nprecise = ["api/v1.json", "db/**"]\nlight = ["notes/**"]\n').encode()).repos
+        self.assertEqual(got, {"lab": {"path": "/data/lab", "security": ["services/proxy/**"], "precise": [], "light": []},
+                               "web-shop": {"path": "/home/alex/src/shop", "security": [], "precise": ["api/v1.json", "db/**"], "light": ["notes/**"]}})
+
+    # @spec CONFIG-041
+    def test_bad_repos(self):
+        for text, says in (('[repos."Web Shop"]\npath = "/data/shop"\n', "Web Shop"), ('[repos.-x]\npath = "/data/shop"\n', "-x"), ("[repos.shop]\n", "repos.shop"),
+                           ('[repos.lab]\npath = "/data/lab"\n', "repos.lab"), ('[repos.shop]\npath = "/data/shop"\nbranch = "main"\n', "repos.shop.branch"),
+                           ('[repos]\nshop = "/data/shop"\n', "repos.shop"), ("repos = 3\n", "repos")):
+            with self.subTest(text):
+                self.assertTrue(any(says in p for p in problems(MINIMAL + text if text[0] == "[" else text + MINIMAL)))
+
+    # @spec CONFIG-042
+    def test_the_paths_of_repos(self):
+        for bad in ('"shop"', '"/shop"', '"/data/../shop"', '"/data/shop/"', "5"):
+            self.assertTrue(any("repos.shop.path" in p for p in problems(MINIMAL + f"[repos.shop]\npath = {bad}\n")), bad)
+        for place, other in (("/srv/lid-homelab/work/photos/one", "paths.work"), ("/srv/lid-homelab", "paths.work"), ("/srv/lid-homelab/lab", "paths.lab"),
+                             ("/var/lib/lid-homelab/x", "paths.state"), ("/etc/lid-homelab/x", "/etc/lid-homelab"), ("/data/blog/themes", "repos.blog.path")):
+            got = problems(MINIMAL + f'[repos.blog]\npath = "/data/blog"\n[repos.shop]\npath = "{place}"\n')
+            self.assertTrue(any("repos.shop.path" in p and other in p for p in got), (place, got))
+        self.assertEqual(problems(MINIMAL + '[repos.blog]\npath = "/data/blog"\n[repos.shop]\npath = "/data/blog-shop"\n'), [])
+
+    # @spec CONFIG-043
+    def test_the_lists_of_repos(self):
+        for bad in ('"a"', '["/etc/x"]', '["a/../b"]', '["**/x"]', "[3]", '[""]'):
+            for key in ("security", "precise", "light"):
+                self.assertTrue(any(f"repos.lab.{key}" in p for p in problems(MINIMAL + f"[repos.lab]\n{key} = {bad}\n")), (key, bad))
 
     # @spec CONFIG-007
     def test_bad_paths(self):
@@ -287,17 +330,21 @@ class Command(unittest.TestCase):
         code, out, _ = self.config("show", MINIMAL + "[page]\nport = 9000\n")
         self.assertEqual(code, 0)
         lines = {line.split(" = ")[0]: line for line in out.splitlines()}
-        self.assertEqual(set(lines), set(design_keys()))
+        self.assertEqual(set(lines), {*design_keys(), *(f"repos.lab.{key}" for key in ("security", "precise", "light"))})
         self.assertRegex(lines["page.port"], r"9000 .*set in the file")
         self.assertRegex(lines["paths.state"], r"/var/lib/lid-homelab.*default")
+        _, out, _ = self.config("show", MINIMAL + '[repos.shop]\npath = "/data/shop"\nprecise = ["api/**"]\n[repos.lab]\nlight = ["notes/**"]\n')
+        for line in ('repos.shop.path = "/data/shop"  (set in the file)', 'repos.shop.precise = ["api/**"]  (set in the file)', 'repos.lab.light = ["notes/**"]  (set in the file)', "repos.shop.light = []  (default)"):
+            self.assertIn(line, out.splitlines())
 
     # @spec CONFIG-034
     def test_the_example(self):
         example = ROOT / "config.example.toml"
         self.assertEqual(run("config", "check", "--file", str(example))[0], 0)
         doc = tomllib.loads(example.read_text())
-        keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) for k in v} | {"format"}
+        keys = {f"{t}.{k}" for t, v in doc.items() if isinstance(v, dict) and t != "repos" for k in v} | {"format"}
         self.assertEqual(keys, set(design_keys()))
+        self.assertEqual({key for name, repo in doc["repos"].items() if name != "lab" for key in repo}, {"path", "security", "precise", "light"})
 
     # @spec CONFIG-035
     def test_the_program_loads_nothing_planted(self):

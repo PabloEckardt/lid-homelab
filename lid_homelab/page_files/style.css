@@ -7,7 +7,7 @@
   --bg: #f4f5fb; --surface: #fff; --sunken: #eaedf6; --tint: #eef3ff; --edge: #05050a; --rule: #c4c5da; --text: #05050a; --soft: #4e5569;
   --act: #0047ff; --act-hover: #0037cc; --bad: #991b1b; --bad-bg: #fef2f2; --add: #dff7e6; --del: #ffe3de;
   --posted: #ecece5; --approved: #f5b800; --running: #5c9eff; --checking: #a9ccff; --waiting: #dcb8ff; --held: #ffb3d1; --merged: #6ae58f; --failed: #ff7a64;
-  --stopped: #b3aea6; --to-apply: #dcf66c; --applied: #2cc5cf;
+  --stopped: #b3aea6; --to-apply: #dcf66c; --applied: #2cc5cf; --amending: #ffd27a; --gathered: #bdf0cb;
   --head: "Space Grotesk", system-ui, sans-serif; --body: "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
   --s1: 2px 2px 0 var(--edge); --s2: 3px 3px 0 var(--edge);
 }
@@ -64,6 +64,7 @@ code, pre, .mono { font: 500 13px/20px var(--mono); font-variant-ligatures: none
 .f-posted { background: var(--posted); fill: var(--posted); } .f-approved { background: var(--approved); fill: var(--approved); } .f-running { background: var(--running); fill: var(--running); }
 .f-checking { background: var(--checking); fill: var(--checking); } .f-waiting { background: var(--waiting); fill: var(--waiting); } .f-held { background: var(--held); fill: var(--held); }
 .f-merged { background: var(--merged); fill: var(--merged); } .f-failed { background: var(--failed); fill: var(--failed); } .f-stopped { background: var(--stopped); fill: var(--stopped); }
+.f-amending { background: var(--amending); fill: var(--amending); } .f-gathered { background: var(--gathered); fill: var(--gathered); }
 .f-to-apply { background: var(--to-apply); fill: var(--to-apply); } .f-applied { background: var(--applied); fill: var(--applied); }
 
 /* an epic on the first screen */
@@ -97,14 +98,17 @@ dt { align-items: flex-start; padding-top: 3px; color: var(--soft); }
 .node.here .face, a.node:hover .face, a.node:focus-visible .face { stroke-width: 4; }
 .node .in { padding: 8px 10px; color: var(--text); font: 500 12px/16px var(--body); overflow: hidden; height: 100%; }
 .node .in b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: 700 14px/18px var(--head); overflow-wrap: anywhere; }
+.node .in p { margin-top: 6px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.graph .frame { fill: var(--tint); stroke: var(--edge); stroke-width: 2; stroke-dasharray: 2 5; stroke-linecap: round; }
+.graph .lands { font: 700 12px/16px var(--mono); }
 .graph .arrow { fill: none; stroke: var(--edge); stroke-width: 2; }
 
 /* fields and buttons */
 label { display: block; font: 700 12px/16px var(--mono); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 6px; }
 label.pick { display: inline-flex; gap: 10px; align-items: center; min-height: 44px; margin: 0; font: 600 15px/22px var(--body); letter-spacing: 0; text-transform: none; cursor: pointer; }
-input[type=password], textarea { width: 100%; min-height: 44px; font: 400 15px/22px var(--body); color: inherit; background: var(--surface); border: 2px solid var(--edge); border-radius: 4px; box-shadow: var(--s1); padding: 9px 12px; }
-input[type=password] { max-width: 340px; }
-textarea { min-height: 90px; resize: vertical; }
+input[type=password], input[type=text], textarea, select { width: 100%; min-height: 44px; font: 400 15px/22px var(--body); color: inherit; background: var(--surface); border: 2px solid var(--edge); border-radius: 4px; box-shadow: var(--s1); padding: 9px 12px; }
+input[type=password], select { max-width: 340px; }
+textarea { resize: vertical; } textarea.mono { font: 500 13px/20px var(--mono); }
 input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-color: var(--act); margin: 0; }
 button, .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border: 2px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--text); box-shadow: var(--s1); font: 700 12px/16px var(--mono); letter-spacing: .04em; text-transform: uppercase; text-decoration: none; cursor: pointer; }
 button:hover, .btn:hover { background: var(--sunken); box-shadow: var(--s2); text-decoration: none; }
@@ -137,6 +141,9 @@ button:disabled, button.main:disabled { background: #d9dbe6; color: var(--soft);
 .ways { padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 4px; }
 .ways label.pick { align-items: flex-start; padding: 8px 0; }
 .ways small { display: block; font: 400 14px/20px var(--body); color: var(--soft); }
+.more { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-top: 2px solid var(--edge); }
+.more .named { margin: 0; }
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .against { padding: 8px 12px; border: 2px solid var(--edge); background: var(--failed); font-weight: 600; }
 details { min-width: 0; }
 details > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 700 12px/16px var(--mono); letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere; }
@@ -158,6 +165,11 @@ details > .inside { display: flex; flex-direction: column; gap: 16px; }
 .diff .add { background: var(--add); }
 .diff .del { background: var(--del); }
 .diff .at { color: var(--soft); }
+/* what differs between two versions, each in words as well as in its colour */
+.differs { display: flex; flex-direction: column; gap: 14px; }
+.differs .part > div:not(.label) { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; padding: 6px 10px; background: var(--surface); border: 1px solid var(--rule); }
+.differs .part > div.add { background: var(--add); } .differs .part > div.del { background: var(--del); }
+.differs b { font: 700 11px/20px var(--mono); text-transform: uppercase; }
 .command { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
 .command code { flex: 1 1 220px; min-width: 0; min-height: 44px; display: flex; align-items: center; padding: 8px 12px; background: var(--sunken); border: 2px solid var(--edge); overflow-wrap: anywhere; }
 .script { padding: 12px 14px; }

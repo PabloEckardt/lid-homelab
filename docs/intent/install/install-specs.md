@@ -7,6 +7,7 @@ Design: `install-design.md`. Code: `install.sh`, `lid_homelab/install.py`. Tests
 ## Before anything changes
 
 - [x] **INSTALL-001**: If `install.sh`, or the `install` or `uninstall` command, is run by an account other than root, then it shall say so, leave the machine unchanged and exit with status 1.
+- [x] **INSTALL-075**: If the `install` command of the installed program is run, which does not hold the plugin, then it shall say where to install from, leave the machine unchanged and exit with status 1.
 - [x] **INSTALL-002**: If the system is not Debian 12 or later or Fedora 43 or later by `/etc/os-release`, or its processor is not x86-64 or ARM64, then the installer shall name what it supports, leave the machine unchanged and exit with status 1, also where the system's Python is too old to run it.
 - [x] **INSTALL-003**: When `python3` is missing on a supported system, `install.sh` shall install it from the system's packages and go on.
 - [x] **INSTALL-004**: When there is no config file, the installer shall take the owner's account from `--owner`, or else from the account that called `sudo`, and the owner's name from `--name`, or else from the system's full name for that account, or else from the account's name.

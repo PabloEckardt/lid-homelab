@@ -2,6 +2,7 @@
 
 Design: docs/intent/work/page/page-design.md
 """
+import datetime
 import hashlib
 import http.server
 import json
@@ -20,14 +21,17 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import wire
 from .approval import WrongPassword, handed_in
+from .config import LISTS
 from .merge import NotTaken, plain
-from .record import BESIDE, MACHINE_BUSY, MACHINE_WAITS, MARKS, Refused, card_hash, marks, text_problem
+from .record import APPROVABLE, BESIDE, MACHINE_BUSY, MACHINE_WAITS, MARKS, MAX_PROPOSED, Refused, marks, text_problem
+from .review import propose
 
 SOCKET = "/run/lid-homelab/page.sock"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
          "/style.css": ("style.css", "text/css"), **{f"/{name}.woff2": (f"{name}.woff2", "font/woff2") for name in ("inter", "jetbrains-mono", "space-grotesk")}}
 MAX_BODY = 1024 * 1024
 WAIT = 25
+LANDS_WITHIN = datetime.timedelta(days=2)
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'; "
                                "frame-ancestors 'none'; base-uri 'none'",
@@ -38,19 +42,27 @@ WALK = {"epic": str, "walk": str}
 ACTIONS = {
     "set-password": ({"new": str}, lambda desk, a: desk.set_password(**a)),
     "change-password": ({"old": str, "new": str}, lambda desk, a: desk.change_password(**a)),
-    "approve": ({"epic": str, "walks": dict, "password": str}, lambda desk, a: desk.approve(**a)),
+    "approve": ({"epic": str, "walks": dict, "of": int, "password": str}, lambda desk, a: desk.approve(**a)),
     "accept": ({**WALK, "card": str, "commit": str, "tip": str, "tree": str, "password": str}, lambda desk, a: desk.accept(**a)),
     "apply": ({**WALK, "package": str, "password": str}, lambda desk, a: desk.apply(**a)),
     "undo": ({**WALK, "changed": list, "password": str}, lambda desk, a: desk.undo(**a)),
     "set-aside": ({**WALK, "seen": int}, lambda desk, a: desk.owner("set-aside", **a)),
     "answer": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("answered", a["epic"], a["walk"], a["seen"], answer=a["text"])),
     "return": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("returned", a["epic"], a["walk"], a["seen"], reason=a["text"])),
-    "stop": ({**WALK, "seen": int}, lambda desk, a: desk.owner("stopped", **a)),
+    "stop": (WALK, lambda desk, a: desk.owner("stopped", **a)),
+    "revise": ({"post": dict, "of": int}, lambda desk, a: desk.write_anew("owner", json.dumps(a["post"]), a["of"])),
+    "send-back": ({"epic": str, "of": int, "text": str}, lambda desk, a: desk.owner("sent-back", **a)),
+    "propose": ({**WALK, "why": str, "changes": dict}, lambda desk, a: desk.amend("owner", **a)),
+    "decline": ({**WALK, "seen": int, "text": str}, lambda desk, a: desk.owner("declined", a["epic"], a["walk"], a["seen"], reason=a["text"])),
+    "sign": ({**WALK, "choice": dict, "password": str}, lambda desk, a: desk.sign_addendum(**a)),
     "note": ({"epic": str, "walk": (str, type(None)), "text": str}, lambda desk, a: desk.note("owner", **a)),
     "close": ({"epic": str}, lambda desk, a: desk.owner("closed", **a)),
     "trash": ({"epic": str}, lambda desk, a: desk.owner("trashed", **a)),
     "restore": ({"epic": str}, lambda desk, a: desk.owner("restored", **a)),
 }
+
+
+NO_LISTS = dict.fromkeys(LISTS, ())
 
 
 # ---- What the page is told ----
@@ -66,21 +78,50 @@ def waiting(epic, blocked, quiet):
     for walk in epic.walks.values():
         last = next((e for e in reversed(walk.events) if e["kind"] not in BESIDE), {})
         key = (epic.name, walk.name)
-        label, text = {"posted": ("approve", ""), "waiting": ("question", last.get("question")), "held": ("look", "\n".join(last.get("reasons", []))),
+        label, text = {"posted": ("approve", ""), "amending": ("addendum", last.get("why")), "waiting": ("question", last.get("question")), "held": ("look", "\n".join(last.get("reasons", []))),
                        "failed": ("failed", last.get("reason")), "stopped": ("stopped", "")}.get(walk.state, (None, None))
         if walk.state == "approved" and key in blocked:
             label, text = "cannot start", blocked[key]
         elif walk.state == "running" and key in quiet:
             label, text = "quiet", "Its session has not moved for a while. It may be waiting for an answer there."
-        elif walk.state == "running" and next(e["mode"] for e in reversed(walk.events) if e["kind"] == "approved") == "manual":  # @spec WORK-PAGE-048
+        elif walk.state == "running" and walk.agreed["mode"] == "manual":  # @spec WORK-PAGE-048
             label, text = "drive", "You guide this one. Open its session and work with the agent there."
+        if walk.name in epic.back:  # an agent has to write it anew first
+            label = None
         if walk.machine in MACHINE_WAITS:  # @spec APPLY-054
             label, text = walk.machine, last.get("reason", "")
         if label:
             found.append({"walk": walk.name, "label": label, "text": text})
     if all(w.state == "merged" and w.machine not in (*MACHINE_WAITS, *MACHINE_BUSY) for w in epic.walks.values()):
         found.append({"walk": None, "label": "close", "text": "Every walk is merged."})
+    if (since := gathered_since(epic)) and datetime.datetime.now(datetime.timezone.utc) - since > LANDS_WITHIN:  # @spec WORK-PAGE-069
+        left = [walk.name for walk in epic.walks.values() if walk.state not in ("gathered", "merged") and (walk.signed or walk.gathered)]
+        found.append({"walk": None, "label": "not landed", "text": "Work of this epic was finished more than two days ago and is still not on its branch, since its walks land together"
+                                                                   + (f". It waits for: {', '.join(left)}." if left else ".")})
     return found
+
+
+def gathered_since(epic):
+    """When the first of the work was gathered that has not landed yet, or None."""
+    return next((datetime.datetime.strptime(e["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) for e in epic.events
+                 if e["kind"] == "gathered" and e["walk"] in epic.walks and epic.walks[e["walk"]].gathered), None)
+
+
+def walk_view(desk, epic, walk, kept):
+    """A walk as the page has it. posted: its card as a new version of the post has to hold it, where that is another than `card`."""
+    risk, quiet = desk.runner.risk, walk.state == "running" and (epic.name, walk.name) in desk.runner.quiet
+    got = {"name": walk.name, "state": walk.state, "card": walk.card, "sha256": walk.sha256, "events": walk.events, "commit": handed_in(walk), "machine": walk.machine, "kept": kept, "quiet": quiet,
+           "posted": None if walk.posted == walk.card else walk.posted, "gathered": walk.gathered is not None, "lands": walk.lands,
+           "risk": {"card": risk.now(epic.name, walk, "card"), "change": risk.now(epic.name, walk, "change"), "waits": risk.problem(epic.name, walk.name)}}
+    # @spec WORK-PAGE-067
+    got |= {"fresh": walk.seen is None, "seen": None if walk.seen in (None, walk.card) else walk.seen, "agreed": walk.agreed, "proposal": walk.proposal,
+            "amendable": walk.state == "failed" and walk.began and not walk.amended and walk.proposed < MAX_PROPOSED}
+    if walk.state == "amending":
+        got["before"] = walk.before
+    if walk.state in (*APPROVABLE, "amending") and not epic.over:  # @spec WORK-PAGE-063
+        card = walk.in_question[0]
+        got["review"] = dict(zip(("kind", "path"), propose(card, desk.repos.get(card["repo"], NO_LISTS), desk.own)))
+    return got
 
 
 def view(desk, name):
@@ -89,13 +130,14 @@ def view(desk, name):
     kept = runner.offers()[1]
     epics = []
     for epic in desk.record.epics():
-        walks = [{"name": w.name, "state": w.state, "card": w.card, "sha256": card_hash(w.card), "events": w.events, "commit": handed_in(w), "machine": w.machine,
-                  "kept": kept.get((epic.name, w.name)), "quiet": w.state == "running" and (epic.name, w.name) in runner.quiet,
-                  "risk": {"card": runner.risk.now(epic.name, w, "card"), "change": runner.risk.now(epic.name, w, "change"), "waits": runner.risk.problem(epic.name, w.name)}} for w in epic.walks.values()]
-        epics.append({"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "walks": walks,
-                      "request": epic.post and epic.post["request"], "done": epic.post and epic.post["done"], "events": epic.events,
-                      "waiting": waiting(epic, runner.blocked, runner.quiet)})
-    return {"owner": name, "start": desk.start, "password_set": desk.approval.has_key(), "epics": epics}
+        got = {"name": epic.name, "state": epic.state, "over": epic.over, "damaged": epic.damaged, "events": epic.events, "waiting": waiting(epic, runner.blocked, runner.quiet),
+               "walks": [walk_view(desk, epic, w, kept.get((epic.name, w.name))) for w in epic.walks.values()]}
+        if epic.post:
+            now = epic.terms()
+            got |= {"request": epic.post["request"], "done": epic.post["done"], "lands": epic.lands, "asked": epic.asked, "revision": epic.revision, "sent_back": epic.sent_back, "back": sorted(epic.back),
+                    "settled": any(w.signed for w in epic.all.values()), "seen": None if epic.seen == now else epic.seen}
+        epics.append(got)
+    return {"owner": name, "start": desk.start, "password_set": desk.approval.has_key(), "epics": epics, "models": desk.models, "repos": list(desk.repos)}
 
 
 # @spec WORK-PAGE-010

@@ -1,5 +1,7 @@
 """The desk's socket. Which account asks is what the system says; a test stands in for it only to play the other account."""
 import contextlib
+import functools
+import io
 import json
 import os
 import socket
@@ -10,11 +12,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lid_homelab import desk, wire
+from lid_homelab import cli, desk, wire
 from lid_homelab.desk import Desk
 from lid_homelab.record import Record, Refused
 from lid_homelab.wire import Broken, Refusal
-from tests.test_record import post
+from tests.test_record import AGREED, card, post, repos
 
 ME, OTHER = os.getuid(), 2 ** 31 - 7
 
@@ -27,7 +29,7 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.top = Path(tmp.name)
         self.path = str(self.top / "desk.sock")
-        self.desk = Desk(self.top, self.top / "lab", **self.accounts)
+        self.desk = Desk(self.top, repos(self.top / "lab"), **self.accounts)
         self.desk.listen(self.path)
         self.thread = threading.Thread(target=self.desk.run)
         self.thread.start()
@@ -90,7 +92,7 @@ class Asking(unittest.TestCase):
             wire.ask("show", path="/nonexistent/s")
 
 
-RUN = (("approved", {"mode": "auto", "approval": "0" * 32, "verdict": "none"}), ("started", {"session": "s", "base": "a" * 40}))
+RUN = (("approved", {**AGREED, "approval": "0" * 32}), ("started", {"session": "s", "base": "a" * 40}))
 
 
 class Agent(Base):
@@ -107,6 +109,65 @@ class Agent(Base):
         self.refused("show", "nothing", epic="nothing")
         self.refused("failed", epic="photo-backup", walk="one", reason="x")
         self.refused("started", epic="photo-backup", walk="one", session="s", base="a" * 40)
+
+    # @spec WORK-DESK-019, WORK-DESK-021
+    def test_a_draft_that_is_talked_over(self):
+        self.ask("post", post=json.dumps(post()))
+        with mock.patch.object(desk, "WAIT", 0.1):
+            self.assertEqual(self.ask("follow", epic="photo-backup", after=1), {"epic": None})
+            self.desk.note("agent", "photo-backup", None, "For later.")
+            self.assertEqual(self.ask("follow", epic="photo-backup", after=1), {"epic": None})
+        self.refused("follow", "nothing", epic="nothing", after=1)
+        got = []
+        t = threading.Thread(target=lambda: got.append(self.ask("follow", epic="photo-backup", after=1)))
+        t.start()
+        time.sleep(0.05)
+        self.desk.owner("sent-back", "photo-backup", text="Twice a day.")
+        t.join(5)
+        self.assertEqual((got[0]["epic"]["revision"], got[0]["epic"]["events"][-1]["text"]), (1, "Twice a day."))
+        self.assertEqual(self.ask("follow", epic="photo-backup", after=1)["epic"]["name"], "photo-backup")  # it had been said before anybody asked
+        doc = json.dumps(post(walks=[card(change="Add two timers.")]))
+        self.assertEqual(self.ask("revise", post=doc, of=1), {"revision": 2})
+        self.refused("revise", "revision 2", post=doc, of=1)
+        self.assertEqual(self.ask("show", epic="photo-backup")["epics"][0]["events"][-1]["by"], "agent")
+
+    # @spec WORK-DESK-022
+    def test_an_agent_on_the_owners_account(self):
+        """Its revision takes the draft back from an agent, and the owner sees what is new in it."""
+        self.ask("post", post=json.dumps(post()))
+        self.desk.owner("sent-back", "photo-backup", text="Twice a day.")
+        self.desk.revise("owner", json.dumps(post(walks=[card(change="Add two timers.")])), 1)
+        epic = self.desk.record.epic("photo-backup")
+        self.assertEqual((epic.events[-1]["by"], epic.sent_back, epic.walks["one"].seen["change"]), ("agent", None, card()["change"]))
+
+    # @spec WORK-DESK-020, WORK-DESK-021
+    def test_the_commands_for_it(self):
+        self.ask("post", post=json.dumps(post()))
+        file = self.top / "post.json"
+
+        def run(*args):
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(wire, "ask", functools.partial(wire.ask, path=self.path)), mock.patch.object(cli.config, "load", return_value={}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main([*args])
+            return code, out.getvalue(), err.getvalue()
+        got = json.loads(run("draft", "photo-backup")[1])
+        self.assertEqual((got["revision"], got["state"], got["walks"], got["the_owner"], got["post"]), (1, "needs-owner", {"one": "posted"}, [], post()))
+        t = threading.Timer(0.3, lambda: self.desk.owner("sent-back", "photo-backup", text="Twice a day."))
+        t.start()
+        with mock.patch.object(desk, "WAIT", 0.1):
+            got = json.loads(run("draft", "photo-backup", "--wait")[1])
+        self.assertEqual([(e["kind"], e["text"]) for e in got["the_owner"]], [("sent-back", "Twice a day.")])
+        # What it has been told already is not told again
+        event = str(got["event"])
+        t = threading.Timer(0.3, lambda: self.desk.owner("noted", "photo-backup", text="Not before noon."))
+        t.start()
+        with mock.patch.object(desk, "WAIT", 0.1):
+            got = json.loads(run("draft", "photo-backup", "--wait", "--after", event)[1])
+        self.assertEqual([e["text"] for e in got["the_owner"]], ["Not before noon."])
+        file.write_text(json.dumps(post(walks=[card(change="Add two timers.")])))
+        self.assertEqual(run("revise", str(file), "--of", "1")[:2], (0, "This is revision 2. The owner sees what it changes.\n"))
+        self.assertIn("revision 2", run("revise", str(file), "--of", "1")[2])
+        self.assertEqual(json.loads(run("draft", "photo-backup")[1])["the_owner"], [])
 
     # @spec WORK-DESK-004, WORK-DESK-005
     def test_requests_of_the_wrong_form(self):
@@ -233,10 +294,10 @@ class Agent(Base):
         self.walk(*RUN)
         inside, go = threading.Event(), threading.Event()
 
-        def give(lab, branch, file):
+        def give(lab, into, file):
             inside.set()
             go.wait(5)
-            return "a" * 40
+            return ["a" * 40]
         with mock.patch("lid_homelab.merge.Lab.give", give):
             t = threading.Thread(target=lambda: self.ask("take", epic="photos", walk="one"))
             t.start()
@@ -268,7 +329,7 @@ class Agent(Base):
     # @spec WORK-DESK-012
     def test_two_desks(self):
         with self.assertRaises(Refused):
-            Desk(self.top, self.top / "lab", OTHER, ME)
+            Desk(self.top, repos(self.top / "lab"), OTHER, ME)
 
     # @spec WORK-DESK-013
     def test_the_end(self):

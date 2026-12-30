@@ -31,11 +31,15 @@ The account at the other end is read from the socket (`SO_PEERCRED`), never from
 | Request | Agent account | Owner's account | Does |
 |---|---|---|---|
 | `post` | yes | yes | Posts an epic, a draft |
+| `revise` | yes | yes | Gives an epic a new version of its post, made from the revision that is named (Record). It counts as an agent's, whichever of the two asks |
 | `show` | yes | yes | Gives the epics, or one, with their states and events |
+| `follow` | yes | yes | Waits until the owner does something with an epic, after so many of its events, and gives the epic |
 | `next` | yes | no | Waits for something the hands have to do, and gives it (Runner) |
-| `take` | yes | no | Gives the card and the branch of a walk that is ready or running (Runner) |
+| `card` | yes | no | Gives what a walk's session is told, as it is now (Runner) |
+| `take` | yes | no | The same, with what the walk starts from or merges with, for one that is ready or running (Runner) |
 | `started`, `failed` | yes | no | Says that a session began, or that a walk cannot go on |
 | `ask` | yes | no | Asks the owner a question |
+| `amend` | yes | no | Proposes an addendum to a walk's card (Record) |
 | `hand-in` | yes | no | Hands in a walk's finished work |
 | `wait` | yes | no | Waits for the answer to a question, or for what became of the work |
 | `note` | no | yes | Adds a note |
@@ -50,7 +54,11 @@ What is only the owner's, approving above all, goes through the page and not thi
 
 ## Waiting
 
-`next` and `wait` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do), and then asked again. A waiting request can be cut off and simply asked again: what it may change, a walk that is failed because its approval does not hold or a check that is taken up, would come about the same way without it.
+`next`, `wait` and `follow` are answered when there is something to say, or after 60 seconds with nothing (15 for `next`, whose question changes as sessions do), and then asked again. A waiting request can be cut off and simply asked again: what it may change, a walk that is failed because its approval does not hold or a check that is taken up, would come about the same way without it.
+
+## The terminal
+
+`lid-homelab post <file>` posts an epic. `lid-homelab draft <epic>` prints the epic's post with its revision, the state of each walk, and what the owner has said since an agent last revised it. With `--wait` it first waits until the owner has done something with the epic since an agent last posted or revised it, which may be so already. It also prints the number of the epic's last event, and `--after <event>` counts from that instead: an answer needs no revision, and an agent that waits again would otherwise be told of the same answer at once. `lid-homelab revise <file> --of <revision>` revises. So an agent that has posted an epic can wait for the owner's word on it and act on that word, for as long as its session lasts, and another agent can take it up later.
 
 ## Starting and stopping
 

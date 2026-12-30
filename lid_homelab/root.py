@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import wire
 from .approval import NAMESPACE, Approval, WrongPassword, check_password, keygen, must
-from .record import Refused, is_name, now, strict_json
+from .record import MAIN, Refused, is_name, now, strict_json
 
 STATE, SOCKET = "/var/lib/lid-homelab-root", "/run/lid-homelab-root/root.sock"
 PROGRAM = ("/usr/bin/python3", "-I", "/usr/local/bin/lid-homelab")
@@ -48,7 +48,7 @@ ENVIRONMENT = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:
                "SHELL": "/bin/bash", "LC_ALL": "C.UTF-8", "DEBIAN_FRONTEND": "noninteractive"}
 UNDOES = "LID_HOMELAB_UNDOES"  # tells put-back that an undo script calls it, which the folder may not say when the disk is full
 OVER = ("applied", "rolled-back", "undone", "broken", "not-begun")
-PACKAGE = {"format", "epic", "walk", "commit", "do", "check", "undo", "touches", "files"}
+PACKAGE = {"format", "epic", "walk", "repo", "machine", "commit", "do", "check", "undo", "touches", "files"}
 
 
 class NotDone(Exception):
@@ -659,8 +659,8 @@ class Helper:
         if hashlib.sha256(package.encode(errors="replace")).hexdigest() != terms["package"]:
             raise Refused("the package is not the one that was signed")
         doc = strict_json(package.encode())
-        if not isinstance(doc, dict) or set(doc) != PACKAGE or (doc["format"], doc["epic"], doc["walk"]) != (1, epic, walk):
-            raise Refused("the package is of another walk, or not in a form this knows")
+        if not isinstance(doc, dict) or set(doc) != PACKAGE or (doc["format"], doc["epic"], doc["walk"], doc["machine"]) != (2, epic, walk, MAIN) or not is_name(doc["repo"]):
+            raise Refused("the package is for another walk or machine, or not in a form this knows")
         for path in (*doc["touches"], *("/" + name for name in doc["files"])):  # signed, and still not to be taken outside its folder
             if not path.startswith("/") or path != os.path.normpath(path) or path == "/":
                 raise Refused(f"{path[:200]} is not a plain path")
@@ -763,7 +763,7 @@ class Helper:
         if run is None:
             return {"state": None}
         got = {"state": run.about["state"], "reason": run.about.get("reason")}
-        return got | ({"changed": self.changed(run), "above": self.above(run)} if run.about["state"] == "applied" else {})
+        return got | ({"changed": self.changed(run), "above": self.above(run), "touches": list(run.about["before"])} if run.about["state"] == "applied" else {})
 
     # @spec APPLY-039
     def output(self, number):
