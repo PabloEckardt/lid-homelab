@@ -620,6 +620,10 @@ def name_of(unit):
     return os.path.basename(unit)
 
 
+# With SELinux on, sshd may take the owner to the page only if the desk runs as a login of theirs does. The minus lets it start where there is no such context.
+CONTEXT = "SELinuxContext=-unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\n"
+
+
 def unit_text(what, account, command, more, limits="NoNewPrivileges=yes\n"):
     # The desk is told to stop by itself, and git may finish what it is doing to the owner's checkout.
     # Python is named, though the program names it too: SELinux judges a service by the file systemd starts, and for one
@@ -638,11 +642,11 @@ WantedBy=multi-user.target
 """
 
 
-# @spec INSTALL-062, INSTALL-063, INSTALL-072
+# @spec INSTALL-062, INSTALL-063, INSTALL-072, INSTALL-090
 def write_services(made, owner, agent, reader):
     folder(made, os.path.dirname(DESK))
     far = is_far(made.settings)
-    units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
+    units = {DESK: unit_text("the desk, which keeps the record", owner, "desk", ("", CONTEXT + "Type=notify\nKillMode=mixed\nRuntimeDirectory=lid-homelab\nRuntimeDirectoryMode=0755\n")),
              # Sessions outlive a restart of the hands, which find them again. When memory runs out, what they run goes before the owner's services, and
              # one command that is ended for it does not take the hands along.
              HANDS: unit_text("the hands, which run agents' sessions", agent, "hands", ("After=network.target\n" if far else f"After={name_of(DESK)}\n", "KillMode=process\nUMask=0077\nOOMPolicy=continue\nOOMScoreAdjust=500\n")),

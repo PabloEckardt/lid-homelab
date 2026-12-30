@@ -297,6 +297,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(200, {"ok": got})
 
 
+# @spec WORK-PAGE-055
+def label(path):
+    """With SELinux on, sshd may connect to a socket that is labelled as one of an account's own programs, and to none of a service."""
+    try:
+        user, role, _, rest = os.getxattr(path, "security.selinux").decode().split(":", 3)
+    except (OSError, ValueError):
+        return  # no SELinux here
+    try:
+        os.setxattr(path, "security.selinux", f"{user}:{role}:user_tmp_t:{rest}".encode())
+    except OSError as e:
+        print(f"SELinux may keep ssh from reaching the page, whose socket cannot be labelled for it: {e.strerror}", file=sys.stderr)
+
+
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     request_queue_size = 64
@@ -306,6 +319,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.hosts = (f"localhost:{port}", f"127.0.0.1:{port}")
         super().__init__(str(path), Handler)
         os.chmod(path, 0o666)  # who connects is judged below
+        label(path)
 
     # @spec WORK-PAGE-001
     def verify_request(self, request, address):

@@ -5,6 +5,7 @@ Design: `page-design.md`. Code: `lid_homelab/page.py` (the server), `lid_homelab
 ## Who is answered
 
 - [x] **WORK-PAGE-001**: The desk shall answer requests for the page only when the account that connected to its socket is the owner's, and shall open no network port.
+- [x] **WORK-PAGE-055**: Where SELinux is on, the desk shall give the page's socket the type `user_tmp_t` and leave the rest of its label as it is; if that fails, then it shall say so in its log and serve the page.
 - [x] **WORK-PAGE-002**: If a request's `Host` is not `localhost` or `127.0.0.1` with the port of `page.port`, then the desk shall refuse it.
 - [x] **WORK-PAGE-003**: If a request that changes something lacks an `Origin` equal to `http://` and its `Host`, or its content type is not JSON, then the desk shall refuse it and change nothing.
 - [x] **WORK-PAGE-004**: Every answer shall forbid the browser to load anything from elsewhere, to run a script that is not the page's own file, to show the page inside another and to keep a copy.

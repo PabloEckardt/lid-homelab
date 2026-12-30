@@ -46,6 +46,20 @@ class Services(unittest.TestCase):
         self.assertEqual((said.returncode, said.stderr.decode()), (0, "one \u2026 \\udc80\n"))
 
 
+    # @spec INSTALL-090
+    def test_the_desk_runs_as_a_program_of_the_owners(self):
+        """With SELinux on, sshd may take the owner to the page only then."""
+        units, made = {}, mock.Mock(settings={"reader.account": "lidreader"})
+        with mock.patch.multiple(install, folder=mock.DEFAULT, put=units.__setitem__, BOOTED="/nowhere"), mock.patch("builtins.print"):
+            install.write_services(made, "alex", "lidagent", "lidreader")
+        self.assertEqual(set(units), {install.DESK, install.HANDS, install.READER, install.ROOT})
+        asked = {path: [line for line in text.splitlines() if "SELinuxContext" in line] for path, text in units.items()}
+        # The minus lets it start where there is no such context.
+        self.assertEqual(asked.pop(install.DESK), ["SELinuxContext=-unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"])
+        self.assertEqual(set(map(tuple, asked.values())), {()})
+        self.assertIn("SELinuxContext", units[install.DESK].partition("[Service]")[2].partition("[Install]")[0])
+
+
 class Processes(unittest.TestCase):
     # @spec INSTALL-064
     def test_what_a_process_has_started(self):
