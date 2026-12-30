@@ -59,6 +59,7 @@ systemctl daemon-reload
 - **`check` would fail if `do` had not run.** Look at what the owner cares about, that the service answers, and not only that a command ended well.
 - **`undo` leaves nothing behind**: packages, accounts and firewall rules that `do` added are not in `touches`, so take them out yourself.
 - **Data is never deleted in `do`.** Move it aside, and say in your report where it is.
+- **A folder may be missing on the machine,** as `/etc/sysusers.d` can be. Have `do` make it first with `mkdir -p`. Name the file in `touches` and not the folder: one that was missing goes again with the file.
 - Fetch programs from a fixed version, and compare them with a checksum that stands in the script.
 - One change that would cut the owner off, to the network, ssh or the firewall, can pass its own check on the machine. Say so with `ask` before you write it.
 

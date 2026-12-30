@@ -134,6 +134,7 @@ What scripts say is not put into the record. It may hold a secret, and the recor
 2. What `do` changes and does not list is not noticed. The helper could compare `/etc` before and after.
 3. Files inside a folder that a service owns can only be touched with the whole folder. Where that is large, `do` and `undo` have to copy and put back such a file themselves, as the service's account.
 4. A rehearsal of `do` and `undo` in a container, before the owner is asked. It belongs with the risk check, which calls a change without a tested undo risky.
+5. A folder that `do` writes into and that is missing on the machine shows only when `do` fails. The desk could look for the folder of each path in `touches` before the owner signs, but `do` itself may make it, or a change that has not been applied yet.
 
 ## Relies on
 

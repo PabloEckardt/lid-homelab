@@ -280,11 +280,12 @@ class Lab:
     # @spec WORK-RUNNER-042, WORK-RUNNER-043, WORK-RUNNER-044, WORK-RUNNER-045, WORK-RUNNER-046, WORK-RUNNER-047, WORK-RUNNER-048, WORK-RUNNER-049
     # @spec WORK-RUNNER-052, WORK-RUNNER-053
     # @spec WORK-RUNNER-075, WORK-RUNNER-076
-    def judge(self, commit, base, scope, into, mode, gathered=None, moves=True, before=()):
+    def judge(self, commit, base, scope, into, mode, gathered=None, moves=True, before=(), guided=()):
         """What becomes of the work. Both what its commits did and what the merge would do to the branch are held to the card.
         gathered: for work that lands an epic, the commit with all that is gathered. All of that is judged then, and none needs to be added.
         moves: whether the merge will move the branch, and with it the owner's checkout of it.
-        before: the merges of the same walk's work that the owner was to land."""
+        before: the merges of the same walk's work that the owner was to land.
+        guided: the walks that are why the mode is `manual`, where it is not this one."""
         tip, returned, held, blocked = self.tip(into), [], [], []
         if self.git("merge-base", "--is-ancestor", gathered or base, commit, ok=(0, 1))[0]:
             return Verdict(["it lacks some of the work that is gathered; refresh, and merge what that brings" if gathered else
@@ -311,7 +312,8 @@ class Lab:
             else:  # its session has seen that, so it may have left it out on purpose
                 held.append(f"{why}. Look whether that is meant")
         if mode == "manual":
-            held.append("you guide this walk, so its work waits for your review")
+            held.append(f"it brings the work of walks that you guide ({names(guided)}), so it waits for your review" if guided else  # @spec WORK-RUNNER-087
+                        "you guide this walk, so its work waits for your review")
         obeyed = {path for path, _, _ in changes if is_obeyed(path)}
         if obeyed:
             held.append(f"it changes files that other programs run or follow by themselves: {names(obeyed)}")

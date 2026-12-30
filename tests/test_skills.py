@@ -152,3 +152,10 @@ class Example(test_merge.Base):
         self.assertEqual((change["touches"], list(change["files"])), (["/etc/systemd/system/films.service"], ["services/films/films.service"]))
         for name in ("do", "check", "undo"):
             self.assertEqual(subprocess.run(["bash", "-n"], input=parts[name], text=True, capture_output=True).stderr, "")
+
+    # @spec APPLY-065
+    def test_a_folder_that_may_be_missing(self):
+        about = next(line for line in SKILLS["change"].splitlines() if "folder" in line and "missing" in line)
+        for words in ("`do` make it first with `mkdir -p`", "Name the file in `touches` and not the folder"):
+            self.assertIn(words, about)
+        self.assertNotIn("install -d", SKILLS["change"])  # it changes the mode of a folder that is there

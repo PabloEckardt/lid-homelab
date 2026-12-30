@@ -389,8 +389,8 @@ class Runner:
         if walk.lands and (left := self.left_behind(epic, walk, whole)):
             reasons.append(f"you approved it together with {', '.join(left)}, and the work of {'that is' if len(left) == 1 else 'those is'} not in it")
         scope = [path for w in whole for path in (*w.card["scope"], f"{folder_of(epic.name, w.name)}/**", report.path_of(epic.name, w.name))]  # @spec WORK-REVIEW-013
-        return ({"base": walk.last("started")["base"], "scope": scope, "into": refs[-1], "mode": "manual" if any(w.agreed["mode"] == "manual" for w in whole) else "auto",
-                 "gathered": lab.tip(refs[0]) if walk.lands else None, "moves": self.gathers(epic, walk) or not self.hands_over(whole), "before": [e["commit"] for e in reversed(walk.events) if e["kind"] == "handed-over"]}, [w.name for w in whole], reasons,
+        return ({"base": walk.last("started")["base"], "scope": scope, "into": refs[-1], "mode": "manual" if (guided := [w.name for w in whole if w.agreed["mode"] == "manual"]) else "auto",
+                 "guided": guided if walk.name not in guided else [], "gathered": lab.tip(refs[0]) if walk.lands else None, "moves": self.gathers(epic, walk) or not self.hands_over(whole), "before": [e["commit"] for e in reversed(walk.events) if e["kind"] == "handed-over"]}, [w.name for w in whole], reasons,
                 {"reviews": self.asks(walk, whole), "plants": any(w.agreed.get("review", "standard") not in ("light", "own") for w in whole), "returned": self.returned(walk),
                  "others": {w.name: w.gathered for w in epic.walks.values() if w is not walk and w.gathered}} if "review" in walk.agreed else None)
 

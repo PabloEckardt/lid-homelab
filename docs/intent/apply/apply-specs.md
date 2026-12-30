@@ -73,3 +73,4 @@ Design: `apply-design.md`. Code: `lid_homelab/root.py` (the helper), `lid_homela
 - [x] **APPLY-062**: While a run is under way, `install` and `uninstall` shall say so, change nothing and exit with status 1.
 - [x] **APPLY-063**: When the package is taken off, what has been applied shall stay as it is.
 - [x] **APPLY-064**: A skill shall tell agents how to write a change, with an example that the desk finds sound.
+- [x] **APPLY-065**: That skill shall tell agents to have `do` make each folder it writes into that may be missing on the machine without changing one that is there, and to name in `touches` the files in it and not the folder.

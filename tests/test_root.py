@@ -417,6 +417,27 @@ class Undoing(Base):
         self.assertEqual(self.undo(number, [str(self.etc / "old")])["state"], "undone")
         self.assertEqual(self.files()["old"], "before\n")
 
+    # @spec APPLY-005, APPLY-041, APPLY-065
+    def test_a_folder_that_was_missing(self):
+        """As the skill for changes has it: `do` makes the folder, and `touches` names the file alone."""
+        do = f"mkdir -p '{self.etc}/x.d'; echo x > '{self.etc}/x.d/ours'"
+        before = self.files()
+        number, _ = self.apply(do, touches=("x.d/ours",))
+        self.assertEqual(self.undo(number)["state"], "undone")
+        self.assertEqual((self.files(), (self.etc / "x.d").exists()), (before, False))
+        # What somebody else has put there since is not lost without the owner's word.
+        number, _ = self.apply(do, touches=("x.d/ours",))
+        (self.etc / "x.d/theirs").write_text("theirs\n")
+        self.assertEqual(self.helper.state_of(number)["changed"], [str(self.etc / "x.d")])
+        with self.assertRaisesRegex(Refused, "look again"):
+            self.undo(number)
+        # In a folder that is there already, only the file goes, and the folder keeps its mode.
+        (self.etc / "x.d/ours").unlink()
+        (self.etc / "x.d").chmod(0o700)
+        number, _ = self.apply(do, touches=("x.d/ours",))
+        self.assertEqual(self.undo(number)["state"], "undone")
+        self.assertEqual((os.listdir(self.etc / "x.d"), (self.etc / "x.d").stat().st_mode & 0o777), (["theirs"], 0o700))
+
     # @spec APPLY-048
     def test_the_later_one_first(self):
         first, _ = self.apply(f"echo first > '{self.etc}/old'", touches=("old",))

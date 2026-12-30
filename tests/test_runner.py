@@ -438,7 +438,7 @@ class Together(Base):
         self.hand_walk("a", {"services/a": "a\n"})
         self.assertEqual(self.states()["a"], "gathered")  # the owner looks once, when it all lands
 
-    # @spec WORK-RUNNER-075, WORK-RUNNER-064
+    # @spec WORK-RUNNER-075, WORK-RUNNER-087, WORK-RUNNER-064
     def test_one_of_them_is_guided(self):
         self.runner.add("photos", "a", "stopped", by="owner")
         self.approve("photos", a="manual")
@@ -446,7 +446,7 @@ class Together(Base):
         self.refresh("c")
         self.hand_walk("c")  # its report aside, it adds nothing, and need not
         self.assertEqual(self.states(), {"a": "gathered", "b": "gathered", "c": "held"})
-        self.assertIn("you guide", self.last("c")["reasons"][0])
+        self.assertEqual(self.last("c")["reasons"][0], "it brings the work of walks that you guide (a), so it waits for your review")
         shown = self.runner.look("photos", "c")
         self.assertEqual(shown["files"], ["services/a", "services/b", "services/c"])
         self.accept_landing("c")
@@ -837,6 +837,7 @@ class Together(Base):
         self.begin_walk("c")
         self.hand_walk("c")
         self.assertEqual((self.states()["c"], self.runner.look("photos", "c")["files"]), ("held", ["services/a", "services/b", "services/c"]))
+        self.assertEqual(self.last("c")["reasons"][0], "you guide this walk, so its work waits for your review")  # @spec WORK-RUNNER-087
 
 
 class AnotherWalksWork(Base):
