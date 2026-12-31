@@ -1,6 +1,6 @@
 ---
 name: post
-description: Post an epic to this lab's record, a draft that the owner reads, answers and approves on the page before anything starts, or revise one. Use when the owner asks to post an epic, to break a request into walks, to put work on the page, or to change a draft.
+description: Post an epic to lid-homelab, a draft that the owner answers and approves on its page, or revise one. Use when the owner asks to post an epic, break a request into walks or change a draft, for the lab repo or one that `lid-homelab config show` lists, and for no other.
 ---
 
 # Post an epic

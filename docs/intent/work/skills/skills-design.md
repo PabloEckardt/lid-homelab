@@ -15,6 +15,8 @@ They are short on purpose, and what only some moments need is in a file beside t
 
 `plugin/` in this repo is a Claude Code plugin named `lid-homelab`. The installer puts it beside LID in root's copy of the marketplace and turns it on for every account (Install). The owner's own sessions have it too, since an owner may well work a request out with their own agent and have it posted.
 
+Such an owner may also hand out work in another way, in repos that this package does not know, with skills of their own for posting epics and carrying out walks. Claude Code picks a skill by its description. So those of `post` and `walk` say which repos and which folder they are for, and that they are for no other.
+
 ## `post`
 
 Used when an owner asks for an epic to be posted. What it settles:

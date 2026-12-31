@@ -43,6 +43,14 @@ class Skills(unittest.TestCase):
             self.assertLess(len(re.sub(r"```.*?```", "", text, flags=re.S).split()), 700, name)
         self.assertEqual(json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["name"], "lid-homelab")
 
+    # @spec WORK-SKILLS-015
+    def test_where_they_are_for(self):
+        about = {name: re.search(r"^description: (.*)$", text, re.M)[1] for name, text in SKILLS.items()}
+        self.assertIn("for the lab repo or one that `lid-homelab config show` lists, and for no other", about["post"])
+        self.assertIn("Use when the folder you are in is a walk's folder below the lab's work folder, and in no other", about["walk"])
+        shown = subprocess.run([PLUGIN.parent / "bin/lid-homelab", "config", "show", "--file", PLUGIN.parent / "config.example.toml"], capture_output=True, text=True).stdout
+        self.assertRegex(shown, r"(?m)^repos\.shop\.path = ")  # it does list them
+
     def check_commands(self, text):
         known = commands()
         named = re.findall(r"lid-homelab ([a-z-]+)(?: ([a-z-]+))?", text)

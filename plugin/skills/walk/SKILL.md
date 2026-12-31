@@ -1,6 +1,6 @@
 ---
 name: walk
-description: Carry out one approved walk of a lid-homelab, from its card to work that is handed in. Use when a session is started for a walk, or when the folder you are in is a walk's folder below the lab's work folder.
+description: Carry out one approved walk of a lid-homelab, from its card to work that is handed in. Use when the folder you are in is a walk's folder below the lab's work folder, and in no other.
 ---
 
 # Carry out a walk
