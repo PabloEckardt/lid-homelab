@@ -481,6 +481,8 @@ class Acting(Base):
         earlier = [s for s in re.split(r"(?<=[.:;])\s", lowered) if "earlier run" in s]
         self.assertEqual(len(earlier), 1, lowered)
         self.assertRegex(earlier[0], r"page[^.;]*(there through it|already)|already[^.;]*page")
+        self.assertNotRegex(earlier[0], r"\bnot\b|n't")
+        self.assertRegex(earlier[0], r"opens the page")  # a run whose connection has died holds the port too
         self.assertRegex(lowered, r"end(ing)? that program")
         self.assertRegex(lowered, r"run(ning)? the command again|run it again")
         # No other port is advised.
@@ -496,7 +498,7 @@ class Acting(Base):
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         user, wrap = getpass.getuser(), ""
-        inside, outside, _ = open("/proc/self/uid_map").readline().split()
+        inside, outside, _ = Path("/proc/self/uid_map").read_text().splitlines()[0].split()
         if os.geteuid() == 0 and (inside, outside) != ("0", "0"):
             # tests/run makes this root of a namespace, and sshd run as root wants folders of the real root's.
             who = pwd.getpwuid(int(outside))

@@ -345,5 +345,5 @@ def how_to_reach(config):
             f"Then open http://127.0.0.1:{port}/ in its browser.\n"
             f"Run on this machine, it would open the page to every account here, the agents' among them.\n"
             f"If ssh stops and says the port is in use, something on that computer has it already. "
-            f"If that is an earlier run of this command, the page is there through it. "
+            f"If that is an earlier run of this command and the address above opens the page, the page is there through it. "
             f"Otherwise, end that program and run the command again.")
