@@ -474,20 +474,13 @@ class Acting(Base):
         self.assertIn("http://127.0.0.1:9999/", text)
         self.assertNotIn("localhost", text)
         self.assertIn("not on this machine", text)
-        # What to make of an error that the port is in use.
-        lowered = " ".join(text.lower().split())
-        self.assertIn("in use", lowered)
-        self.assertRegex(lowered, r"something on (that|the) computer")
-        earlier = [s for s in re.split(r"(?<=[.:;])\s", lowered) if "earlier run" in s]
-        self.assertEqual(len(earlier), 1, lowered)
-        self.assertRegex(earlier[0], r"page[^.;]*(there through it|already)|already[^.;]*page")
-        self.assertNotRegex(earlier[0], r"\bnot\b|n't")
-        self.assertRegex(earlier[0], r"opens the page")  # a run whose connection has died holds the port too
-        self.assertRegex(lowered, r"end(ing)? that program")
-        self.assertRegex(lowered, r"run(ning)? the command again|run it again")
+        # What to make of an error that the port is in use, word for word: each clause is advice that is easily turned around.
+        self.assertIn("If ssh stops and says the port is in use, something on that computer has it already. "
+                      "If that is an earlier run of this command and the address above opens the page, the page is there through it. "
+                      "Otherwise, end that program and run the command again.", " ".join(text.split()))
         # No other port is advised.
         self.assertEqual(set(re.findall(r"\b\d{4,5}\b", text.replace(socket.gethostname(), ""))) - {"9999"}, set())
-        self.assertNotRegex(lowered, r"another port|different port|other port")
+        self.assertNotRegex(text.lower(), r"another port|different port|other port")
 
     # @spec WORK-PAGE-085
     def test_the_command_ends_when_its_port_is_taken(self):
