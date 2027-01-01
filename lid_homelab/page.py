@@ -337,10 +337,13 @@ def serve(desk, path, owner, port, owner_name):
     threading.Thread(target=desk.page.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
 
 
-# @spec WORK-PAGE-036
+# @spec WORK-PAGE-036, WORK-PAGE-085, WORK-PAGE-086
 def how_to_reach(config):
     port, account = config["page.port"], config["owner.account"]
     return (f"On the computer you sit at, not on this machine, run this and leave it running:\n"
-            f"  ssh -N -L {port}:{SOCKET} {account}@{socket.gethostname()}\n"
-            f"Then open http://localhost:{port}/ in its browser.\n"
-            f"Run on this machine, it would open the page to every account here, the agents' among them.")
+            f"  ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:{SOCKET} {account}@{socket.gethostname()}\n"
+            f"Then open http://127.0.0.1:{port}/ in its browser.\n"
+            f"Run on this machine, it would open the page to every account here, the agents' among them.\n"
+            f"If ssh stops and says the port is in use, something on that computer has it already. "
+            f"If that is an earlier run of this command, the page is there through it. "
+            f"Otherwise, end that program and run the command again.")
