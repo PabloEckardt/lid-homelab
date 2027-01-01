@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -477,8 +478,10 @@ class Acting(Base):
         lowered = " ".join(text.lower().split())
         self.assertIn("in use", lowered)
         self.assertRegex(lowered, r"something on (that|the) computer")
-        self.assertRegex(lowered, r"earlier run")
-        self.assertRegex(lowered, r"already|there through it")
+        earlier = [s for s in re.split(r"(?<=[.:;])\s", lowered) if "earlier run" in s]
+        self.assertEqual(len(earlier), 1, lowered)
+        self.assertRegex(earlier[0], r"page")
+        self.assertNotRegex(earlier[0], r"\bend")
         self.assertRegex(lowered, r"end(ing)? that program")
         self.assertRegex(lowered, r"run(ning)? the command again|run it again")
         # No other port is advised.
@@ -493,7 +496,12 @@ class Acting(Base):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        user = getpass.getuser()
+        user, wrap = getpass.getuser(), ""
+        inside, outside, _ = open("/proc/self/uid_map").readline().split()
+        if os.geteuid() == 0 and (inside, outside) != ("0", "0"):
+            # tests/run makes this root of a namespace, and sshd run as root wants folders of the real root's.
+            who = pwd.getpwuid(int(outside))
+            user, wrap = who.pw_name, f"unshare --user --map-user={who.pw_uid} --map-group={who.pw_gid} "
         text = page.how_to_reach({"page.port": port, "owner.account": user})
         words = shlex.split(next(line for line in text.splitlines() if line.strip().startswith("ssh ")))
         options = [words[i + 1] for i, w in enumerate(words) if w == "-o"]
@@ -515,9 +523,9 @@ class Acting(Base):
         self.addCleanup(server.close)
         command = ["ssh", "-N", "-F", "/dev/null", "-i", f"{tmp}/client", "-o", "IdentitiesOnly=yes",
                    "-o", f"UserKnownHostsFile={tmp}/known", "-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes",
-                   "-o", f"ProxyCommand={sshd} -i -f {tmp}/sshd_config",
+                   "-o", f"ProxyCommand={wrap}{sshd} -i -f {tmp}/sshd_config",
                    *[a for o in options for a in ("-o", o)], "-L", f"{near}:{far}", f"{user}@localhost"]
-        env = {**os.environ, "HOME": tmp}
+        env = {**{k: v for k, v in os.environ.items() if k != "SSH_AUTH_SOCK"}, "HOME": tmp}
 
         def run():
             proc = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
