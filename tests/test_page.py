@@ -1,16 +1,22 @@
 """The page's server, over its real socket."""
 import contextlib
 import datetime
+import getpass
 import http.client
 import io
 import json
 import os
+import pwd
 import re
+import shlex
 import shutil
 import socket
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from lid_homelab import approval, desk, page
@@ -458,11 +464,98 @@ class Acting(Base):
         self.assertEqual(log.write.call_count, 0)
         self.assertTrue(self.view()["password_set"])
 
-    # @spec WORK-PAGE-036
+    # @spec WORK-PAGE-036, WORK-PAGE-085, WORK-PAGE-086
     def test_how_to_reach_it(self):
         text = page.how_to_reach({"page.port": 9999, "owner.account": "alex"})
-        for part in ("ssh -N -L 9999:/run/lid-homelab/page.sock alex@", "http://localhost:9999/", "not on this machine"):
-            self.assertIn(part, text)
+        command = [line.strip() for line in text.splitlines() if line.strip().startswith("ssh ")]
+        self.assertEqual(len(command), 1, text)
+        self.assertEqual(command[0], f"ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9999:/run/lid-homelab/page.sock alex@{socket.gethostname()}")
+        self.assertNotIn(" -f", command[0])
+        self.assertIn("http://127.0.0.1:9999/", text)
+        self.assertNotIn("localhost", text)
+        self.assertIn("not on this machine", text)
+        # What to make of an error that the port is in use, word for word: each clause is advice that is easily turned around.
+        self.assertIn("If ssh stops and says the port is in use, something on that computer has it already. "
+                      "If that is an earlier run of this command and the address above opens the page, the page is there through it. "
+                      "Otherwise, end that program and run the command again.", " ".join(text.split()))
+        # No other port is advised.
+        self.assertEqual(set(re.findall(r"\b\d{4,5}\b", text.replace(socket.gethostname(), ""))) - {"9999"}, set())
+        self.assertNotRegex(text.lower(), r"another port|different port|other port")
+
+    # @spec WORK-PAGE-085
+    def test_the_command_ends_when_its_port_is_taken(self):
+        sshd = next((p for p in ("/usr/sbin/sshd", shutil.which("sshd")) if p and os.access(p, os.X_OK)), None)
+        if not sshd or not shutil.which("ssh") or not shutil.which("ssh-keygen"):
+            self.skipTest("no sshd found")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        user, wrap = getpass.getuser(), ""
+        inside, outside, _ = Path("/proc/self/uid_map").read_text().splitlines()[0].split()
+        if os.geteuid() == 0 and (inside, outside) != ("0", "0"):
+            # tests/run makes this root of a namespace, and sshd run as root wants folders of the real root's.
+            who = pwd.getpwuid(int(outside))
+            user, wrap = who.pw_name, f"unshare --user --map-user={who.pw_uid} --map-group={who.pw_gid} "
+        text = page.how_to_reach({"page.port": port, "owner.account": user})
+        words = shlex.split(next(line for line in text.splitlines() if line.strip().startswith("ssh ")))
+        options = [words[i + 1] for i, w in enumerate(words) if w == "-o"]
+        forward = next(words[i + 1] for i, w in enumerate(words) if w == "-L")
+        near = forward.split(":/")[0]
+        self.assertEqual(near, f"127.0.0.1:{port}")
+        tmp = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        keygen = lambda *a: subprocess.run(["ssh-keygen", "-q", "-N", "", *a], check=True)
+        keygen("-t", "ed25519", "-f", f"{tmp}/host")
+        keygen("-t", "ed25519", "-f", f"{tmp}/client")
+        shutil.copy(f"{tmp}/client.pub", f"{tmp}/authorized")
+        Path(f"{tmp}/sshd_config").write_text(
+            f"HostKey {tmp}/host\nAuthorizedKeysFile {tmp}/authorized\nUsePAM no\nStrictModes no\nPidFile none\n")
+        far = f"{tmp}/far.sock"
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(far)
+        server.listen()
+        self.addCleanup(server.close)
+        command = ["ssh", "-N", "-F", "/dev/null", "-i", f"{tmp}/client", "-o", "IdentitiesOnly=yes",
+                   "-o", f"UserKnownHostsFile={tmp}/known", "-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes",
+                   "-o", f"ProxyCommand={wrap}{sshd} -i -f {tmp}/sshd_config",
+                   *[a for o in options for a in ("-o", o)], "-L", f"{near}:{far}", f"{user}@localhost"]
+        env = {**{k: v for k, v in os.environ.items() if k != "SSH_AUTH_SOCK"}, "HOME": tmp}
+
+        def run():
+            proc = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.addCleanup(stop, proc)
+            return proc
+
+        def stop(proc):
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate()
+
+        # The port is free: the command stays up and the port answers.
+        proc = run()
+        deadline = time.time() + 2
+        connected = False
+        while time.time() < deadline:
+            if not connected:
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+                    connected = True
+                except OSError:
+                    pass
+            time.sleep(0.1)
+        self.assertIsNone(proc.poll(), "the command ended with its port free")
+        self.assertTrue(connected, "nothing listens on the port")
+        stop(proc)
+        # Another program holds the port on 127.0.0.1 alone: the command ends with an error.
+        with socket.socket() as other:
+            other.bind(("127.0.0.1", port))
+            other.listen()
+            proc = run()
+            try:
+                code = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.fail("the command went on with its port taken")
+            self.assertNotEqual(code, 0)
 
 
 del test_runner

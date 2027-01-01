@@ -567,7 +567,7 @@ class Services(OnAMachine):
             self.assertNotEqual(as_account(who, sys.executable, "-c", fetch).returncode, 0)
         ports = [line.split()[1:4] for kind in ("tcp", "tcp6") for line in Path(f"/proc/net/{kind}").read_text().splitlines()[1:]]
         self.assertEqual([p for p in ports if p[2] == "0A" and p[0].endswith(":2235")], [])  # 8765, listening
-        self.assertIn("ssh -N -L 8765:/run/lid-homelab/page.sock alex@", self.ok(as_account("alex", PROGRAM, "page")))
+        self.assertIn("ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:/run/lid-homelab/page.sock alex@", self.ok(as_account("alex", PROGRAM, "page")))
         for command in ("rm -f /run/lid-homelab/desk.sock", "touch /run/lid-homelab/x"):
             self.assertNotEqual(agent(command).returncode, 0)
 

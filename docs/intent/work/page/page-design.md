@@ -16,10 +16,16 @@ It is served by the desk itself, so it shows the record as it is, and what the o
 The page has no network port. The desk serves it on a second socket, `/run/lid-homelab/page.sock`, and the owner reaches that over ssh from the computer they sit at:
 
 ```
-ssh -N -L 8765:/run/lid-homelab/page.sock alex@<machine>
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:/run/lid-homelab/page.sock alex@<machine>
 ```
 
-Then they open `http://localhost:8765/`. `lid-homelab page` prints both lines with the lab's own names. The number is `page.port`, the port on the owner's computer.
+Then they open `http://127.0.0.1:8765/`. `lid-homelab page` prints both lines with the lab's own names. The number is `page.port`, the port on the owner's computer.
+
+The command keeps its terminal, so the owner closes the page's connection by ending it there. When the port on their computer is already in use, by another program or by an earlier run of the same command, ssh cannot listen on it. Left to itself, ssh would then warn and stay connected without the page, which looks as if it worked, and the browser reaches whatever holds the port, or nothing once that ends. `ExitOnForwardFailure=yes` makes it end at once with an error in place of that. It ends only when it can listen on none of the addresses it was given, so the command gives it one, `127.0.0.1`, and the address the owner opens is on that one too: with `localhost`, ssh would listen on `::1` as well, go on when only one of the two is taken, and leave the browser to pick between the page and the other program.
+
+`lid-homelab page` says beside the command what such an error means: something on that computer has the port already. If it is an earlier run of this command and the address opens the page, the page is there through it. Otherwise ending that program and running the command again lets it through. That is all it says of it. The condition is there because an earlier run can also hold the port on a connection that has died, as after the computer slept.
+
+Another number in the command would not help: the desk answers only on `page.port` (§ Keeping other web pages out). A port that stays taken on the owner's computer is a change to the lab, of `page.port` in its config, which the desk reads when it starts.
 
 ssh connects to the socket as the account that logged in, so the desk sees which account asks, as it does on its other socket. Only the owner's account is answered. On a port of the lab's own, every account on the machine could connect, the agent account among them, and answer its own questions. It could also take the port while the desk is down, and show the owner a page that asks for the password.
 
@@ -137,6 +143,7 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 |---|---|---|---|
 | How it is reached | ssh to a socket | A port on the loopback address; a port on the network with a certificate and a login | The first is open to the agent account. The second is a login page to defend, on a machine that may face the internet. ssh is already there. |
 | With SELinux on | The desk is run and labelled as the owner's own program | A rule that lets sshd connect to services; leaving it as systemd has it | A rule would hold for every service on the machine, and would be one more thing to keep in step with the system's own. Left alone, the page works on Fedora 44 only as long as its policy marks ssh sessions as permissive, which means that what it would refuse is logged and let pass. The price is that SELinux keeps fewer confined programs from the socket. The desk still answers none that does not run as the owner. |
+| When the port is taken | ssh ends with an error, in its terminal, listening on `127.0.0.1` alone | ssh's default, a warning and a connection without the page; `-f` to go to the background once the port is open; `localhost`, which is both `127.0.0.1` and `::1` | The default looks as if it worked. In the background the terminal is free, but closing the connection means finding that ssh and stopping it. With two addresses, ssh goes on when only one is taken. |
 | Reading needs the password | No | A login | ssh is the login. |
 | Remembering the password | No | For some minutes, in the page | A forgotten open tab could then approve. |
 | *Epic* and *walk* on the page | Kept, and explained | Plainer words on the page alone | The owner would have to translate between the page, the command line and what agents say. |
@@ -161,6 +168,7 @@ There is one scheme, a light one, in every browser: the colours of the states ar
 - States and events (`record` § Events, § States).
 - The desk's domain with SELinux on (`install` § What it does; INSTALL-090). Pinned by `test_the_desk_runs_as_a_program_of_the_owners` in `tests/test_install.py`.
 - ssh forwards a local port to a socket (`ssh -L port:remote_socket`, OpenSSH 6.7 and later: https://man.openbsd.org/ssh), and connects to it as the account that logged in.
+- With `ExitOnForwardFailure=yes`, ssh ends the connection when it cannot set up a forward it was asked for, such as when it cannot listen on the local port (`ssh_config`(5): https://man.openbsd.org/ssh_config#ExitOnForwardFailure). It ends only when it can listen on none of the addresses of a forward, which OpenSSH 10.2 shows. Pinned by `test_the_command_ends_when_its_port_is_taken` in `tests/test_page.py`: it takes the options and the forward from the printed text, runs them against a throwaway sshd of the test's own account with a socket of its own, and sees that the command stays up with the port free and ends with an error within seconds while another program holds `127.0.0.1` alone on that port. It is skipped where no sshd is found in `/usr/sbin` or on the path.
 - Fedora's SELinux policy lets an ssh session connect to a socket of type `user_tmp_t` that a program in the domain of a login listens on (`selinux-policy-targeted` 43.3 on Fedora 44 and 43.10 on Fedora 43, asked with `sesearch`). Not pinned: the containers of `tests/system` have no SELinux, so it takes a virtual machine.
 
 ## References
