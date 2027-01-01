@@ -480,8 +480,7 @@ class Acting(Base):
         self.assertRegex(lowered, r"something on (that|the) computer")
         earlier = [s for s in re.split(r"(?<=[.:;])\s", lowered) if "earlier run" in s]
         self.assertEqual(len(earlier), 1, lowered)
-        self.assertRegex(earlier[0], r"page")
-        self.assertNotRegex(earlier[0], r"\bend")
+        self.assertRegex(earlier[0], r"page[^.;]*(there through it|already)|already[^.;]*page")
         self.assertRegex(lowered, r"end(ing)? that program")
         self.assertRegex(lowered, r"run(ning)? the command again|run it again")
         # No other port is advised.
